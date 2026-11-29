@@ -3190,7 +3190,7 @@ def sacd_marks(album_dir, album_folder) -> str:
 # sacd_extract's report of the disc ("sacd_extract -P > sacd_log.txt"): the disc's own master
 # TOC, its catalogue number among it ("Disc Information: ... Catalog Number: SICL-10001")
 _SACD_DISC_INFO = re.compile(r"^\s*Disc Information:\s*$(.*?)^\s*(?:Album Information:|Area count:)", re.M | re.S)
-_SACD_CATALOG = re.compile(r"^\s*Catalog Number:[ \t]*(\S[^\r\n]*?)[ \t]*$", re.M)
+_SACD_CATALOG = re.compile(r"^\s*(?:Disc )?Catalog Number:[ \t]*(\S[^\r\n]*?)[ \t]*$", re.M)
 
 
 def sacd_disc_catnos(album_dir, album_folder) -> list:
@@ -3199,44 +3199,57 @@ def sacd_disc_catnos(album_dir, album_folder) -> list:
     ... Catalog Number: SICL-10001" (Kodo - One Earth Tour Special): the disc's own number,
     as a CD's CATALOG in its cue is its barcode. In the album's folder, or for one version
     folder of the disc ("Stereo/" read with the set's name) in the disc's folder beside it.
-    Only the disc's block (the album's "Catalog Number:" of a set is often empty), only small
-    text files named for the SACD or a log."""
+    Only the disc's block (the album's "Catalog Number:" of a set is often empty; sacd_extract's
+    "Disc_summary.txt" names it "Disc Catalog Number:"), only small text files and logs that are
+    such a report (a "Disc Information:" block and an "Area count:"). A set's discs in folders
+    of their own ("CD1/", "Disc 2/") are read each: every disc's number (Pierre Fournier - Bach
+    Cello Suites, UCGA-9016/7: a Disc_summary.txt in each disc's folder)."""
     album_dir = Path(album_dir)
     # (a version folder planned alone - "Stereo/", "Multichannel/" - is one area of the disc
     # whose log sits beside it)
     version = bool(mc.version_layout(album_dir.name))
-    tops = [album_dir] + ([album_dir.parent] if (album_folder and album_folder != album_dir.name) or version else [])
+    try:
+        discs = sorted(p for p in album_dir.iterdir() if p.is_dir())[:12]
+    except OSError:
+        discs = []
+    tops = [[album_dir], discs] + ([[album_dir.parent]] if (album_folder and album_folder != album_dir.name)
+                                   or version else [])
     out = []
-    for top in tops:
-        try:
-            found = sorted(p for p in top.iterdir() if p.is_file() and p.suffix.lower() in (".log", ".txt")
-                           and ("sacd" in p.name.lower() or p.suffix.lower() == ".log"))[:20]
-        except OSError:
-            continue
-        for p in found:
-            try:
-                if p.stat().st_size > 512 * 1024:
-                    continue
-                raw = p.read_bytes()[:64 * 1024]
-            except OSError:
-                continue
-            text = raw.decode("utf-16", "ignore") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8", "ignore")
-            text = text.replace("\r\n", "\n").replace("\r", "\n")
-            m = _SACD_DISC_INFO.search(text)
-            if not m or not re.search(r"^\s*Area count:", text, re.M):
-                continue
-            for c in _SACD_CATALOG.findall(m.group(1)):
-                c = c.strip()
-                core = re.sub(r"\W", "", c)
-                # (a TOC field the mastering left filled with one character, "0000000000000000" or
-                # "----", is no number)
-                if len(set(core.casefold())) <= 1 or not re.sub(r"[\W0]", "", c):
-                    continue
-                if len(core) >= 5 and re.search(r"\d", c) and c not in out:
-                    out.append(c)
+    for group in tops:
+        for top in group:
+            _sacd_report_catnos(top, out)
         if out:
             break
     return out
+
+
+def _sacd_report_catnos(top, out) -> None:
+    """The disc numbers of the SACD reports in folder TOP, added to OUT (sacd_disc_catnos)."""
+    try:
+        found = sorted(p for p in top.iterdir() if p.is_file() and p.suffix.lower() in (".log", ".txt"))[:20]
+    except OSError:
+        return
+    for p in found:
+        try:
+            if p.stat().st_size > 512 * 1024:
+                continue
+            raw = p.read_bytes()[:64 * 1024]
+        except OSError:
+            continue
+        text = raw.decode("utf-16", "ignore") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8", "ignore")
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        m = _SACD_DISC_INFO.search(text)
+        if not m or not re.search(r"^\s*Area count:", text, re.M):
+            continue
+        for c in _SACD_CATALOG.findall(m.group(1)):
+            c = c.strip()
+            core = re.sub(r"\W", "", c)
+            # (a TOC field the mastering left filled with one character, "0000000000000000" or
+            # "----", is no number)
+            if len(set(core.casefold())) <= 1 or not re.sub(r"[\W0]", "", c):
+                continue
+            if len(core) >= 5 and re.search(r"\d", c) and c not in out:
+                out.append(c)
 
 
 # SACD-Ripper's line naming the disc image it wrote: "Queuing raw: /dev_usb000/Analogue

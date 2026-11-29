@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.8.97
+
+**An SACD's catalogue number from its Disc_summary.txt**
+- sacd_extract's "Disc_summary.txt" names the disc's number "Disc Catalog Number: TWSA-1069"; it is now read as your copy's own number (MED-13), as the "Catalog Number:" of its log already was, from any small text file or log that is such a report, whatever its name.
+- A set's discs in folders of their own ("CD1/", "CD2/") are read each, so every disc's number is found (Pierre Fournier - Bach Cello Suites, UCGA-9016/7).
+
 ## 0.8.96
 
 **A box's disc folders are one album, also with a disc missing**

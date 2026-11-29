@@ -365,6 +365,22 @@ class MED13_SacdLogNamesTheDiscsNumber(unittest.TestCase):
             (self.disc / "sacd_log.txt").write_text(self.LOG.replace("SICL-10001", junk))
             self.assertEqual(ma.sacd_disc_catnos(self.disc, self.disc.name), [], junk)
 
+    def test_MED13_disc_summary_in_each_disc_folder(self):
+        # Pierre Fournier - Bach Cello Suites (UCGA-9016/7): sacd_extract's Disc_summary.txt, its
+        # "Disc Catalog Number:", in each disc's folder
+        box = self.tmp / "Fournier - Bach Cello Suites [SACD]"
+        for n, num in ((1, "UCGA-9016"), (2, "UCGA-9017")):
+            (box / f"CD{n}").mkdir(parents=True)
+            (box / f"CD{n}" / "Disc_summary.txt").write_text(
+                self.LOG.replace("\tCatalog Number: SICL-10001", f"\tDisc Catalog Number: {num}")
+                .replace("\tCatalog Number: \r\n", "\tAlbum Catalog Number: \r\n"))
+        self.assertEqual(ma.sacd_disc_catnos(box, box.name), ["UCGA-9016", "UCGA-9017"])
+
+    def test_MED13_a_text_file_that_is_no_report(self):
+        (self.disc / "sacd_log.txt").unlink()
+        (self.disc / "notes.txt").write_text("Catalog Number: SICL-10001\n")
+        self.assertEqual(ma.sacd_disc_catnos(self.disc, self.disc.name), [])
+
     def test_MED13_no_disc_block_no_number(self):
         (self.disc / "sacd_log.txt").write_text("Album Information:\n\tCatalog Number: SICL-10001\nArea count: 2\n")
         self.assertEqual(ma.sacd_disc_catnos(self.disc, self.disc.name), [])

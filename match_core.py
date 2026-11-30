@@ -2473,11 +2473,18 @@ def download_store(folder):
 _CASSETTE_HINT = re.compile(r"\b(?:cassette|tape)[- ]?rip\b|[\[(]\s*(?:cassette|tape)\s*[\])]", re.I)
 
 
+# MED-23: rippers who rip records only - their name in a folder name says vinyl rip as "[Vinyl
+# Rip]" does (vinylrip.KNOWN_RIPPERS); their 16/44.1 versions are cut to whole CD sectors to be
+# burned (Rush - Grace Under Pressure (PBTHAL): every LP ruled out as "whole CD sectors")
+_VINYL_RIPPER_HINT = re.compile(r"(?<![A-Za-z0-9])pbthal(?![A-Za-z0-9])", re.I)
+
+
 def media_hint(folder):
     """What the folder name says the copy was made from: "vinyl", "cd", or
-    "digital" (a web or hi-res download with no CD or vinyl named)."""
+    "digital" (a web or hi-res download with no CD or vinyl named). A ripper of records only
+    named in it ("(PBTHAL)") says vinyl (MED-23)."""
     text = str(folder or "")
-    if _VINYL_HINT.search(text):
+    if _VINYL_HINT.search(text) or _VINYL_RIPPER_HINT.search(text):
         return "vinyl"
     if _CD_HINT.search(text):
         return "cd"

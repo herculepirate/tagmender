@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.8.98
+
+**More vinyl rips told as vinyl rips**
+- A folder naming PBTHAL, who rips records only, is a vinyl rip, as "[Vinyl Rip]" in its name makes one - also when its 16/44.1 version is cut to whole CD sectors to be burned. Before, Rush - Grace Under Pressure (PBTHAL) had every LP ruled out as "whole CD sectors" (MED-23).
+- An album folder whose name says nothing, in a folder whose name says vinyl ("Rush[LP]/Rush - Permanent Waves (1980)"), is a vinyl rip, unless its own name, a rip log or whole CD sectors say otherwise (MED-23).
+- A CD table of contents never fits hi-res audio: fre:ac writes one from the cue sheet when it splits a 24/192 vinyl image, and it gave a disc ID of no disc. Rush - Permanent Waves was tagged as the US cassette because of it (TOC-2).
+
 ## 0.8.97
 
 **An SACD's catalogue number from its Disc_summary.txt**

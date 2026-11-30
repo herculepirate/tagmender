@@ -3128,6 +3128,13 @@ def _media_hint(album_dir, album_folder, files, infos, artist, rip_log, notes=""
         return "digital", f"{shops.most_common(1)[0][0]} comments or URLs in the tags"
     if bandcamp_names(album_dir, artist, len(infos)):
         return "digital", "Bandcamp's file names in a checker's log"
+    # MED-23: an album folder that says nothing, in a folder whose name says vinyl ("Rush[LP]/
+    # Rush - Permanent Waves (1980)", "Vinyl Rips/..."): its records - never over a CD's TOC or
+    # whole CD sectors, nor a parent naming a CD or a shop too
+    if not cd_said:
+        parent = Path(album_dir).parent.name if album_dir else ""
+        if mc.folder_says_vinyl(parent):
+            return "vinyl", f"the folder it is in ({parent})"
     return "", ""
 
 
@@ -3703,9 +3710,14 @@ def toc_fits_audio(toc, tracks):
     track must be the TOC's length within one sector (588 samples); any other file within
     0.1 s. A one-file image is compared as a whole. A log that does not fit was made of
     another rip or another pressing (Cynic - Traced in Air: a 2008 CD log beside the 2019
-    download), so its disc ID is not your files'."""
+    download), so its disc ID is not your files'. TOC-2: never hi-res lossless audio (above 16
+    bits or 48 kHz): no CD carries it, and a TOC beside it was made from a cue sheet whose
+    index points are CD frames - fre:ac writes one as CDTOC when it splits a vinyl rip's image
+    (Rush - Permanent Waves, 24/192: a disc ID of no disc, and the US cassette picked)."""
     lengths = _toc_lengths(toc)
     if not tracks or not lengths:
+        return False
+    if any(i.get("lossless") and ((i.get("bits") or 0) > 16 or (i.get("rate") or 0) > 48000) for i in tracks):
         return False
     if len(tracks) == 1 and len(lengths) > 1:
         lengths = [sum(lengths)]
@@ -3725,6 +3737,8 @@ def toc_fits_slots(toc, tracks):
     file fit the TOC's track of its own number, as toc_fits_audio compares lengths? Every
     file needs a number of its own within the TOC."""
     lengths = _toc_lengths(toc)
+    if any(i.get("lossless") and ((i.get("bits") or 0) > 16 or (i.get("rate") or 0) > 48000) for i in tracks):
+        return False                    # (TOC-2: no CD carries hi-res audio)
     nums = [i.get("num") or 0 for i in tracks]
     if (not tracks or len(tracks) >= len(lengths) or len(set(nums)) != len(nums)
             or any(n < 1 or n > len(lengths) for n in nums)):

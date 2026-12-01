@@ -6453,8 +6453,15 @@ def discogs_search(http, album, cfg, dm):
                     by_track.add(r["id"])
 
     def pre(r):
-        a, t = dm.split_discogs_title(r.get("title", ""))
-        s = 0.35 * mc.artist_sim(album["artist"], dm.clean_artist_name(a)) + 0.65 * mc.title_sim(album["title"], t)
+        # QRY-9: Discogs joins several artists with " - " too ("Danielsson* - Fresu* - Summerwind"):
+        # every place the artists may end is tried, the best split ranks the result (splitting at
+        # the first alone made the title "Fresu* - Summerwind", and the album was never fetched)
+        full = str(r.get("title", "") or "")
+        parts = full.split(" - ")
+        splits = [(" - ".join(parts[:i]), " - ".join(parts[i:])) for i in range(1, len(parts))] \
+            or [dm.split_discogs_title(full)]
+        s = max(0.35 * mc.artist_sim(album["artist"], dm.clean_artist_name(a)) + 0.65 * mc.title_sim(album["title"], t)
+                for a, t in splits)
         return s + (0.05 if str(r.get("year") or "") == str(album["year"] or "") else 0)
 
     results.sort(key=pre, reverse=True)

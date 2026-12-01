@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.8.99
+
+**Collaborations found on Discogs**
+- Discogs joins several artists with " - " in its search results ("Danielsson* - Fresu* - Summerwind"). Split at the first " - ", the title read "Fresu* - Summerwind", other albums named Summerwind ranked above it, and Lars Danielsson & Paolo Fresu - Summerwind was never compared. Every place the artists may end is now tried, and the best one ranks the result (QRY-9).
+
 ## 0.8.98
 
 **More vinyl rips told as vinyl rips**

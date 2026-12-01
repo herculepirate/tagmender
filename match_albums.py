@@ -3389,12 +3389,15 @@ def audio_evidence(infos):
     hires: more than 16 bits or 48 kHz, so not from a CD (a vinyl rip or a download).
     sacd: every file is DSD, an SACD area, or 88.2/176.4 kHz (an SACD's DSD64 converted: MED-3).
     cd_frames: every lossless track at 44.1 kHz is a whole number of CD sectors
-    (588 samples), which a CD rip is and a download almost never is."""
+    (588 samples), which a CD rip is and a download almost never is - or all but one of
+    four or more (MED-24: a track trimmed after ripping, XTC - Go 2's first; a record split by
+    hand lands on whole sectors by chance once in 588 tracks, never in three)."""
     lossless = [i for i in infos if i.get("lossless") and i.get("rate")]
     hires = bool(infos) and any(i.get("bits", 0) > 16 or i.get("rate", 0) > 48000 for i in infos)
+    whole = sum(1 for i in lossless if i.get("samples") and i["samples"] % CD_FRAME == 0)
     cd_frames = (len(lossless) >= 2 and len(lossless) == len(infos)
-                 and all(i["rate"] == 44100 and i.get("bits", 16) <= 16 and i["samples"]
-                         and i["samples"] % CD_FRAME == 0 for i in lossless))
+                 and all(i["rate"] == 44100 and i.get("bits", 16) <= 16 and i["samples"] for i in lossless)
+                 and (whole == len(lossless) or (len(lossless) >= 4 and whole == len(lossless) - 1)))
     # lossless CD-quality tracks that are NOT whole sectors: not a CD rip, so a download
     not_cd = (len(lossless) >= 2 and len(lossless) == len(infos) and not hires
               and all(i["rate"] == 44100 and i["samples"] for i in lossless)

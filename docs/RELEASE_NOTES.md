@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.9.1
+
+**A CD rip with one track trimmed is still a CD rip**
+- A CD rip is told by its tracks being whole CD sectors; one track of four or more that is not
+  (trimmed after ripping) no longer makes it "not a CD" - it was then taken for the vinyl release
+  MusicBrainz matched (XTC - Go 2: twelve of thirteen tracks whole sectors). MED-24.
+
 ## 0.9.0
 
 **Japanese catalogue numbers, and no ripper's folder taken for one**

@@ -3582,6 +3582,11 @@ def _path_codes(text, name):
         folders = re.split(r"[\\/]", path)[1:]
         if _AUDIO_PATH.search(path):             # (a track's own name is its title: "... (MC 900 Ft. Jesus Mix).wav")
             folders = folders[:-1]
+        # CAT-13: only the album's own folder (and the one above a disc folder: "...\[MASS CD 1491]\CD1")
+        # - the folders above are the ripper's library ("F:\FLAC (bruk67)\Enya (FLAC)\1988 -
+        # Watermark (WEA 25P2-2465, Japan 1989)": "bruk67" is no catalogue number)
+        keep = 2 if folders and re.match(r"(?i)(?:cd|dis[ck]|disque|side)\s*\d+\b", folders[-1]) else 1
+        folders = folders[-keep:]
         parts += [x for x in folders if x and not _PROGRAM_PART.search(x)]
     out = []
     for part in parts:

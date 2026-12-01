@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.9.0
+
+**Japanese catalogue numbers, and no ripper's folder taken for one**
+- A Japanese CD's catalogue number in a folder name is read: "25P2-2465", "32XP-1", "CP32-5013" (its price code and series, then the number). Enya - Watermark (WEA 25P2-2465, Japan 1989) had none read (CAT-12).
+- In a rip log's output path only the album's own folder is read for catalogue numbers (and the one above a disc folder): the folders above it are the ripper's library. "F:\\FLAC (bruk67)\\..." gave "bruk67" as the copy's number (CAT-13).
+
 ## 0.8.99
 
 **Collaborations found on Discogs**

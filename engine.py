@@ -8157,7 +8157,9 @@ class Engine:
             start = time.monotonic()
             try:
                 # PRF-1: where the album's time went, one line in the log (stagetimes)
-                with stagetimes.album() as secs:
+                # (SPD-2: the album's files and tags read once for its identification, artwork
+                # and level, not once per step - a file changed meanwhile is read again)
+                with stagetimes.album() as secs, ex.meta_memo(), tagio.reading():
                     try:
                         self._alone = per_folder[os.path.realpath(str(g.folder))] == 1   # (a folder's only album?)
                         for p in self.identify_all(g):           # (each disc of _per_disc as an album)

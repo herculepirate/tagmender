@@ -132,19 +132,38 @@ def to_latin(text):
     return t.translate(_SCRIPTS)
 
 
+_FOLD_PUNCT = re.compile(r"[^\w\s]")
+_FOLD_SPACE = re.compile(r"\s+")
+# SPD-2: fold is pure and is asked the same texts over and over - the scans' OCR text once per
+# candidate scored (score_candidate, pressing_clues), each title once per pair compared - so
+# its answers are kept: short texts (titles, names, lines) in a large cache, long ones (OCR
+# text, booklets, notes) in a small one, so the memory held stays bounded.
+_FOLD_LONG = 512
+
+
 def fold(text):
     """Case, accent, punctuation, spacing and script insensitive form."""
-    t = str(text or "")
+    t = text if type(text) is str else str(text or "")
+    return _fold_short(t) if len(t) <= _FOLD_LONG else _fold_long(t)
+
+
+def _fold(t):
     if _CJK.search(t):
         t = _romanize_cjk(t)
     t = unicodedata.normalize("NFKD", t)
-    t = "".join(c for c in t if not unicodedata.combining(c)).translate(_SCRIPTS).translate(_PLAIN_LETTERS)
+    if not t.isascii():                       # (combining marks are never ASCII)
+        t = "".join(c for c in t if not unicodedata.combining(c))
+    t = t.translate(_SCRIPTS).translate(_PLAIN_LETTERS)
     t = t.casefold().replace("&", " and ")
-    t = re.sub(r"[^\w\s]", " ", t)
-    t = re.sub(r"\s+", " ", t).strip()
+    t = _FOLD_PUNCT.sub(" ", t)
+    t = _FOLD_SPACE.sub(" ", t).strip()
     if t.startswith("the "):
         t = t[4:]
     return t
+
+
+_fold_short = functools.lru_cache(maxsize=32768)(_fold)
+_fold_long = functools.lru_cache(maxsize=32)(_fold)
 
 
 # Rip/format tags people add to folder names: [24bit 96khz], [FLAC], [4CD], (DSD64)...
@@ -581,7 +600,9 @@ def press_year(text):
     return None
 
 
+@functools.lru_cache(maxsize=16384)
 def _ratio(a, b):
+    """SPD-2: kept (pure; asked for the same folded titles again for every candidate)."""
     if not a or not b:
         return 0.0
     if a == b:
@@ -629,6 +650,12 @@ def _parts_read(title) -> str:
 
 
 def title_sim(tag_title, cand_title):
+    if type(tag_title) is str and type(cand_title) is str:
+        return _title_sim_kept(tag_title, cand_title)
+    return _title_sim_parts(tag_title, cand_title)
+
+
+def _title_sim_parts(tag_title, cand_title):
     pa, pb = part_numbers(tag_title), part_numbers(cand_title)
     if pa or pb:
         best = _title_sim(_parts_read(tag_title), _parts_read(cand_title))
@@ -639,6 +666,9 @@ def title_sim(tag_title, cand_title):
                 best = min(best, 0.6)
         return max(best, 0.0)
     return _title_sim(tag_title, cand_title)
+
+
+_title_sim_kept = functools.lru_cache(maxsize=16384)(_title_sim_parts)   # (SPD-2: pure)
 
 
 def _title_sim(tag_title, cand_title):

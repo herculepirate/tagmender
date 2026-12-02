@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.9.8
+
+**Faster, the same results**
+- Text folding and title comparisons remember their answers: the text of your scans was romanised and folded again for every candidate compared (about half the time of a look-up with scans). SPD-2.
+- Each audio file is read once per album look-up (was up to three to five times), whatever reads it - the folder reading, the copy kind, the artwork and level steps. A file changed meanwhile is read again. SPD-3.
+- One HTTPS connection per site is kept open and reused (keep-alive) instead of a new one for each request.
+- On 100 albums: CPU time halved (325 s to 165 s); the plan and every decision identical.
+
 ## 0.9.7
 
 **A proven MusicBrainz release gets the album's Discogs tags, as the Discogs Enrichment plugin writes them**

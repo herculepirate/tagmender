@@ -433,6 +433,20 @@ def read_only_mutagen_file(path):
     return memo[key]
 
 
+def read_memo(kind, path):
+    """(memo, key) for remembering what KIND of reading of the file PATH gave while reading()
+    is active - the key is the file's identity and stamps, as _read_only_open's, so a file
+    changed meanwhile is read again; (None, None) outside reading() or for a file not there."""
+    memo = _READ_MEMO.get()
+    if memo is None:
+        return None, None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None, None
+    return memo, (kind, os.path.realpath(path), st.st_size, st.st_mtime_ns, st.st_ino, st.st_ctime_ns)
+
+
 def family(f) -> str:
     if isinstance(f, MP4):
         return "mp4"

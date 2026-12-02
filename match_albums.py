@@ -23,6 +23,8 @@ Optional OCR (barcodes + printed text on back/disc scans):
 import argparse
 import copy
 import csv
+import http.client
+import io
 import json
 import os
 import random
@@ -1279,7 +1281,17 @@ def _before_tagmender(before, field, current):
 
 def read_file(path, before=None):
     """The tags and audio facts of one file. `before` (REP-1, tagmender_originals): the
-    pressing details TagMender's own job wrote, read as they were before it."""
+    pressing details TagMender's own job wrote, read as they were before it. SPD-2: within
+    tagio.reading() an unchanged file is read once (each caller gets its own copy)."""
+    memo, key = tagio.read_memo("read_file", path) if not before else (None, None)
+    if memo is None:
+        return _read_file(path, before)
+    if key not in memo:
+        memo[key] = _read_file(path, before)
+    return copy.deepcopy(memo[key])
+
+
+def _read_file(path, before=None):
     t = {"title": "", "num": 0, "disc": 0, "album": "", "artist": "", "track_artist": "", "year": 0,
          "barcode": "", "barcode_from": "", "asin": "", "catno": "", "secs": 0.0,
          "label": "", "country": "", "media": "", "date": "",   # pressing details in the tags
@@ -4824,6 +4836,72 @@ _SHARED_HOST_LOCKS: dict = {}        # host (SAME_LIMIT name) -> its lock, held 
 _HOST_LOCKS_GUARD = threading.Lock()
 
 
+# SPD-3: Http's GETs go over a connection kept open per thread and site, so a look-up's tens
+# of requests to MusicBrainz or Discogs do not each open a new one (name look-up, TCP, TLS:
+# 0.3 s and more each, over a second where the IPv6 route is refused and IPv4 is tried after).
+_REAL_URLOPEN = urllib.request.urlopen
+_KEPT = threading.local()
+# a kept connection the site closed while it was idle: asked again once on a new connection
+_STALE_CONNECTION = (http.client.RemoteDisconnected, http.client.BadStatusLine, ConnectionResetError,
+                     BrokenPipeError, ConnectionAbortedError)
+
+
+class _KeptAnswer(io.BytesIO):
+    """What urlopen's answer offers Http (read, status, headers, a with block)."""
+
+    def __init__(self, data, status, headers, url):
+        super().__init__(data)
+        self.status, self.code, self.headers, self.url = status, status, headers, url
+
+    def getcode(self):
+        return self.status
+
+    def geturl(self):
+        return self.url
+
+
+def open_kept(req, timeout):
+    """urllib.request.urlopen(req, timeout=timeout) for a plain GET, over this thread's kept
+    connection to the site: the same answer, the same errors (HTTPError for a refusal, URLError
+    for a network failure). A redirect, a request with a body, or urlopen replaced (a test's
+    stand-in) goes through urlopen itself."""
+    if urllib.request.urlopen is not _REAL_URLOPEN or req.data is not None or req.get_method() != "GET":
+        return urllib.request.urlopen(req, timeout=timeout)
+    u = urllib.parse.urlsplit(req.full_url)
+    if u.scheme not in ("http", "https") or not u.netloc:
+        return urllib.request.urlopen(req, timeout=timeout)
+    conns = _KEPT.__dict__.setdefault("conns", {})
+    key = (u.scheme, u.netloc, timeout)
+    path = (u.path or "/") + ("?" + u.query if u.query else "")
+    headers = dict(req.header_items())
+    while True:
+        conn = conns.pop(key, None)
+        reused = conn is not None
+        if conn is None:
+            cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+            conn = cls(u.netloc, timeout=timeout)
+        try:
+            conn.request("GET", path, headers=headers)
+            r = conn.getresponse()
+            data = r.read()
+        except Exception as exc:
+            conn.close()
+            if reused and isinstance(exc, _STALE_CONNECTION):
+                continue
+            if isinstance(exc, (TimeoutError, http.client.HTTPException)) or not isinstance(exc, OSError):
+                raise
+            raise urllib.error.URLError(exc) from None   # (as urlopen: a network error)
+        if r.will_close:
+            conn.close()
+        else:
+            conns[key] = conn
+        if 300 <= r.status < 400:
+            return urllib.request.urlopen(req, timeout=timeout)   # (a redirect: urllib follows it)
+        if not 200 <= r.status < 300:
+            raise urllib.error.HTTPError(req.full_url, r.status, r.reason, r.headers, io.BytesIO(data))
+        return _KeptAnswer(data, r.status, r.headers, req.full_url)
+
+
 # The longest a Retry-After is waited out between two tries of one request: a server's (or a
 # proxy's) hour is not sat through five times over; the request gives up as rate limited instead.
 RETRY_AFTER_MAX = 300
@@ -5206,8 +5284,7 @@ class Http:
                 self._check_stop(host)
             self.last[limit] = time.time()
             try:
-                with urllib.request.urlopen(urllib.request.Request(url, headers=headers),
-                                            timeout=timeout) as r:
+                with open_kept(urllib.request.Request(url, headers=headers), timeout) as r:
                     body = r.read().decode("utf-8")
                 if host not in self.ANSWER_CHECKED:
                     down.pop(host, None)

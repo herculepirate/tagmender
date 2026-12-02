@@ -423,7 +423,8 @@ def _pictures(path) -> list:
     from mutagen.mp4 import MP4
     import tagio
     try:
-        f = tagio.mutagen_file(path)
+        # (SPD-2: within tagio.reading() the file opened once for the album's questions)
+        f = tagio._read_only_open(path)
     except Exception:
         return []
     pics = []

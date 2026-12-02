@@ -15,12 +15,11 @@ HD, VINYL, TAPE = "HD Audio", "Vinyl Rip", "Tape Rip"      # MED-8
 
 def is_hd(path) -> bool:
     """True when this file's audio is lossless and finer than a CD's."""
-    import mutagen
     p = Path(str(path))
     if p.suffix.lower() not in LOSSLESS:
         return False
     try:
-        info = mutagen.File(str(p)).info
+        info = tagio.read_only_mutagen_file(str(p)).info     # (SPD-2: once within tagio.reading())
     except Exception:                       # (no mark on a file that cannot be read: it is only a mark)
         return False
     if p.suffix.lower() == ".m4a" and "alac" not in str(getattr(info, "codec", "")).lower():

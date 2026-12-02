@@ -5,6 +5,8 @@
 # two folders of Billy Joel - Piano Man 50th Anniversary Deluxe Edition stayed two albums in the
 # app while `tagmender plan ".../Billy Joel"` made them one. Siblings whose names are not one
 # release's keep their own folders. Synthetic data only.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import sys
 import unittest
 from pathlib import Path

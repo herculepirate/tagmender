@@ -4,6 +4,8 @@
 # credits on every track, the Blu-ray's film director and film editor too; a later plan changed
 # the roles that still had a value for a track and left the others - a third plan said
 # "unchanged" with them still there. Synthetic files and jobs (the executor's own), no network.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os as _os, tempfile as _tempfile  # noqa: E401
 _os.environ["XDG_CONFIG_HOME"] = _tempfile.mkdtemp(prefix="tm-config-")
 _os.environ["XDG_STATE_HOME"] = _tempfile.mkdtemp(prefix="tm-state-")

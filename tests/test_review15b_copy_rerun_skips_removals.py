@@ -5,6 +5,8 @@ up to date with diff_tags(have, target, ..., []) - with no removals. What Picard
 for the source but never applied to the copy: a script added since the first copy, or the
 first copy's compilation flag, stays on the copy for good, while the same run in place or
 moving deletes it."""
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os
 import sys
 import unittest

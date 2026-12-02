@@ -7,6 +7,8 @@ accepts exact releases only still holds it, the pick suggested. A
 pick your copy's evidence made - your barcode or catalogue number on it alone, your scans, an exact
 disc ID that only it carries - stays exact; a disc ID several pressings share proves the disc, not
 the pressing (TOC-3). Synthetic albums and candidates, mocked providers: no library, no network."""
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os as _os, tempfile as _tempfile  # noqa: E401
 _os.environ.setdefault("XDG_CONFIG_HOME", _tempfile.mkdtemp(prefix="tm-config-"))
 _os.environ.setdefault("XDG_STATE_HOME", _tempfile.mkdtemp(prefix="tm-state-"))

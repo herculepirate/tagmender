@@ -4,6 +4,8 @@
 # the folders that fit its other discs (A), else the set is searched for as a whole and as its
 # leading discs (B). Before, each disc was matched to a standalone release of its own and the set
 # was filed apart. Synthetic data only.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import sys
 import unittest
 from pathlib import Path

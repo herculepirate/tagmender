@@ -2,6 +2,8 @@
 # signals alone, weak ones never alone, "Neo-Classical" and the like no signal), and a classical
 # MusicBrainz album is read with its recordings' and works' relationships and its works'
 # parents; an album that is not classical asks nothing more. Synthetic data, mocked providers.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import copy
 import os
 import sys

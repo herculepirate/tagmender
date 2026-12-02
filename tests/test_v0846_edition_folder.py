@@ -3,6 +3,8 @@ SACD-Ripper log's "Analogue Productions - <Title>.iso" - is not a pressing of an
 year: such a pick's album is certain, its pressing is not (Album only, no label, no pressing date).
 Versions of one disc tagged apart ("[SACD 2ch DSD64]" beside "[HD]") are still one album's versions.
 Synthetic FLACs made by ffmpeg, mocked Discogs responses."""
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os as _os, tempfile as _tempfile  # noqa: E402
 _os.environ.setdefault("XDG_CONFIG_HOME", _tempfile.mkdtemp(prefix="tm-config-"))
 _os.environ.setdefault("XDG_STATE_HOME", _tempfile.mkdtemp(prefix="tm-state-"))

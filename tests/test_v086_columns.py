@@ -1,6 +1,8 @@
 # 0.8.6: Overview's columns can each be dragged wider or narrower (fitted to their text until
 # you do), and a cut cell shows its whole text when pointed at. 0.8.71: the list is the albums
 # pane (name, Status, Score); the other columns' words are in the album row's tooltip.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import sys
 import unittest
 from pathlib import Path

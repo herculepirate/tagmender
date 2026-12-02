@@ -10,6 +10,8 @@
 # Part (discs II..X, numbers not 1..N), Joy Division - Complete Studio Recordings without its
 # notes (a fan set: a Bonus folder deeper; with notes listing its parts it is one album, DSC-20),
 # an artist's folder of numbered albums, a standalone "1 of 1" release, a series' volumes in a folder that says no set.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import shutil
 import sys
 from pathlib import Path

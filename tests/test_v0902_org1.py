@@ -518,5 +518,34 @@ class BAR14_FolderBarcode(unittest.TestCase):
         self.assertTrue(mc.tagger_barcode(album, {"614223116013"}))
 
 
+class ORG3_MasterVersions(_Fixture):
+    """ORG-3: the pool takes the master's other versions too, not only the releases scored."""
+    def test_ORG3_pool_versions_in_the_masters_order(self):
+        # Low Roar - House In The Woods, master 3753543: five versions, three of them scored
+        versions = [{"id": 33816567, "major_formats": ["Vinyl"], "released": "2025"},
+                    {"id": 33103398, "major_formats": ["CD"], "released": "2025"},
+                    {"id": 33152496, "major_formats": ["File"], "released": "2025"},
+                    {"id": 33152520, "major_formats": ["File"], "released": "2025"},
+                    {"id": 36947343, "major_formats": ["Vinyl"], "released": "2026"}]
+        got = mc.pool_versions(versions, {"33103398", 33152496, "33152520"}, main=33816567)
+        self.assertEqual(got, [33816567, 36947343])
+        self.assertEqual(mc.pool_versions([{"id": 2, "released": "0"}, {"id": 3, "released": "1990"}]), [3, 2])
+
+    def test_ORG3_an_unscored_version_joins_the_pool(self):
+        http = self.setup_http()
+        extra = credited(904, "2012-01-01", credits=[("Liner Person", "Liner Notes"), ("Re Master", "Remastered By")])
+        longer = credited(905, "2013-01-01", credits=[("Bonus Person", "Liner Notes")],
+                          durs=("0:10", "0:20", "0:30", "0:40"))
+        http.dg.update({904: extra, 905: longer})
+        http.versions[500]["versions"] += [{"id": 904, "major_formats": ["Cassette"], "released": "2012"},
+                                           {"id": 905, "major_formats": ["CD"], "released": "2013"}]
+        eng = self.engine(http)
+        det = http.get_json("https://api.discogs.com/releases/900", "discogs")
+        wide, _base, _m, count = eng._discogs_album_pool(det, self.out({"id": 900}), {"tracks": [{}] * 3}, 3)
+        self.assertEqual(wide.get("discogs_credit_liner_notes"), ["Liner Person"])   # (any format)
+        self.assertNotIn("Re Master", wide.get("engineer") or [])                    # (edition credits: base's)
+        self.assertEqual(count, 4)                       # 901 base, 900, 902 scored, 904 (905: other tracks)
+
+
 if __name__ == "__main__":
     unittest.main()

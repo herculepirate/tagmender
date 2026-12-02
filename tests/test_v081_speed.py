@@ -1,6 +1,8 @@
 # Speed without a change in what is decided: the files' metadata is kept from one watcher pass
 # to the next (and from List first to Look Up in the app), the watcher's snapshot stats each
 # entry once, and the Audiophile measurements run side by side, each file's audio hashed once.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os as _os, tempfile as _tempfile
 _os.environ["XDG_CONFIG_HOME"] = _tempfile.mkdtemp(prefix="tm-config-")
 _os.environ["XDG_STATE_HOME"] = _tempfile.mkdtemp(prefix="tm-state-")

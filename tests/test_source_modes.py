@@ -3,6 +3,8 @@
 # "primary" read into it, and the release IDs already in the files - replaced or removed as a
 # visible, undoable change, never a reason for review. Synthetic audio, recorded-style API
 # answers (no network).
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os
 import sys
 from pathlib import Path

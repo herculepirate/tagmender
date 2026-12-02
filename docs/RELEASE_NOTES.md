@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.9.3
+
+**A pressing's tags only when your copy proves it**
+- A release's barcode, catalogue number, label, country, date, media and release IDs are written only when your copy proves that pressing: your disc ID (rip log, cue sheet, whole CD sectors), your barcode or catalogue number (scans, folder name, rip notes, your own tags), or a download's shop tags. TagMender's confidence alone is no longer enough: such an album is tagged with every tag of the album (from its original release in your copy's format, ORG-1) and marked Partial (PRF-1).
+- Your copy's own barcode is written all the same (PRF-1).
+- The album's tags are gathered from the master's other releases too, up to ten, not only from those a search happened to find (Low Roar - House In The Woods: all five versions) (ORG-3).
+- A pressing chosen by a tie-break is only suggested (Album > Use Suggested Pressing), no longer written in full (TIE-1, PRF-1).
+- An album MusicBrainz identifies with no Discogs release linked still gets the album's Discogs tags (credits, styles, master) from the Discogs releases found for it (PRF-1).
+- MusicBrainz's "[none]" is no longer written as a catalogue number (PRF-2).
+
 ## 0.9.2
 
 **An album whose pressing is not proven gets every tag of the album**

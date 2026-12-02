@@ -8,6 +8,8 @@
 # identifies it and does the very job the user undid again: the album the user put back is
 # moved into the library (retagged) once more, unasked, although none of its files changed.
 # Not a regression (watcher.py and the undo record are the same in the previous version).
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os
 import shutil
 import sys

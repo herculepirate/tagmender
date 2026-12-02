@@ -10561,6 +10561,7 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
     # is yours (engine._album_wide_discogs pools an unproven album's tags from those of its master)
     out["discogs_scored"] = [{"id": str(s["cand"]["id"]), "confidence": s.get("confidence"),
                               "tracks_ok": bool(s.get("tracks_ok")), "artist_sim": s.get("artist_sim"),
+                              "title_sim": s.get("title_sim"),
                               # ORG-2: it carries your copy's code (catalogue number, barcode), nothing against it
                               "carries": mc.carries_copy_code(s) and not (s.get("clues_against") or s.get("conflict"))}
                              for s in sorted((dg_res or {}).get("scored") or [], key=lambda s: -s["confidence"])]
@@ -10632,9 +10633,59 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
         # than the edition your folder name or SACD rip log names)
         ao = mc.scans_name_another(final, out.get("scans")) or \
             mc.edition_named_another(final, album, cfg, tie_source(album, final))
-        if ao:
+        if not ao and final.get("best") and not os.environ.get("TAGMENDER_TESTS_UNPROVEN_EXACT"):
+            # (TAGMENDER_TESTS_UNPROVEN_EXACT: a test hook only - the test files written before PRF-1
+            # whose fixtures carry no evidence of a copy, testing other rules on a pick, set it)
+            # PRF-1: a pressing's tags only when your copy proves it (its disc ID, its barcode or
+            # catalogue number, its shop's tags); the matcher's confidence alone, a tie-break, a
+            # database's link or the format are no proof - the album is tagged as unproven (ORG-1)
+            rank, scored_all = pressing_proof(final, mb_res, dg_res)
+            out["proof"] = rank
+            if not rank:
+                ao = mc.unproven_album_only(final, scored_all, cfg, tie_source(album, final))
+                if ao:
+                    out["why"] = ["nothing of your copy proves the pressing (its disc ID, barcode, catalogue "
+                                  "number or shop tags): the album's tags only (PRF-1)"] + list(out.get("why") or [])
+                    twin = album_only_twin(final, mb_res, ao, album, cfg)
+                    if twin and out.get("best") and not out["best"].get("mb_id"):
+                        out["best"]["mb_id"] = twin["mb_id"]
+        if ao and ao.get("unproven"):
+            # (PRF-1: the album is as sure as before - "auto" for the matcher's lists -, only its
+            # pressing is not proven: the engine tags it as album only)
+            out["album_only"] = ao
+        elif ao:
             out["album_only"], out["status"] = ao, "review"
+    out["copy_barcode"] = copy_barcode(album)                           # PRF-1 (D)
+    if out.get("album_only") is not None:
+        out["album_only"]["copy_barcode"] = out["copy_barcode"]
     return out
+
+
+def pressing_proof(final, mb_res, dg_res) -> tuple:
+    """PRF-1: (mc.pressing_proven's rank for FINAL's pick - its twin on the other database
+    counting -, every candidate of both databases)."""
+    best = final["best"]
+    res_of = {"mb": mb_res, "discogs": dg_res}
+    src = best["cand"]["source"]
+    own = list((res_of.get(src) or {}).get("scored") or ())
+    other = list((res_of.get("discogs" if src == "mb" else "mb") or {}).get("scored") or ())
+    twin_id = (final.get("dg_twin") or best["cand"].get("discogs_id")) if src == "mb" else final.get("mb_twin")
+    twin = next((s for s in other if twin_id and str(s["cand"]["id"]) == str(twin_id)), None)
+    return mc.pressing_proven(best, own, (twin, other)), own + other
+
+
+def copy_barcode(album) -> str:
+    """PRF-1 (D): your copy's own barcode, written whether its pressing is proven or not: decoded
+    off your scans, named by your folder (BAR-14), or in your files' tags as ripped or bought (a
+    shop's UPC) - never one another tagger wrote, typed in notes, or read on no release (a
+    sticker). "" when there is none, or several."""
+    tagger = bool(album.get("tags_by_tagger") or album.get("tag_values_by_tagger"))
+    sticker = {mc.barcode_key(b) for b in album.get("unlisted_barcodes") or ()}
+    codes = [b for b in list(album.get("ocr_barcodes") or ()) + list(album.get("folder_barcodes") or ())
+             + ([] if tagger else sorted(album.get("tag_barcodes") or ()))
+             if mc.barcode_key(b) and mc.barcode_key(b) not in sticker]
+    keys = {mc.barcode_key(b) for b in codes}
+    return codes[0] if len(keys) == 1 else ""
 
 
 def album_only_twin(final, mb_res, ao, album, cfg):

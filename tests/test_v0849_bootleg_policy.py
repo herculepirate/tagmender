@@ -6,6 +6,8 @@ database, whatever your folder's country) that fits as well or carries your numb
 (TIE-4). Talk Talk - Talking Colours (Live London 86): bootleg only, 9/10 lengths, nothing of the
 copy -> Album only; Talking Heads - The Complete Gig: the scans print "WPCD 1155", the bootleg's
 own number, 14/14 lengths -> exact. Synthetic candidates and mocked Discogs responses."""
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os as _os, tempfile as _tempfile  # noqa: E401
 _os.environ.setdefault("XDG_CONFIG_HOME", _tempfile.mkdtemp(prefix="tm-config-"))
 _os.environ.setdefault("XDG_STATE_HOME", _tempfile.mkdtemp(prefix="tm-state-"))

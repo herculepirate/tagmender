@@ -2,6 +2,8 @@
 # ready albums are applied (asking first, as always), then the albums not reached are looked up.
 # APL-1 (0.8.30): the ready albums are applied beside the look-up instead, on a worker of their
 # own; the look-up stops first only when an album to apply shares a folder with one looked up.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os
 import sys
 import threading

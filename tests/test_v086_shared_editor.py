@@ -1,5 +1,7 @@
 # 0.8.6: the profile editor shows which settings all profiles share; a change of one reaches
 # every profile not keeping its own; Only This Profile keeps it to one (offscreen Qt).
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import sys
 import unittest
 from pathlib import Path

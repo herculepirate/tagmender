@@ -7,6 +7,8 @@
 # Artists" on half its files). Not in MusicBrainz or Discogs: proposed from the copy itself.
 # Guards: no notes, notes missing a folder, an artist's Discography folder with a readme, a part
 # by another artist, a name that says no set; a release of the set's discs still wins.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import sys
 from pathlib import Path
 

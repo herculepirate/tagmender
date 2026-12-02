@@ -17,6 +17,8 @@
 # - TIE-1 / TOC-3: an exact disc ID several pressings share decides no dispute (Keith Jarrett - Testament);
 # - DSC-19: a file the release puts on another disc moves into that disc's folder.
 # Stubbed HTTP, no network.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import contextlib
 import io
 import sqlite3

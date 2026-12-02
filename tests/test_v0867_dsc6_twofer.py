@@ -3,6 +3,8 @@
 # tagged as its own album, disc 1 of 1, is one album: the set they were issued in (a twofer).
 # Before, each sub-folder was planned as its own album and matched to that album's standalone CD;
 # the set's barcode on the scans beside them never counted. Synthetic data only.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import shutil
 import sys
 import unittest

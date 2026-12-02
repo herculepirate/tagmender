@@ -3,6 +3,8 @@
 # profile's record, a waiting plan of several albums remembered by its worst, one version of
 # a split folder applied alone, a crash in a case-only rename of a rewritten cue sheet, Process
 # Folder Again on a "~/" source, and a read-only track. Generated audio.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os as _os, tempfile as _tempfile  # noqa: E402
 _os.environ["XDG_CONFIG_HOME"] = _tempfile.mkdtemp(prefix="tm-config-")
 _os.environ["XDG_STATE_HOME"] = _tempfile.mkdtemp(prefix="tm-state-")

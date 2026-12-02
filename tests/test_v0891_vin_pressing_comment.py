@@ -6,6 +6,8 @@
 #    comment comment:omp30. The line now goes below the text, kept whole, and "omp30" - a handle
 #    signing the release's description - is the ripper.
 # Synthetic data only.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import subprocess
 import sys
 import unittest

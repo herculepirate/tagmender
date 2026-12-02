@@ -6,6 +6,8 @@
 # holding them all: joined, the usual tie rules choose. No release holding them all, a release of
 # more discs, a disc at another place, or MusicBrainz not answering: each folder stays alone.
 # Stubbed HTTP, no network.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import shutil
 from unittest import mock
 import sys

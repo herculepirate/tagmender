@@ -2,6 +2,8 @@
 # profile's library (or a folder inside it) is never looked at as a watched folder - looked at,
 # every album already filed would be filed again, and a pass over a big library never reached the
 # drop folders after it. The Watch a Folder dialog refuses it; one already on the list is skipped.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import sys
 import unittest
 from pathlib import Path

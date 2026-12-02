@@ -3,6 +3,8 @@
 # (SACD Stereo)", "Disc 01 (SACD Multichannel)". Modelled on a 50th-anniversary Japanese edition
 # listed on MusicBrainz as CD layer, stereo SACD layer and multichannel SACD layer of disc 1 (the
 # same tracks on each) and a bonus CD: 2 physical discs. Synthetic data only.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import subprocess
 import sys
 import unittest

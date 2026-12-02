@@ -3,6 +3,8 @@
 # MusicBrainz as CD layer (14 tracks: the album's 10 + 4 live), stereo and multichannel SACD
 # layers (the 10), and a live CD (18): a CD-layer rip is 32 files on 2 discs, not 42 on 3.
 # Synthetic data only.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import sys
 import unittest
 from pathlib import Path

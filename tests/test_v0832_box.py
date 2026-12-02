@@ -2,6 +2,8 @@
 # RM DLX 4CD]") whose discs each carry their own album title (the remix, the live show, the
 # outtakes) are one release: before, each disc was an album of its own and was matched - and
 # filed - apart from the others, one disc to another release's folder.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import sys
 import unittest
 from pathlib import Path

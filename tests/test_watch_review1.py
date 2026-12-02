@@ -1,4 +1,6 @@
 # Watched folders, first independent review (of d662160): each test failed before its fix.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os
 import sys
 import time

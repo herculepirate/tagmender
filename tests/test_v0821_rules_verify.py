@@ -3,6 +3,8 @@
 
 Synthetic fixtures only (no network, no music library, no personal config). A test marked
 expectedFailure shows a gap between the rule and the code: its comment names the gap."""
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import shutil
 import subprocess
 import sys

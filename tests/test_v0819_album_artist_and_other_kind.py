@@ -1,6 +1,8 @@
 # 0.8.19: "Lead artist only" for a joint credit however it arrives (a Discogs release's one text,
 # a credit split one value per artist), no double space where a "/" is removed from a name, and
 # an album known only from pressings of another media tagged as "album known". No network.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import subprocess
 import sys
 import unittest

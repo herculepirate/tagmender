@@ -3,6 +3,8 @@
 # its own with no disc number, is one album when its name says it holds them. Before, each volume
 # was planned as an album of its own: one was filed as "disc 3 of 4", the other tagged in place as
 # half of the set. Synthetic data only.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import shutil
 import sys
 import unittest

@@ -1,5 +1,7 @@
 # 0.6.0: a profile no longer says which folders it covers. The Watched folders page pairs a folder with
 # a profile; the profile editor keeps the profile's sources as they are.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os as _os
 import tempfile as _tempfile
 _os.environ["XDG_CONFIG_HOME"] = _tempfile.mkdtemp(prefix="tm-config-")

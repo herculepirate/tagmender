@@ -5,6 +5,8 @@
 #      never "no candidate": the Overview does not remember it as looked up, the watcher retries it;
 # - 3: every plan entry carries the key of the album it was found as, also a set planned as a
 #      row per disc: a Look Up or Refresh of those rows asks for that album again.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os as _os, tempfile as _tempfile  # noqa: E402
 _os.environ.setdefault("XDG_CONFIG_HOME", _tempfile.mkdtemp(prefix="tm-config-"))
 _os.environ.setdefault("XDG_STATE_HOME", _tempfile.mkdtemp(prefix="tm-state-"))

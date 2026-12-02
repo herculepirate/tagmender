@@ -7,6 +7,8 @@
 # - the status bar's Apply progress shows while Apply runs, fills by files, ends "Applied N albums"
 #   and hides; Cancel ends it "Stopped after N of M"; Save Tags shows it too.
 # TAGMENDER_SHOTS877=<dir> saves screenshots of the rows and the bar, light and dark.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os
 import sys
 import threading

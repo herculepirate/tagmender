@@ -5,6 +5,8 @@
 # there, renaming in place, cue sheets, USB-stick names, the mount guard, folders that cannot be
 # written), File safety (backups kept app-wide, cleaned automatically, the jobs that lose Undo),
 # scans (languages, how many), saved lookups, and Test Connection (connection.py, doctor).
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os as _os, tempfile as _tempfile  # noqa: E402
 _os.environ["XDG_CONFIG_HOME"] = _tempfile.mkdtemp(prefix="tm-config-")
 _os.environ["XDG_STATE_HOME"] = _tempfile.mkdtemp(prefix="tm-state-")

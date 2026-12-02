@@ -5,6 +5,8 @@
 # copies of a track in another format, a folder-name catalogue number and a shop sticker,
 # two web versions fitting alike, older merge modes, Sources against the providers, a disc
 # of a set kept in place, and the plan header's merge mode. Generated audio, mocked answers.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os as _os, tempfile as _tempfile  # noqa: E402
 _os.environ["XDG_CONFIG_HOME"] = _tempfile.mkdtemp(prefix="tm-config-")
 _os.environ["XDG_STATE_HOME"] = _tempfile.mkdtemp(prefix="tm-state-")

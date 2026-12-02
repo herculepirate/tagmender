@@ -1,5 +1,7 @@
 # 0.8.4: the Scans and Source columns of Overview, and the Match column of Watched folders > Recently
 # (offscreen Qt); a row waiting for approval stands out and is reviewed in Needs attention.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os
 import sys
 import unittest

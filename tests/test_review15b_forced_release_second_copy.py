@@ -8,6 +8,8 @@ the choice is silently dropped and the album is searched for again (here: "no ca
 found"). The same with a copy profile once the album was copied: the plan's files are then
 the copies (fe["src"] is the earlier copy), and choosing another release for the album does
 nothing. Before, choose_release stored the plain link and the release was used."""
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os
 import sys
 import unittest

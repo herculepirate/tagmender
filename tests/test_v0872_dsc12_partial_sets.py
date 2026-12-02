@@ -6,6 +6,8 @@
 # one job with any total the album's files need made consistent, undone as one. Another pressing of
 # the album is kept apart and flagged; a second copy of a disc already filed is kept apart (MOV-4);
 # an SACD layer's copy still goes inside (MED-22c). Synthetic audio (ffmpeg), mocked MusicBrainz.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os
 import shutil
 import sqlite3

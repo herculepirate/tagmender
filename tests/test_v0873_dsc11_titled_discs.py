@@ -5,6 +5,8 @@
 # different discs, they are one album, filed together. And a naming that keeps the album title's
 # first words only ($words(%album%,N)) still names an album folder above the disc folders.
 # Synthetic data only (the DSC-11 fixture of test_v0871_dsc11_one_release_folders).
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import sys
 import unittest
 from pathlib import Path

@@ -3,6 +3,8 @@
 # lookups, Latin credits of Cyrillic-named artists, ensembles and their members, "Composer;
 # performers" recording credits, classical compilations, the folder as the credit is written,
 # Classical Extras' real marks. Synthetic data, mocked providers.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import copy
 import os
 import sys

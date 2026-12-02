@@ -9,6 +9,8 @@
 # filed in the CD layer's "Disc 01". Now a look-up's workers work a set of sibling albums out once
 # between them (engine.SharedSets), as the command line does: one row, each copy in its own folder.
 # Synthetic files, mocked providers (the release modelled in test_v0890_med22d_layer_tracks).
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import sys
 import threading
 import unittest

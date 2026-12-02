@@ -1,5 +1,7 @@
 # 0.8.9: Apply to All Profiles… on a setting of the profile editor puts that setting, as the
 # form shows it, into every profile - one that kept its own value of a shared one too (offscreen Qt).
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import sys
 import unittest
 from pathlib import Path

@@ -781,7 +781,10 @@ def album_tags(rel, settings=None, per_medium=None) -> dict:
         t["asin"] = [rel["asin"]]
     labels = [li for li in rel.get("label-info") or [] if li]
     lnames = list(dict.fromkeys((li.get("label") or {}).get("name") for li in labels if (li.get("label") or {}).get("name")))
-    catnos = list(dict.fromkeys(li["catalog-number"] for li in labels if li.get("catalog-number")))
+    # PRF-2: MusicBrainz's "[none]" says the release has no catalogue number - a placeholder, never
+    # written as one (Lord Huron - Long Lost's digital release)
+    catnos = list(dict.fromkeys(li["catalog-number"] for li in labels if li.get("catalog-number")
+                                and str(li["catalog-number"]).strip().casefold() not in ("[none]", "none")))
     if lnames:
         t["label"] = lnames
     if catnos:

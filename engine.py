@@ -4283,7 +4283,7 @@ class Engine:
         base = dict(source_dir=str(g.folder), files=files, provider_errors=errors)
         if out and out.get("status") in ("ignored", "skipped"):   # a rule matched the identified release
             return self._unresolved(out, files, base, errors)
-        if out and out.get("status") == "auto" and out.get("best"):
+        if out and out.get("status") == "auto" and out.get("best") and not (out.get("album_only") or {}).get("unproven"):
             prov = {"mb": "musicbrainz"}.get(out["best"]["source"], out["best"]["source"])
             try:
                 p = self._identified(out, album, files, base)
@@ -4380,6 +4380,15 @@ class Engine:
                 if out.get("own_disproved"):
                     # (TagMender's own earlier pick lost its standing: its writes go, TAG-1)
                     ao.restore = self._withdraw_own(ao.files, out, errors=errors)
+                guess = (out.get("best") or {}).get("tie_guess")
+                if guess and ao.status == "identified":
+                    # TIE-1 (amended by PRF-1, 2026-12-02): the pressing a tie-break chose is only
+                    # suggested - Album > Use Suggested Pressing writes it - never its pressing's tags
+                    sg = suggestion_of(guess, out.get("best") or {})
+                    ao.suggested = sg
+                    words = f"pressing suggested ({sg.get('by')}), not proven by your copy (TIE-1)"
+                    ao.why = list(ao.why) + [words]
+                    ao.notes = list(getattr(ao, "notes", None) or []) + [words]
                 return ao
             except Exception as exc:
                 self.log.warning("album-only tags for %s: %s", g.folder, exc)
@@ -5189,6 +5198,11 @@ class Engine:
             # (the Discogs release MusicBrainz links is the same pressing only with the same discs:
             # a 3-CD edition linking its 1-CD bonus EP is no twin - none of the EP's fields)
             dgid = self._discogs_twin(best, rel, dgid)
+        if album_wide and not dgid and self.dm is not None and (self.use_discogs or self.token):
+            # PRF-1 (C): an unproven album MusicBrainz found with no Discogs release linked: the
+            # Discogs release of the album the matcher scored best fills the album's tags (its
+            # master's, pooled: _album_wide_discogs) - never its pressing's (_album_only)
+            dgid = _album_discogs_pick(out)
         es = self.profile.enrichment()
         dparts = None
         wide_note = ""
@@ -5647,10 +5661,24 @@ class Engine:
         others.sort(key=lambda x: -(x.get("confidence") or 0))
         seen, pooled = set(), []
         for d in [base, det] + [details(x.get("id")) for x in others]:
-            if d and d.get("master_id") == mid and d.get("id") not in seen:
+            if d and d.get("master_id") == mid and d.get("id") not in seen and len(pooled) < mc.POOL_LOOKUPS:
                 seen.add(d.get("id"))
                 # (edition credits - remastering, mastering, lacquer cut - of the base only)
                 pooled.append(fields_of(d if d is base else dm.without_edition_credits(d)))
+        if len(pooled) < mc.POOL_LOOKUPS and master:
+            # ORG-3: the master's other versions too, not only those a search happened to score
+            try:
+                versions = (http.get_json(f"https://api.discogs.com/masters/{mid}/versions?per_page=100",
+                                          "discogs") or {}).get("versions") or []
+            except Exception:
+                versions = []
+            for rid in mc.pool_versions(versions, seen, master.get("main_release")):
+                if len(pooled) >= mc.POOL_LOOKUPS:
+                    break
+                d = details(rid)
+                seen.add(rid)
+                if d and d.get("master_id") == mid and (not n or mc.discogs_audio_tracks(d) == n):
+                    pooled.append(fields_of(dm.without_edition_credits(d)))
         wide = dm.album_wide_only(shape_fields(dm.pool_album_wide([fields_of(base)] + pooled, master), es, dm))
         return wide, base, master, len(pooled)
 
@@ -5796,6 +5824,9 @@ class Engine:
                 self.log.info("album-wide tags of %s: %s", p.source_dir, exc)
         tied = info.get("tied") or []
         years = {t.get("year") for t in tied}
+        # PRF-1 (D): your copy's own barcode is written whatever pressing is proven (the plugin's
+        # copy_barcode)
+        barcode = info.get("copy_barcode") or ((src or (None,))[0] or {}).get("copy_barcode") or ""
         same_recordings = self._tied_recordings_agree(tied, p.targets)
         targets = []
         for t in p.targets:
@@ -5814,7 +5845,7 @@ class Engine:
                 else:
                     t.pop("date", None)
                 t["musicbrainz_albumid"] = list(t["~mb_original"])
-                targets.append(t)
+                targets.append(_with_copy_barcode(t, barcode))
                 continue
             t = mc.album_only_tags(t, tied, same_recordings, other_kind=bool(info.get("other_kind")),
                                    media_held=bool(info.get("media")))               # (MED-2)
@@ -5837,8 +5868,14 @@ class Engine:
                 if pick_year and str(first)[:4] == str(pick_year):
                     for k in ("originaldate", "originalyear"):
                         t.pop(k, None)
+            if info.get("unproven"):
+                # PRF-1: nothing of your copy proves a pressing: none of theirs is yours, whatever
+                # they share - no label, country or media, the album's first release for the date
+                for k in ("label", "releasecountry", "media"):
+                    t.pop(k, None)
             if len(years) == 1 and None not in years and "" not in years and not info.get("scans") \
-                    and not info.get("edition") and not info.get("doubt") and not info.get("media"):
+                    and not info.get("edition") and not info.get("doubt") and not info.get("media") \
+                    and not info.get("unproven"):
                 t["date"] = [str(next(iter(years)))]
             else:
                 first = t.get("originaldate") or t.get("originalyear")
@@ -5851,8 +5888,9 @@ class Engine:
             # discogs_status, discogs_date_added ...), and the release's status and script are
             # its own. (Picard's hidden variables of the one pressing - its comment, catalogue
             # number ... - are no album-only facts: only those of the album's tracks stay.)
-            targets.append({k: v for k, v in t.items()
-                            if (k in ALBUM_ONLY_HIDDEN if k.startswith("~") else levels.album_field(k))})
+            targets.append(_with_copy_barcode({k: v for k, v in t.items()
+                                               if (k in ALBUM_ONLY_HIDDEN if k.startswith("~") else levels.album_field(k))},
+                                              barcode))
         isrc_note = []
         p.targets = _drop_isrcs(targets, p.source_dir, isrc_note)
         p.release_id, p.url, p.tier = "", "", "album_only"
@@ -5865,6 +5903,7 @@ class Engine:
                  # (MED-2: your audio is none of the pressings listed - a hi-res download of an
                  # album listed only on CD and vinyl)
                  else f"{info['media']}, and no pressing listed is of your audio's kind" if info.get("media") and len(tied) == 1
+                 else "nothing of your copy proves the pressing (PRF-1)" if info.get("unproven")
                  else f"{len(tied)} pressings fit equally")
         p.why = list(p.why) + [f"pressing unknown ({doubt}): album tags only; "
                                "release IDs, catalogue number, barcode and every field of one pressing left empty"] \
@@ -6899,6 +6938,7 @@ class Engine:
         if not any(t.get("album") for t in targets):
             return None
         targets = _drop_isrcs(targets, base["source_dir"], notes)
+        targets = [_with_copy_barcode(t, (out or {}).get("copy_barcode") or "") for t in targets]   # PRF-1 (D)
         missing = "; ".join(w for w in out.get("why") or [] if w) or "no release proven"
         words = f"album established, release not proven: {missing}"
         codes = [c for c in reasons.classify(missing) if c != "other"] or ["other"]
@@ -9987,7 +10027,7 @@ outage_notes = ma.outage_notes      # {host: note} for hosts whose every call fa
 _ORIGINAL_PRESSING = {"barcode", "catalognumber", "label", "releasecountry", "asin", "date", "media",
                       "script", "releasestatus", "musicbrainz_discid", "discogs_release_id", "discogs_uri",
                       "discogs_released", "discogs_year", "discogs_notes", "discogs_catalognumber"}
-ALBUM_ONLY_HIDDEN = {"~remove", "~mb_original", "~copy_media", "~multiartist", "~absolutetracknumber", "~totalalbumtracks", "~albumartists",
+ALBUM_ONLY_HIDDEN = {"~remove", "~mb_original", "~copy_media", "~copy_barcode", "~multiartist", "~absolutetracknumber", "~totalalbumtracks", "~albumartists",
                      "~albumartist_credit",
                      "~albumartistcomment", "~artists", "~artistcomment", "~artists_sort", "~artists_comments",
                      "~artists_countries", "~recordingtitle", "~recordingcomment", "~length", "~video", "~datatrack",
@@ -10809,6 +10849,31 @@ _PICK_TRACK_KEYS = ("tracknumber", "totaltracks", "discnumber", "totaldiscs", "m
 # ORG-1: what your copy was made from as MusicBrainz names the medium (the plugin's MEDIA_OF_KIND)
 _MEDIA_OF_KIND = {"digital": "Digital Media", "vinyl": "Vinyl", "cassette": "Cassette", "cd": "CD"}
 ORG_MIN_ARTIST = 0.4          # ORG-1: an artist this unlike yours is another's album (the plugin's ALBUM_MIN_ARTIST)
+
+
+ALBUM_MIN_CONFIDENCE = 50.0      # PRF-1 (C): below, a Discogs candidate is not the album (the plugin's)
+
+
+def _album_discogs_pick(out) -> str:
+    """PRF-1 (C): the Discogs release of the album an unproven album's Discogs tags come from when
+    MusicBrainz links none (the plugin's album_pick): one the matcher scored whose tracks fit your
+    files, at least ALBUM_MIN_CONFIDENCE, its artist yours - the same artist and title first, then
+    the most confident. "" when none."""
+    cands = [x for x in (out or {}).get("discogs_scored") or () if x.get("tracks_ok")
+             and (x.get("confidence") or 0) >= ALBUM_MIN_CONFIDENCE
+             and (x.get("artist_sim") is None or x["artist_sim"] >= ORG_MIN_ARTIST)]
+    cands.sort(key=lambda x: (not ((x.get("artist_sim") or 0) >= 0.85 and (x.get("title_sim") or 0) >= 0.85),
+                              -(x.get("confidence") or 0)))
+    return str(cands[0]["id"]) if cands else ""
+
+
+def _with_copy_barcode(t: dict, barcode: str) -> dict:
+    """PRF-1 (D): an unproven album's target with your copy's own barcode (marked ~copy_barcode, so
+    levels.restrict writes it on an album-only or Partial album)."""
+    if barcode:
+        t["barcode"] = [barcode]
+        t["~copy_barcode"] = [barcode]
+    return t
 
 
 def _copy_made_from(album) -> str:

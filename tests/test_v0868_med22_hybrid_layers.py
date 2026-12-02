@@ -4,6 +4,8 @@
 # of the CD layers is discs 1 and 2 of 2, every track present; a single hybrid SACD's CD-layer
 # rip is 1 of 1. Version folders of the SACD layers ("2.0/", "5.1/") still find their own layer
 # (match_core.version_view keeps every medium). Synthetic data only.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import subprocess
 import sys
 import unittest

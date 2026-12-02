@@ -8,6 +8,8 @@
 # the hybrid SACD as CD layer "The Original Album", "Stereo" and "Quadraphonic" layers (the quad mix
 # other recordings, no work links), then a bonus CD and a DVD; Discogs lists the SACD once
 # ("SACD-1"...), its credits release-wide for "SACD-1 to SACD-3" and one track's own arranger.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import subprocess
 import sys
 import unittest

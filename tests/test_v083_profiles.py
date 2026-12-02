@@ -2,6 +2,8 @@
 # Several albums listed: each has a Profile drop-down in its row; by default the one chosen
 # above, or another of your choice. Look Up plans each album with its own profile, and Apply
 # runs one job per profile; a second Apply of albums left out of the first is a new job.
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import sys
 import unittest
 from pathlib import Path

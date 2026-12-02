@@ -16,6 +16,8 @@ Rush - Grace Under Pressure (1984)(US)[LP][24-96][FLAC]: Discogs 1851295 (German
 lengths were typed off the sleeve, scored 100 against 83.6 for every other pressing and was
 filed Resolved, exact, as "[1984 Vinyl Rip 818 476-1 Q]". Synthetic albums and candidates,
 mocked providers: no library, no network."""
+import os as _prf_os  # noqa: E402
+_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
 import os as _os, tempfile as _tempfile  # noqa: E401
 _os.environ.setdefault("XDG_CONFIG_HOME", _tempfile.mkdtemp(prefix="tm-config-"))
 _os.environ.setdefault("XDG_STATE_HOME", _tempfile.mkdtemp(prefix="tm-state-"))

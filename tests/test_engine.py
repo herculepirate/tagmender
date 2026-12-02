@@ -304,8 +304,11 @@ class Identify(Base):
         eng.cfg["preferred_countries"] = ["US"]
         eng.cfg["prefer_source"] = ""
         p = eng.identify(eng.albums_in(d)[0])
-        self.assertEqual((p.status, p.provider), ("identified", "musicbrainz"), (p.tier, p.why, p.evidence))
-        self.assertFalse([k for k in p.targets[0] if k.startswith("discogs_")])   # the other pressing stays out
+        # (PRF-5, 0.9.7: the album's Discogs tags join MusicBrainz's pick - the other pressing's own stay out)
+        self.assertEqual((p.status, p.provider), ("identified", "musicbrainz+discogs"), (p.tier, p.why, p.evidence))
+        self.assertEqual(p.targets[0].get("discogs_style"), ["Ambient"])
+        for k in ("discogs_release_id", "discogs_catalognumber", "discogs_released", "discogs_uri"):
+            self.assertNotIn(k, p.targets[0])                                   # the other pressing stays out
         # TIE-1 (2026-11-20): the country order's pick is written in full, marked guessed
         self.assertEqual(p.tier, "exact")
         self.assertEqual(p.targets[0]["catalognumber"], ["OTHER-100"])

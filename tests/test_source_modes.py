@@ -319,9 +319,12 @@ class Modes(Base):
         eng, p = self.plan(d, http, source="musicbrainz_preferred")
         a = p["albums"][0]
         ident = a["identification"]
-        self.assertEqual((ident["status"], ident["provider"], ident["tier"]), ("identified", "musicbrainz", "exact"))
+        # (PRF-5, 0.9.7: the album's Discogs tags join MusicBrainz's proven pick, no Discogs pressing's)
+        self.assertEqual((ident["status"], ident["provider"], ident["tier"]),
+                         ("identified", "musicbrainz+discogs", "exact"))
         ch = a["files"][0]["changes"]
         self.assertEqual(ch["musicbrainz_albumid"], ["mb-x"])
+        self.assertNotIn("discogs_released", ch)
         self.assertIsNone(ch["discogs_release_id"])
         self.assertIsNone(ch["discogs_catalognumber"])
         self.assertIn("removes your Discogs release ID 900", a["notes"])

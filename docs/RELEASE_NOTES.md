@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.9.7
+
+**A proven MusicBrainz release gets the album's Discogs tags, as the Discogs Enrichment plugin writes them**
+- MusicBrainz's release proven by your copy (disc ID, barcode, the shop's UPC) with no Discogs entry of that pressing: the album's Discogs credits, companies, genres, styles and master are written, pooled from its Discogs releases - never a Discogs pressing's ID, barcode, label, country, date or media; MusicBrainz's stay. Before, no Discogs tag at all (Daniel Rossen - Silent Hour Golden Mile, Low Roar - 0, Lord Huron - The Cosmic Selector Vol. 1) (PRF-5).
+- A Discogs release MusicBrainz links whose format your copy rules out - an MP3-only download beside your FLAC files - is not your pressing: the album's tags only, not its release ID, media or format (Low Roar - ross.) (PRF-6).
+
+**Names and dates**
+- A title the proof of the album says is the database's replaces yours even under the replace threshold, and names the folder: Nick Mulvey - First Mind (24-96), proven by its fingerprints at 83, is "First Mind", no longer "Nick Mulvey" (ALB-6).
+- The album's original date as precisely as it is known: the earliest full date of the master's year among the album's Discogs releases, not the year alone (Hollow Coves - Nothing To Lose: 2024-03-01) (DAT-6); the plan never replaces your file's full date with its year (DAT-5).
+
 ## 0.9.6
 
 **Unproven pressings, as the Discogs Enrichment plugin decides them**

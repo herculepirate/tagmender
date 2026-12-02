@@ -9074,6 +9074,8 @@ def summarize(res):
             # (BAR-1b: the release's tracks are the files', and at least half the lengths agree)
             # (TOC-1: your disc's TOC is this release's, its title agreeing: proof of the album)
             "toc_proven": bool(b.get("toc_proven")),
+            # (ALB-6: the names - "album", "artist" - your copy's proof says are the database's)
+            **({"names_proven": list(b["names_proven"])} if b.get("names_proven") else {}),
             # (FIL-1: your copy's own barcode or catalogue number proves it; the pressing a guess)
             "own_number": bool(b.get("own_number")), "guessed_pick": bool(b.get("guessed_pick")),
             # (TIE-1: chosen by a tie-break alone - the pressing proposed, the album known: engine)
@@ -10563,7 +10565,10 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
                               "tracks_ok": bool(s.get("tracks_ok")), "artist_sim": s.get("artist_sim"),
                               "title_sim": s.get("title_sim"),
                               # ORG-2: it carries your copy's code (catalogue number, barcode), nothing against it
-                              "carries": mc.carries_copy_code(s) and not (s.get("clues_against") or s.get("conflict"))}
+                              "carries": mc.carries_copy_code(s) and not (s.get("clues_against") or s.get("conflict")),
+                              # PRF-5 (the plugin's album_pick): your copy proves it / something of it is against it
+                              "proven": bool(mc.copy_proves(s)),
+                              "against": bool(s.get("clues_against") or s.get("conflict"))}
                              for s in sorted((dg_res or {}).get("scored") or [], key=lambda s: -s["confidence"])]
     out.update(status=status, why=why, best=summarize(final), alts=alts, pool=pool, choices=release_choices((mb_res, dg_res)),
                sure_picks=sure_picks, release_ids=release_ids_view(final, (mb_res, dg_res), album),

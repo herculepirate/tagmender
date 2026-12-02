@@ -116,7 +116,8 @@ class PRF1_Engine(_Fixture):
             self.assertEqual(where.get("barcode"), ["067003150354"])          # (D: your copy's own)
         self.assertEqual(changes.get("tagmender"), ["Partial"])
         self.assertEqual(changes.get("discogs_pressing"), ["unproven"])      # (both tools' marks)
-        self.assertEqual(p.targets[0].get("date"), ["1999"])                 # (the album's first release)
+        # (the album's first release - DAT-6: its full date, the pooled original CD's, not the master's year)
+        self.assertEqual(p.targets[0].get("date"), ["1999-06-01"])
         self.assertEqual(p.targets[0].get("performer:bass"), ["Jon Bass"])   # (ORG-1's pooled tags)
         self.assertTrue(any("PRF-1" in w for w in p.why), p.why)
 

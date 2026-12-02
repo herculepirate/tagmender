@@ -5482,6 +5482,26 @@ def format_contradictions(best):
     return [x for x in best.get("clues_against") or () if _FORMAT_AGAINST.search(x)]
 
 
+# PRF-6: what your copy's own kind says against a release - the medium your folder or rip log
+# names, a lossy-only download for lossless files (file_clues' against-clues of what it is made of)
+_KIND_AGAINST = re.compile(r"^folder name says (?:vinyl|cd), this pressing is |^your copy is (?:vinyl|cd) \(|"
+                           r"^your folder has .*, so not this (?:digital|vinyl|cassette|video)|"
+                           + re.escape(LOSSY_ONLY_AGAINST))
+
+
+def format_against_copy(album, cand) -> list:
+    """PRF-6: what your copy (ALBUM: its folder name, rip log, audio) says against CAND's format,
+    as the matcher scores it (file_clues): another medium than your copy's, a CD your hi-res or
+    non-CD-sector files cannot come from, a lossy-only download for lossless files. [] when nothing
+    does (a candidate of your copy's kind, or a copy whose kind nothing says)."""
+    clues, against = {}, []
+    try:
+        file_clues(album or {}, cand or {}, clues, against)
+    except Exception:
+        return []
+    return [x for x in against if _FORMAT_AGAINST.search(x) or _KIND_AGAINST.search(x)]
+
+
 # Tie-breaks that pick a pressing when nothing about your copy tells them apart
 FALLBACK_PICKS = ("country preference", "original pressing", "duplicate", "release type preference",
                   "format preference", "earliest entry")
@@ -6356,12 +6376,22 @@ def classify(scored, cfg):
                   or (best.get("titles_agree") or 0) * 2 >= n_rel > 0)   # (no titles and no lengths: nothing disagrees)
     by_barcode = bool(barcode_proves(best) and best["tracks_ok"] and not best.get("conflict")
                       and best["artist_sim"] >= cfg["auto_min_artist"] and album_fits)
+    # ALB-6: a name the proof says is the database's is written so, whatever the confidence's
+    # replace threshold (plan.diff_tags: names_proven) - a fingerprint or ISRC only on a release of
+    # RECORDINGS_EXCUSE_MIN_TRACKS tracks at least, all there (CONF-1: a single's recordings recur)
+    names_ok = proof not in ("audio fingerprint", "ISRC") or \
+        (best["tracks_ok"] and n_tracks >= RECORDINGS_EXCUSE_MIN_TRACKS)
+    if proven and best["artist_sim"] < cfg["auto_min_artist"] and not split_credit and names_ok:
+        best["names_proven"] = list(dict.fromkeys(list(best.get("names_proven") or ()) + ["artist"]))
     if proven and best["title_sim"] < cfg["auto_min_title"]:
         best["notes"] = best["notes"] + [f"title differs from the folder's; {proof} proves the album, "
                                          f"so the database title is used ({best['cand'].get('title')})"]
+        if names_ok:
+            best["names_proven"] = list(dict.fromkeys(list(best.get("names_proven") or ()) + ["album"]))
     elif by_barcode and best["title_sim"] < cfg["auto_min_title"]:
         best["notes"] = best["notes"] + [f"title differs from your tags'; your barcode is this release's, "
                                          f"so its title is used ({best['cand'].get('title')}) (BAR-8)"]
+        best["names_proven"] = list(dict.fromkeys(list(best.get("names_proven") or ()) + ["album"]))
     elif best["title_sim"] < cfg["auto_min_title"]:
         why.append(f"title similarity {best['title_sim']:.2f} < {cfg['auto_min_title']}")
     barcode_decides = barcode_proves(best)

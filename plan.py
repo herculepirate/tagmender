@@ -134,6 +134,9 @@ class Proposal:
     lengths_missing: bool = False       # exact tier, and the release lists no track lengths to compare
     most_lengths: bool = False          # BAR-1b: the files are the release's tracks, half their lengths agree at least
     toc_proven: bool = False            # TOC-1: your disc's TOC is this release's (exact disc ID), its title agreeing
+    # ALB-6: the names ("album", "artist") the proof of the album says are the database's
+    # (match_core.classify): written whatever the replace threshold (diff_tags)
+    names_proven: list = field(default_factory=list)
     own_number: bool = False            # FIL-1: your copy's own barcode or catalogue number proves the release
     number_proven: bool = False         # FIL-2: ... on it, every track there, and it lists no lengths
     guessed_pick: bool = False          # FIL-1: the pressing was picked by country order / original date (a guess)
@@ -354,8 +357,19 @@ def _total_with_number(before: dict, target: dict, profile, changes: dict, rows:
             rows.append({"field": tot, "before": b, "after": a, "action": action})
 
 
-def diff_tags(before: dict, target: dict, profile, confidence: float, extra_removals=()):
-    """(changes {field: [..] | None}, rows [{field, before, after, action}])."""
+# ALB-6: the fields each name the proof of the album says is the database's (Proposal.names_proven)
+PROVEN_NAME_FIELDS = {"album": ("album",),
+                      "artist": ("albumartist", "albumartists", "albumartistsort", "artist", "artists", "artistsort")}
+
+
+def proven_fields(prop) -> frozenset:
+    """ALB-6: the fields the proof of the album writes whatever the replace threshold."""
+    return frozenset(f for n in getattr(prop, "names_proven", None) or () for f in PROVEN_NAME_FIELDS.get(n, ()))
+
+
+def diff_tags(before: dict, target: dict, profile, confidence: float, extra_removals=(), proven=frozenset()):
+    """(changes {field: [..] | None}, rows [{field, before, after, action}]). PROVEN: fields the
+    proof of the album replaces whatever the confidence (ALB-6: proven_fields)."""
     changes, rows = {}, []
     replace_ok = confidence >= _threshold(profile, "replace_min_confidence")
     if "albumartist" in target and "albumartists" not in target:
@@ -407,12 +421,18 @@ def diff_tags(before: dict, target: dict, profile, confidence: float, extra_remo
             continue
         if not a or a == b:
             continue
+        if f in ("date", "originaldate") and len(a) == 1 and len(b) == 1 and \
+                len(str(b[0])) > len(str(a[0])) and str(b[0]).startswith(str(a[0])):
+            # DAT-5 / DAT-6: a date that says less of the same day ("2024" for your "2024-03-01")
+            # never replaces the full one your file holds
+            rows.append({"field": f, "before": b, "after": b, "action": "kept (the same date, more precise)"})
+            continue
         if not b:
             changes[f] = a
             rows.append({"field": f, "before": b, "after": a, "action": "added"})
         elif pol == "fill_missing":
             rows.append({"field": f, "before": b, "after": b, "action": "preserved"})
-        elif replace_ok or f.startswith("tagmender"):
+        elif replace_ok or f.startswith("tagmender") or f in proven:
             changes[f] = a
             rows.append({"field": f, "before": b, "after": a, "action": "changed"})
         else:
@@ -2672,7 +2692,7 @@ class Planner:
                 t0 = dict(targets.get(f0) or {})
                 gone0 = [x for x in (t0.get("~remove") or [])
                          if x not in t0 and p.policy(x) not in ("preserve", "lock", "fill_missing")]
-                ch0, _r0 = diff_tags(b0, t0, p, conf, gone0)
+                ch0, _r0 = diff_tags(b0, t0, p, conf, gone0, proven_fields(prop))
                 m0 = {**b0, **{k: v for k, v in ch0.items() if v is not None}}
                 for k, v in ch0.items():
                     if v is None:
@@ -2912,7 +2932,8 @@ class Planner:
             for num_, tot_ in tagio.NUMBER_PAIRS:      # (and the number is "5/9" as it stands: rewritten)
                 if tot_ in v_inside and before.get(num_) and before.get(tot_):
                     before_d[num_] = [f"{before[num_][0]}/{before[tot_][0]}"]
-            changes, rows = diff_tags(before_d, target, p, conf if identified else 100.0, removals)
+            changes, rows = diff_tags(before_d, target, p, conf if identified else 100.0, removals,
+                                      proven_fields(prop) if identified else frozenset())
             if identified:
                 _numbered_with_ids(before_d, target, p, changes, rows)
                 _total_with_number(before_d, target, p, changes, rows)

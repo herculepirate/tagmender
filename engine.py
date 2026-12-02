@@ -3346,7 +3346,7 @@ class Engine:
             return False
         return linked and bool(twin) and _disc_shape(twin) == _disc_shape(cand)
 
-    def _discogs_twin(self, best, rel, dgid) -> str:
+    def _discogs_twin(self, best, rel, dgid, album=None, against=None) -> str:
         """TAG-4: of the Discogs releases a MusicBrainz release links (best's discogs_ids, dgid
         first), the first that is the same pressing by its discs: as many audio discs with as
         many tracks (in all within a tenth: Discogs lists headings and index tracks its own way)
@@ -3354,7 +3354,9 @@ class Engine:
         other disc of it is no CD (a DVD-Audio Discogs lists apart, IDM-1). "" when none is (a
         3-CD edition linking its 1-CD bonus EP). The MusicBrainz release's discs are rel's
         (fetched), else the match's own when it is the whole release (not one disc of it,
-        BOX-2). Unknown shapes keep dgid."""
+        BOX-2). Unknown shapes keep dgid. PRF-6: one whose format your copy (ALBUM) contradicts -
+        an MP3-only download for lossless files, another medium than your copy's - is no twin
+        either: its reasons appended to AGAINST."""
         mine, fmts = [], []
         if rel:
             try:
@@ -3385,7 +3387,17 @@ class Engine:
             cds = len(theirs) < len(mine) and theirs == mine[:len(theirs)] and len(fmts) == len(mine) and \
                 all(mc.medium_type(f) != "cd" for f in fmts[len(theirs):])
             if same or cds:
-                return x
+                # PRF-6: the same discs, but a format your copy cannot be (Low Roar - ross.: MusicBrainz's
+                # release proven by your barcode links Discogs 14378803, an MP3-only download, beside
+                # your FLAC files) - no twin of your pressing: the album's tags only (_identified)
+                bad = mc.format_against_copy(album, ma.discogs_candidate(det, self.dm)) if album else []
+                if not bad:
+                    return x
+                self.log.info("Discogs %s linked by MusicBrainz %s is not your copy's pressing: %s", x,
+                              best.get("mb_id") or best.get("id"), "; ".join(bad))
+                if against is not None:
+                    against.append((x, bad))
+                continue
             self.log.info("Discogs %s linked by MusicBrainz %s is another release: %d disc(s) of %d track(s), "
                           "not %d of %d", x, best.get("mb_id") or best.get("id"), len(theirs), sum(theirs),
                           len(mine), sum(mine))
@@ -5194,18 +5206,37 @@ class Engine:
                 # (the original cannot be read or does not line up with your files: the pick stays,
                 # and the original's ID is not written - one release's tags, never two)
                 mb_original = dict(mb_original, id="")
+        twin_against = []
         if dgid and best.get("source") == "mb" and self.dm is not None and (self.use_discogs or self.token):
             # (the Discogs release MusicBrainz links is the same pressing only with the same discs:
-            # a 3-CD edition linking its 1-CD bonus EP is no twin - none of the EP's fields)
-            dgid = self._discogs_twin(best, rel, dgid)
+            # a 3-CD edition linking its 1-CD bonus EP is no twin - none of the EP's fields; PRF-6:
+            # nor one of a format your copy cannot be - an MP3 download for your FLAC files)
+            dgid = self._discogs_twin(best, rel, dgid, album, twin_against)
+        wide_only = ""
         if album_wide and not dgid and self.dm is not None and (self.use_discogs or self.token):
             # PRF-1 (C): an unproven album MusicBrainz found with no Discogs release linked: the
             # Discogs release of the album the matcher scored best fills the album's tags (its
             # master's, pooled: _album_wide_discogs) - never its pressing's (_album_only)
             dgid = _album_discogs_pick(out)
+        elif not dgid and mbid and best.get("source") == "mb" and tags_mb is not None and \
+                self.dm is not None and (self.use_discogs or self.token) and \
+                self.profile.enrichment()["merge_mode"] != "mb_only":
+            # PRF-5: MusicBrainz's release is proven (your disc ID, barcode, shop UPC) and Discogs has
+            # no entry of that pressing (none linked, or PRF-6: one your copy's format rules out): the
+            # album's Discogs tags - credits, styles, companies, master - pooled from its Discogs
+            # releases (ORG-1/ORG-3), as the plugin writes them; never one Discogs pressing's IDs,
+            # barcode, catalogue number, label, country, date or media - MusicBrainz's stay
+            # (Daniel Rossen - Silent Hour Golden Mile, Low Roar - 0, Lord Huron - The Cosmic Selector)
+            dgid = _album_discogs_pick(out)
+            if dgid:
+                wide_only = ("; ".join(f"Discogs {x} linked by MusicBrainz is not your copy's pressing "
+                                       f"({'; '.join(bad)}) (PRF-6)" for x, bad in twin_against)
+                             or f"MusicBrainz release {mbid} is proven by your copy and Discogs lists no entry of "
+                                "that pressing")
         es = self.profile.enrichment()
         dparts = None
         wide_note = ""
+        pool_dates = []                   # DAT-6: the pooled Discogs releases' own dates
         cls = None                        # CLS-2: (classical, reasons), once both releases are read
         if dgid and self.dm is not None and (self.use_discogs or self.token):
             try:
@@ -5230,15 +5261,25 @@ class Engine:
                                        tracks_det=full, classical=cls[0]) if full else None
                 if fparts and fparts[1] is not None and len(fparts[1]) == len(files) and fparts[2] == dparts[2]:
                     dparts = fparts
-            if album_wide and dparts and det and not best.get("tracks_of") and hasattr(self.dm, "pool_album_wide"):
+            if (album_wide or wide_only) and dparts and det and not best.get("tracks_of") and \
+                    hasattr(self.dm, "pool_album_wide"):
                 # ORG-1: the album's Discogs tags from all its releases, never one pressing's
                 plain = not (best.get("slots") or best.get("version_tracks") or best.get("box_disc"))
                 try:
                     dparts, wide_note = self._album_wide_discogs(
                         det, dparts, out, album, len(files), es, cls[0], (mb_original or {}).get("discogs") or "",
-                        bool(best.get("whole_works")), plain)
+                        bool(best.get("whole_works")), plain, pool_dates)
                 except Exception as exc:
                     self.log.warning("album-wide Discogs tags of %s: %s", dgid, exc)
+            if wide_only and dparts:
+                # PRF-5: only what is true of the album - no Discogs pressing's tags beside MusicBrainz's
+                # proven ones (the plugin's album_wide_only)
+                dparts = (self.dm.album_wide_only(dparts[0]),
+                          [self.dm.album_wide_only(t) for t in dparts[1]] if dparts[1] is not None else None,
+                          dparts[2])
+                wide_note = (f"{wide_only}: the album's Discogs tags only"
+                             + (f" ({wide_note.split(': ', 1)[-1]})" if wide_note else f" (Discogs {dgid})")
+                             + ", never a Discogs pressing's (PRF-5)")
         if cls is None:
             cls = self._classical(album, files, rel, None)
         if not cls[0] and rel and tags_mb is not None and not ps.get("track_ars") and \
@@ -5444,6 +5485,14 @@ class Engine:
             if tags_mb and dg_i:
                 _rip_dated(merged, where, dg_i, album.get("rip_log_year"), self.profile["field_sources"] or {},
                            mb=tags_mb[i])
+            if pool_dates and "originaldate" not in (self.profile["field_sources"] or {}):
+                # DAT-6: the album's original date as precisely as it is known - a year alone (the
+                # Discogs master's) is the earliest full date of that year among the album's pooled
+                # releases (Hollow Coves - Nothing To Lose: 2024-03-01, never "2024"); MusicBrainz's
+                # full date stays as it is (DAT-5)
+                full = _pool_full_date(merged.get("originaldate"), pool_dates)
+                if full:
+                    merged["originaldate"], where["originaldate"] = [full], "discogs"
             mb_media = (tags_mb[i].get("media") or [""])[0] if tags_mb else ""
             if tags_mb and tags_mb[i].get("~layer") and mb_tags._layer_kind(mb_media)[1] not in ("", "cd") \
                     and "media" not in (self.profile["field_sources"] or {}):
@@ -5522,11 +5571,11 @@ class Engine:
             twin_lengths=bool(best.get("twin_lengths")),
             most_lengths=bool(best.get("most_lengths")), toc_proven=bool(best.get("toc_proven")),
             own_number=bool(best.get("own_number")), guessed_pick=bool(best.get("guessed_pick")),
-            number_proven=bool(best.get("number_proven")))
+            number_proven=bool(best.get("number_proven")), names_proven=list(best.get("names_proven") or ()))
         if cls[0]:
             prop.why = list(prop.why or []) + [classical.why_line(cls[1])]
         if wide_note:
-            prop.why = list(prop.why or []) + [f"{wide_note} (ORG-1)"]
+            prop.why = list(prop.why or []) + [wide_note if wide_only else f"{wide_note} (ORG-1)"]
         # REP-2: whose credits were read whole and placed track by track - MusicBrainz's with the
         # release's and the tracks' relationships both asked for (Credits "Both"), Discogs's with
         # its tracks lined up with yours (CRD-1) and the release listing its credits; what the
@@ -5620,7 +5669,7 @@ class Engine:
             rel = mb_tags.one_layer(rel, _layer_prefer(album, rel, best.get("box_disc")))
         return full, rel, ps
 
-    def _discogs_album_pool(self, det, out, album, n, prefer=""):
+    def _discogs_album_pool(self, det, out, album, n, prefer="", dates=None):
         """ORG-1 / ORG-2, the one code path of every unproven album (album only, by whichever route,
         and Partial): (album-wide fields shaped, the base release, its master, the releases pooled).
         The base: PREFER (MusicBrainz preferred: the Discogs release MusicBrainz's original links)
@@ -5630,7 +5679,8 @@ class Engine:
         the base, DET and every other release of the master the matcher scored whose tracks fit
         your files, its artist yours (out["discogs_scored"]) - each but the base without its
         edition credits; genres and styles the master's (discogs_mapping.pool_album_wide). None
-        when DET has no master (FBK-7: its album's only release - nothing to pool)."""
+        when DET has no master (FBK-7: its album's only release - nothing to pool). DATES (a list):
+        the pooled releases' own release dates appended (DAT-6: _pool_full_date)."""
         dm, http, es = self.dm, self.http, self.profile.enrichment()
         mid = det.get("master_id")
         if not mid:
@@ -5665,6 +5715,8 @@ class Engine:
                 seen.add(d.get("id"))
                 # (edition credits - remastering, mastering, lacquer cut - of the base only)
                 pooled.append(fields_of(d if d is base else dm.without_edition_credits(d)))
+                if dates is not None:
+                    dates.append(str(d.get("released") or ""))
         if len(pooled) < mc.POOL_LOOKUPS and master:
             # ORG-3: the master's other versions too, not only those a search happened to score
             try:
@@ -5679,11 +5731,13 @@ class Engine:
                 seen.add(rid)
                 if d and d.get("master_id") == mid and (not n or mc.discogs_audio_tracks(d) == n):
                     pooled.append(fields_of(dm.without_edition_credits(d)))
+                    if dates is not None:
+                        dates.append(str(d.get("released") or ""))
         wide = dm.album_wide_only(shape_fields(dm.pool_album_wide([fields_of(base)] + pooled, master), es, dm))
         return wide, base, master, len(pooled)
 
     def _album_wide_discogs(self, det, dparts, out, album, n, es, classical_on, prefer="", whole_works=False,
-                            plain=True):
+                            plain=True, dates=None):
         """ORG-1 (decided 2026-12-02 by the user): an album whose pressing is not proven is tagged
         from its base release (_discogs_album_pool): its album-wide tags pooled from all the
         album's releases, its tracks' own fields - titles, track artists, the credits naming
@@ -5691,7 +5745,7 @@ class Engine:
         numbering and media your pick's (what the tied pressings agree on: _album_only).
         Returns (DPARTS so, a note)."""
         dm, http = self.dm, self.http
-        got = self._discogs_album_pool(det, out, album, n, prefer)
+        got = self._discogs_album_pool(det, out, album, n, prefer, dates)
         if got is None:
             return dparts, ""
         wide, base, master, count = got
@@ -10867,14 +10921,27 @@ ALBUM_MIN_CONFIDENCE = 50.0      # PRF-1 (C): below, a Discogs candidate is not 
 def _album_discogs_pick(out) -> str:
     """PRF-1 (C): the Discogs release of the album an unproven album's Discogs tags come from when
     MusicBrainz links none (the plugin's album_pick): one the matcher scored whose tracks fit your
-    files, at least ALBUM_MIN_CONFIDENCE, its artist yours - the same artist and title first, then
-    the most confident. "" when none."""
+    files, at least ALBUM_MIN_CONFIDENCE, its artist yours - one your copy proves with nothing
+    against it first, then the same artist and title, then nothing of your copy against it (PRF-6:
+    never an MP3 download ahead of your FLACs' release), then the most confident. "" when none."""
     cands = [x for x in (out or {}).get("discogs_scored") or () if x.get("tracks_ok")
              and (x.get("confidence") or 0) >= ALBUM_MIN_CONFIDENCE
              and (x.get("artist_sim") is None or x["artist_sim"] >= ORG_MIN_ARTIST)]
-    cands.sort(key=lambda x: (not ((x.get("artist_sim") or 0) >= 0.85 and (x.get("title_sim") or 0) >= 0.85),
-                              -(x.get("confidence") or 0)))
+    cands.sort(key=lambda x: (not (x.get("proven") and not x.get("against")),
+                              not ((x.get("artist_sim") or 0) >= 0.85 and (x.get("title_sim") or 0) >= 0.85),
+                              bool(x.get("against")), -(x.get("confidence") or 0)))
     return str(cands[0]["id"]) if cands else ""
+
+
+def _pool_full_date(original, dates) -> str:
+    """DAT-6: ORIGINAL (a tag value) when it is a year alone, as the earliest full date
+    (YYYY-MM-DD) of that year among DATES (Discogs releases' "released"); "" otherwise."""
+    od = str((original[0] if original else "") if isinstance(original, list) else original or "").strip()
+    if not re.fullmatch(r"\d{4}", od):
+        return ""
+    full = sorted(d for d in (str(x or "").strip() for x in dates or ())
+                  if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) and d.startswith(od + "-") and "-00" not in d)
+    return full[0] if full else ""
 
 
 def _with_copy_barcode(t: dict, barcode: str) -> dict:

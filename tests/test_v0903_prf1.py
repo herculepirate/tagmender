@@ -115,9 +115,24 @@ class PRF1_Engine(_Fixture):
                 self.assertNotIn(k, where)
             self.assertEqual(where.get("barcode"), ["067003150354"])          # (D: your copy's own)
         self.assertEqual(changes.get("tagmender"), ["Partial"])
+        self.assertEqual(changes.get("discogs_pressing"), ["unproven"])      # (both tools' marks)
         self.assertEqual(p.targets[0].get("date"), ["1999"])                 # (the album's first release)
         self.assertEqual(p.targets[0].get("performer:bass"), ["Jon Bass"])   # (ORG-1's pooled tags)
         self.assertTrue(any("PRF-1" in w for w in p.why), p.why)
+
+    def test_PRF4_a_code_tie_writes_what_its_pressings_share(self):
+        best = {"source": "discogs", "id": 900, "url": "u", "confidence": 100.0, "notes": [], "mb_id": "",
+                "discogs_id": "", "artist": "Band P", "title": "Album P"}
+        out = self.unproven_out(best)
+        out["album_only"]["code_tie"] = True
+        for t in out["album_only"]["tied"]:
+            t.update(label="Label DG", country="Germany", formats=["cd"], year=2005)
+        p, plan = self.identify(self.setup_http(), out)
+        changes = plan["albums"][0]["files"][0]["changes"]
+        self.assertEqual(p.tier, "album_only")
+        self.assertEqual(changes.get("label"), ["Label DG"])                 # (PRF-4: shared, so yours)
+        self.assertEqual(changes.get("discogs_pressing"), ["unproven"])
+        self.assertNotIn("discogs_release_id", changes)
 
     def test_PRF1_a_download_release_never_gives_its_media_to_your_flac(self):
         # E: a "File, MP3" pick on FLAC files, unproven: no media of it written
@@ -181,6 +196,39 @@ class PRF1_Matcher(unittest.TestCase):
         rank, _ = ma.pressing_proof({"best": mb}, {"scored": [mb]}, {"scored": [dg]})
         self.assertEqual(rank, 0)
 
+
+
+class PRF3_Elimination(unittest.TestCase):
+    """PRF-3 (user, 2026-12-02): your copy's own evidence leaving one of the pressings carrying its
+    code is proof - the plugin's only_unopposed, shared."""
+    def test_PRF3_the_country_your_copy_names_leaves_one(self):
+        a = scored("a", code="barcode", clues={"country": "made in the EU on your scans"})
+        b = scored("b", code="barcode", clues_against=["scans say made in EU, this pressing is from Russia"])
+        self.assertEqual(mc.pressing_proven(a, [a, b]), 2)
+        # (nothing of your copy tells them apart: no proof)
+        b = scored("b", code="barcode")
+        self.assertEqual(mc.pressing_proven(a, [a, b]), 0)
+
+
+class PRF4_CodeTie(unittest.TestCase):
+    """PRF-4 (user, 2026-12-02): your code on several pressings - what they all share is yours."""
+    def test_PRF4_the_tie_is_the_pressings_carrying_your_code(self):
+        best = scored("a", code="catalogue number (folder name)", label="Vertigo", country="UK")
+        best["cand"]["catnos"] = ["838 140-1"]
+        twin = scored("b", code="catalogue number (folder name)", label="Vertigo", country="UK")
+        twin["cand"]["catnos"] = ["838140-1"]
+        other = scored("c", label="Megaforce", country="US")               # (no code of yours)
+        ao = mc.unproven_album_only({"best": best}, [best, twin, other], mc.DEFAULT_CFG, "")
+        self.assertTrue(ao["code_tie"])
+        self.assertEqual([t["id"] for t in ao["tied"]], ["a", "b"])
+        tags = {"label": ["Vertigo"], "releasecountry": ["GB"], "catalognumber": ["838 140-1"], "media": ["12\" Vinyl"],
+                "barcode": ["042283814019"], "album": ["Ride The Lightning"]}
+        out = mc.album_only_tags(tags, ao["tied"], code_tie=True)
+        self.assertEqual(out["catalognumber"], ["838 140-1"])
+        self.assertEqual(out["label"], ["Vertigo"])
+        self.assertNotIn("barcode", out)                                    # (your own barcode: PRF-1 D)
+        # (without your code on them: no catalogue number)
+        self.assertNotIn("catalognumber", mc.album_only_tags(tags, ao["tied"]))
 
 if __name__ == "__main__":
     unittest.main()

@@ -2806,12 +2806,15 @@ class Planner:
                 # (always: what tells you, Picard and a later run that no release was proven)
                 target["tagmender"] = ["Partial"]
                 target["tagmender_reason"] = [entry["identification"]["reason"]]
+                target["discogs_pressing"] = ["unproven"]      # (PRF-1: the plugin's mark too)
             elif self._album_tier == "recording" and len(prop.files) > 1 and not target.get("musicbrainz_recordingid"):
                 pass                                       # (FBK-4: a file not identified: left as it is)
             elif album_only or (self._album_tier == "recording" and len(prop.files) > 1):
                 # (FBK-4: an album's files tagged as their recordings - no release, no album proven)
                 target["tagmender"] = ["Partial"]          # (its release not proven: see above)
                 target["tagmender_reason"] = [entry["identification"].get("reason") or prop.reason or ""]
+                if album_only:
+                    target["discogs_pressing"] = ["unproven"]  # (PRF-1: the plugin's mark too)
             elif guessed:
                 # TIE-1 (2026-11-20): the guessed pressing written in full is no proof: Partial, so a
                 # later run, the watcher and `tagmender unresolved` try it again
@@ -2830,6 +2833,8 @@ class Planner:
             removals = ["tagmender_reason"] if identified and not (partial or album_only or guessed) and \
                 before.get("tagmender_reason") and \
                 str((before.get("tagmender") or [""])[0]).lower() in ("unresolved", "partial") else []
+            if identified and not (partial or album_only or guessed or unproven) and before.get("discogs_pressing"):
+                removals.append("discogs_pressing")      # (PRF-1: proven now - the plugin's mark goes too)
             # an earlier run's gap list and web page, once the album as identified now carries
             # neither (the folder is complete again, or a release was proven since)
             # (the page only when it is a shop's or encyclopedia's and a release is proven now:

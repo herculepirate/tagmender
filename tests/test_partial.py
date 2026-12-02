@@ -810,7 +810,7 @@ class Levels(Base):
         with mock.patch.object(ma, "process", return_value=review(MB_BEST)):
             p = eng.plan(d)
         written = set(p["albums"][0]["files"][0]["changes"])
-        self.assertTrue(written <= set(levels.BASIC_FIELDS) | {"tagmender", "tagmender_reason"}, written)
+        self.assertTrue(written <= set(levels.BASIC_FIELDS) | {"tagmender", "tagmender_reason", "discogs_pressing"}, written)   # (PRF-4: both marks)
         self.assertIn("date", written)
 
     def test_audiophile_measures_partial_albums(self):

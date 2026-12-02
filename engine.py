@@ -5848,6 +5848,7 @@ class Engine:
                 targets.append(_with_copy_barcode(t, barcode))
                 continue
             t = mc.album_only_tags(t, tied, same_recordings, other_kind=bool(info.get("other_kind")),
+                                   code_tie=bool(info.get("code_tie")),
                                    media_held=bool(info.get("media")))               # (MED-2)
             # the year every tied pressing shares, else the album's first release: never the
             # day of one pressing
@@ -5868,14 +5869,15 @@ class Engine:
                 if pick_year and str(first)[:4] == str(pick_year):
                     for k in ("originaldate", "originalyear"):
                         t.pop(k, None)
-            if info.get("unproven"):
+            if info.get("unproven") and not info.get("code_tie"):
                 # PRF-1: nothing of your copy proves a pressing: none of theirs is yours, whatever
-                # they share - no label, country or media, the album's first release for the date
+                # they share - no label, country or media, the album's first release for the date.
+                # (PRF-4: your copy's code on each tied pressing - what they all share is kept)
                 for k in ("label", "releasecountry", "media"):
                     t.pop(k, None)
             if len(years) == 1 and None not in years and "" not in years and not info.get("scans") \
                     and not info.get("edition") and not info.get("doubt") and not info.get("media") \
-                    and not info.get("unproven"):
+                    and (not info.get("unproven") or info.get("code_tie")):
                 t["date"] = [str(next(iter(years)))]
             else:
                 first = t.get("originaldate") or t.get("originalyear")
@@ -5888,8 +5890,16 @@ class Engine:
             # discogs_status, discogs_date_added ...), and the release's status and script are
             # its own. (Picard's hidden variables of the one pressing - its comment, catalogue
             # number ... - are no album-only facts: only those of the album's tracks stay.)
+            # (PRF-4: a tie on your copy's code keeps what its pressings all share; every unproven
+            # album is marked DISCOGS_PRESSING=unproven beside TAGMENDER=Partial, as the plugin marks it)
+            shared = [k for k in levels.SHARED_PRESSING_FIELDS if t.get(k)] if info.get("code_tie") else []
+            if shared:
+                t["~shared_pressing"] = shared
+            if info.get("unproven"):
+                t["discogs_pressing"] = ["unproven"]
             targets.append(_with_copy_barcode({k: v for k, v in t.items()
-                                               if (k in ALBUM_ONLY_HIDDEN if k.startswith("~") else levels.album_field(k))},
+                                               if (k in ALBUM_ONLY_HIDDEN if k.startswith("~")
+                                                   else levels.album_field(k) or k in shared)},
                                               barcode))
         isrc_note = []
         p.targets = _drop_isrcs(targets, p.source_dir, isrc_note)
@@ -10027,7 +10037,7 @@ outage_notes = ma.outage_notes      # {host: note} for hosts whose every call fa
 _ORIGINAL_PRESSING = {"barcode", "catalognumber", "label", "releasecountry", "asin", "date", "media",
                       "script", "releasestatus", "musicbrainz_discid", "discogs_release_id", "discogs_uri",
                       "discogs_released", "discogs_year", "discogs_notes", "discogs_catalognumber"}
-ALBUM_ONLY_HIDDEN = {"~remove", "~mb_original", "~copy_media", "~copy_barcode", "~multiartist", "~absolutetracknumber", "~totalalbumtracks", "~albumartists",
+ALBUM_ONLY_HIDDEN = {"~remove", "~mb_original", "~copy_media", "~copy_barcode", "~shared_pressing", "~multiartist", "~absolutetracknumber", "~totalalbumtracks", "~albumartists",
                      "~albumartist_credit",
                      "~albumartistcomment", "~artists", "~artistcomment", "~artists_sort", "~artists_comments",
                      "~artists_countries", "~recordingtitle", "~recordingcomment", "~length", "~video", "~datatrack",

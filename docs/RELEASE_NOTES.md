@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.9.6
+
+**Unproven pressings, as the Discogs Enrichment plugin decides them**
+- Your copy's code on several pressings: what they all share - label, catalogue number, country, media, the year - is written as yours (PRF-4). Before, an unproven album wrote none of them, even where every pressing carrying your number agreed.
+- Your copy's own evidence leaving one of those pressings is proof (PRF-3): the country printed on your scans or named by your folder, against every other pressing. One function with the plugin.
+- An unproven album is marked DISCOGS_PRESSING=unproven beside TAGMENDER=Partial, as the plugin marks it; once proven, the mark goes.
+
 ## 0.9.5
 
 **One Discogs mapping for TagMender and the Discogs Enrichment plugin**

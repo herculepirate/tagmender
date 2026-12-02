@@ -57,7 +57,11 @@ BASIC_FIELDS = ("albumartist", "artist", "album", "title", "tracknumber", "total
 # CLS-4: what a classical album (classical.is_classical) also writes at Basic
 CLASSICAL_BASIC = ("composer", "composersort")
 # TagMender's own markers (tagmender_source: the web page a Partial album's tags came from)
-ALWAYS = ("tagmender", "tagmender_reason", "tagmender_missing", "tagmender_source")
+ALWAYS = ("tagmender", "tagmender_reason", "tagmender_missing", "tagmender_source",
+          "discogs_pressing")      # (PRF-1: the Discogs plugin's mark of an unproven pressing, both tools)
+# PRF-4: what the pressings your copy's code is on all share - written on an album whose pressing is
+# not proven only then (engine._album_only), at every level above Basic
+SHARED_PRESSING_FIELDS = ("label", "releasecountry", "media", "catalognumber")
 NEVER_AT_BASIC = ("comment",)
 AUDIOPHILE_ITEMS = ("replaygain", "lyrics", "acoustid", "rip_info", "quality")
 LOSSLESS = (".flac", ".wav", ".aiff", ".aif", ".wv", ".ape", ".dsf", ".dff")
@@ -171,8 +175,12 @@ def restrict(target: dict, profile, tier: str = "") -> dict:
         original = level(profile) != "basic" and bool(target.get("~mb_original"))
         # (PRF-1: your copy's own barcode - engine marks it "~copy_barcode" - at any level above Basic)
         own_code = level(profile) != "basic" and bool(target.get("~copy_barcode"))
+        # (PRF-4: what the pressings your copy's code is on all share - engine names them in
+        # "~shared_pressing" - at any level above Basic; never what a script or another source adds)
+        shared = set(target.get("~shared_pressing") or ()) & set(SHARED_PRESSING_FIELDS) \
+            if level(profile) != "basic" else set()
         target = {k: v for k, v in target.items() if k.startswith("~") or partial_field(k, profile)
-                  or (original and k in ORIGINAL_FIELDS) or (own_code and k == "barcode")}
+                  or (original and k in ORIGINAL_FIELDS) or (own_code and k == "barcode") or k in shared}
         if target.get("~remove"):
             target["~remove"] = [x for x in target["~remove"] if partial_field(str(x), profile)]
     lf = profile.get("level_fields") or {}

@@ -482,10 +482,10 @@ class ORG2_TiedBase(_Fixture):
         out = self.out({"source": "discogs", "id": 900})
         for x in out["discogs_scored"][:2]:
             x["carries"] = True                    # (900 and 902 carry your catalogue number)
-        _w, base, _m, _n = eng._discogs_album_pool(det, out, {"tracks": [{}] * 3}, 3)
+        _w, base, _m, _n = eng._discogs_album_pool(det, out, {"tracks": [{}] * 3}, 3)[:4]
         self.assertEqual(base["id"], 900)          # (the earliest of 900, 2005, and 902, 2010)
         out = self.out({"source": "discogs", "id": 900})
-        _w, base, _m, _n = eng._discogs_album_pool(det, out, {"tracks": [{}] * 3}, 3)
+        _w, base, _m, _n = eng._discogs_album_pool(det, out, {"tracks": [{}] * 3}, 3)[:4]
         self.assertEqual(base["id"], 901)          # (nothing narrows it: the album's original)
 
 
@@ -541,7 +541,7 @@ class ORG3_MasterVersions(_Fixture):
                                            {"id": 905, "major_formats": ["CD"], "released": "2013"}]
         eng = self.engine(http)
         det = http.get_json("https://api.discogs.com/releases/900", "discogs")
-        wide, _base, _m, count = eng._discogs_album_pool(det, self.out({"id": 900}), {"tracks": [{}] * 3}, 3)
+        wide, _base, _m, count = eng._discogs_album_pool(det, self.out({"id": 900}), {"tracks": [{}] * 3}, 3)[:4]
         self.assertEqual(wide.get("discogs_credit_liner_notes"), ["Liner Person"])   # (any format)
         self.assertNotIn("Re Master", wide.get("engineer") or [])                    # (edition credits: base's)
         self.assertEqual(count, 4)                       # 901 base, 900, 902 scored, 904 (905: other tracks)

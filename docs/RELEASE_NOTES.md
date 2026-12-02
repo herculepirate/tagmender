@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.9.9
+
+**The same tags as the Discogs Enrichment plugin, on the albums they still differed on**
+- A Discogs release picked with its MusicBrainz twin, whose format your copy rules out (an MP3-only download beside your FLAC files), is not your pressing: MusicBrainz's pressing tags, the album's pooled Discogs credits, companies and styles - never the download's release ID, format or label (Low Roar - ross.) (PRF-7).
+- An album proven by your copy (disc ID, barcode, catalogue number, the files' shop link, fingerprints of a whole album) has its genre, dates, credits and performers written over yours even under the replace threshold; your fill-missing, preserve and lock choices still hold (Nick Mulvey - First Mind 24-96) (ALB-7).
+- A Various Artists album that is also hi-res, a vinyl or a tape rip gets both Grouping values: "Compilation", then "HD Audio" / "Vinyl Rip" / "Tape Rip" - over a Grouping of these marks only, never yours (MED-8a).
+- Every credit the album's Discogs releases give is kept: one another release of the album gives for some tracks goes on your tracks of the same title, or on the whole album when none of them is yours - one rule with the plugin (Daniel Rossen - Silent Hour Golden Mile: Jonathan Low on tracks 3 and 5) (CRD-2).
+- New connections try a site's IPv4 addresses first, then IPv6: where IPv6 is routed but refused (a router or firewall dropping it), each IPv6 attempt cost one to two seconds before the fall-back - MusicBrainz 1.25 s -> 0.22 s, Discogs 2.08 s -> 0.06 s per new connection. Code only, no setting of your machine changed (NET-1).
+
 ## 0.9.8
 
 **Faster, the same results**

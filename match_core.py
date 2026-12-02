@@ -6413,6 +6413,9 @@ def classify(scored, cfg):
         (best["tracks_ok"] and n_tracks >= RECORDINGS_EXCUSE_MIN_TRACKS)
     if proven and best["artist_sim"] < cfg["auto_min_artist"] and not split_credit and names_ok:
         best["names_proven"] = list(dict.fromkeys(list(best.get("names_proven") or ()) + ["artist"]))
+    # ALB-7: the album itself proven as ALB-6 proves its names (whether or not a name differs):
+    # the album-wide fields written replace yours whatever the replace threshold (plan.proven_fields)
+    best["album_proven"] = bool((proven and names_ok) or by_barcode)
     if proven and best["title_sim"] < cfg["auto_min_title"]:
         best["notes"] = best["notes"] + [f"title differs from the folder's; {proof} proves the album, "
                                          f"so the database title is used ({best['cand'].get('title')})"]

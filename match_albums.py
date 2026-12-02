@@ -29,6 +29,7 @@ import json
 import os
 import random
 import re
+import socket
 import unicodedata
 import shutil
 import sqlite3
@@ -4860,6 +4861,33 @@ class _KeptAnswer(io.BytesIO):
         return self.url
 
 
+def ipv4_first(address, timeout=None, source_address=None, **_kw):
+    """socket.create_connection with the site's IPv4 addresses tried first, then its IPv6 ones (NET-1,
+    user 2026-12-02): where IPv6 is routed but refused - a router or firewall that drops it - every
+    new connection otherwise lost a second or two on each IPv6 address before falling back
+    (MusicBrainz 1.3 s, Discogs 2.1 s on the user's machine). The same errors as create_connection
+    when no address answers."""
+    host, port = address
+    infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    infos.sort(key=lambda i: i[0] != socket.AF_INET)
+    err = None
+    for family, kind, proto, _name, sockaddr in infos:
+        sock = None
+        try:
+            sock = socket.socket(family, kind, proto)
+            if timeout is not None:
+                sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(sockaddr)
+            return sock
+        except OSError as exc:
+            err = exc
+            if sock is not None:
+                sock.close()
+    raise err if err is not None else OSError(f"getaddrinfo returned nothing for {host}")
+
+
 def open_kept(req, timeout):
     """urllib.request.urlopen(req, timeout=timeout) for a plain GET, over this thread's kept
     connection to the site: the same answer, the same errors (HTTPError for a refusal, URLError
@@ -4880,6 +4908,7 @@ def open_kept(req, timeout):
         if conn is None:
             cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
             conn = cls(u.netloc, timeout=timeout)
+            conn._create_connection = ipv4_first            # (NET-1)
         try:
             conn.request("GET", path, headers=headers)
             r = conn.getresponse()
@@ -9153,6 +9182,8 @@ def summarize(res):
             "toc_proven": bool(b.get("toc_proven")),
             # (ALB-6: the names - "album", "artist" - your copy's proof says are the database's)
             **({"names_proven": list(b["names_proven"])} if b.get("names_proven") else {}),
+            # (ALB-7: the album proven so - its album-wide fields replace yours whatever the threshold)
+            **({"album_proven": True} if b.get("album_proven") else {}),
             # (FIL-1: your copy's own barcode or catalogue number proves it; the pressing a guess)
             "own_number": bool(b.get("own_number")), "guessed_pick": bool(b.get("guessed_pick")),
             # (TIE-1: chosen by a tie-break alone - the pressing proposed, the album known: engine)

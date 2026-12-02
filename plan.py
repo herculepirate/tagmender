@@ -137,6 +137,9 @@ class Proposal:
     # ALB-6: the names ("album", "artist") the proof of the album says are the database's
     # (match_core.classify): written whatever the replace threshold (diff_tags)
     names_proven: list = field(default_factory=list)
+    # ALB-7: the album proven as ALB-6 proves its names: the album-wide fields TagMender writes
+    # (genre, dates, credits and performers) replace yours whatever the replace threshold
+    album_proven: bool = False
     own_number: bool = False            # FIL-1: your copy's own barcode or catalogue number proves the release
     number_proven: bool = False         # FIL-2: ... on it, every track there, and it lists no lengths
     guessed_pick: bool = False          # FIL-1: the pressing was picked by country order / original date (a guess)
@@ -362,9 +365,41 @@ PROVEN_NAME_FIELDS = {"album": ("album",),
                       "artist": ("albumartist", "albumartists", "albumartistsort", "artist", "artists", "artistsort")}
 
 
+# ALB-7: the album-wide fields a proven album writes whatever the replace threshold - its genre,
+# its dates, its credits and performers (match_albums.credit_field's roles)
+PROVEN_ALBUM_FIELDS = ("genre", "date", "originaldate", "originalyear")
+PROVEN_CREDIT_FIELDS = ("composer", "lyricist", "writer", "arranger", "conductor", "producer", "engineer", "mixer",
+                        "remixer", "djmixer", "orchestra", "chorusmaster")
+
+
+class ProvenFields(frozenset):
+    """ALB-6 / ALB-7: the named fields, and with WIDE every album-wide field (album_wide_field)."""
+    wide = False
+
+    def __contains__(self, f):
+        return frozenset.__contains__(self, f) or (self.wide and album_wide_field(f))
+
+
+def album_wide_field(f) -> bool:
+    """ALB-7: a field true of the album, not of one pressing: genre, dates, credits, performers."""
+    f = str(f or "").lower()
+    return f in PROVEN_ALBUM_FIELDS or f in PROVEN_CREDIT_FIELDS or f.startswith(("performer:", "discogs_credit_"))
+
+
 def proven_fields(prop) -> frozenset:
-    """ALB-6: the fields the proof of the album writes whatever the replace threshold."""
-    return frozenset(f for n in getattr(prop, "names_proven", None) or () for f in PROVEN_NAME_FIELDS.get(n, ()))
+    """ALB-6: the fields the proof of the album writes whatever the replace threshold; ALB-7: with
+    every album-wide field when the album itself is proven (Proposal.album_proven)."""
+    out = ProvenFields(f for n in getattr(prop, "names_proven", None) or () for f in PROVEN_NAME_FIELDS.get(n, ()))
+    out.wide = bool(getattr(prop, "album_proven", False))
+    return out
+
+
+def _both_marks(before, after, profile) -> bool:
+    """MED-8a: the compilation's and the copy's marks replacing a Grouping of TagMender's marks only,
+    Grouping fill-only for the compilations option alone (marks.both_marks)."""
+    import marks
+    ok = getattr(profile, "grouping_fill_only_for_compilations", None)
+    return bool(ok and ok()) and marks.both_marks(before, after)
 
 
 def diff_tags(before: dict, target: dict, profile, confidence: float, extra_removals=(), proven=frozenset()):
@@ -430,8 +465,12 @@ def diff_tags(before: dict, target: dict, profile, confidence: float, extra_remo
         if not b:
             changes[f] = a
             rows.append({"field": f, "before": b, "after": a, "action": "added"})
-        elif pol == "fill_missing":
+        elif pol == "fill_missing" and not (f == "grouping" and _both_marks(b, a, profile)):
             rows.append({"field": f, "before": b, "after": b, "action": "preserved"})
+        elif f == "grouping" and pol == "fill_missing":
+            # MED-8a: "Compilation" and the copy's mark over a Grouping of TagMender's marks only
+            changes[f] = a
+            rows.append({"field": f, "before": b, "after": a, "action": "changed"})
         elif replace_ok or f.startswith("tagmender") or f in proven:
             changes[f] = a
             rows.append({"field": f, "before": b, "after": a, "action": "changed"})

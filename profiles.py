@@ -1152,6 +1152,13 @@ class Profile:
             return "fill_missing"
         return pol.get("default", "replace")
 
+    def grouping_fill_only_for_compilations(self) -> bool:
+        """MED-8a: Grouping is fill-only only because compilations.grouping is on (no policy of yours
+        for it, Picard not preserving it): TagMender's own marks there are its to complete."""
+        fields = self.data["field_policy"].get("fields") or {}
+        return bool((self.data.get("compilations") or {}).get("grouping")) and "grouping" not in fields \
+            and "grouping" not in self.picard_preserved()
+
     def picard_preserved(self) -> set:
         """Picard's preserved tags, less TagMender's own markers (Picard keeps those so that
         it does not wipe them; TagMender writes them)."""

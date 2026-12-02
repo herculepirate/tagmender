@@ -9,6 +9,7 @@ when asked, a single artist's compilation) is marked in the tags.
                  and WMA have the compilation flag of their own (TCMP, cpil, WM/IsCompilation),
                  which iTunes reads: no odd custom frames are added there.
   grouping       GROUPING = "Compilation" where the file's Grouping is empty (never replaces:
+                 MED-8a: with the copy's mark after it, "HD Audio" etc., marks.apply;
                  Profile.policy makes the field fill-only while this is on)
   single_artist  also flag a single artist's compilation (a best-of), without renaming its
                  album artist

@@ -19,6 +19,11 @@ Discogs' `/releases/{id}` response shape (relevant fields only):
 We deliberately keep this mapping shallow — enough to fill common gaps
 (genre/style, catalog number, label, pressing/format notes) without trying
 to reproduce Discogs' full data model.
+
+ONE FILE, TWO HOMES: this module is byte-identical in the Discogs Enrichment
+plugin (discogs_mapping.py) and in TagMender (plugins_builtin/discogs/
+discogs_mapping.py), so both tag a release the same. Change both together;
+each repository's tests compare the two when both checkouts sit side by side.
 """
 
 from __future__ import annotations
@@ -519,6 +524,91 @@ def credit_track_positions(spec, positions: list[str]) -> list[str] | None:
     return list(dict.fromkeys(out)) or None
 
 
+# CRD-1b: the Discogs format names of each kind of video disc a role can name
+_VIDEO_DISC_FORMATS = {'blu-ray': ('blu-ray', 'blu-ray-r', 'bd'),
+                       'dvd': ('dvd', 'dvdr', 'dvd-r', 'hd dvd', 'hd dvd-r')}
+_VIDEO_ONLY_FORMATS = ('vhs', 'laserdisc', 'umd', 'betamax', 'video', 'cdv', 'vcd', 'svcd')
+_VIDEO_POSITION = re.compile(r'^\s*(?:(?P<bd>bd|blu-?ray|br)|(?P<dvd>(?:hd-?)?dvd))\s*\d*\s*[-.]', re.I)
+
+
+def track_credit_scope(release) -> tuple | None:
+    """CRD-1: (the release's album-wide credits, [(credit, {positions it
+    names})], [(credit, video disc kind)]) for a release with credits scoped
+    to its tracks; None when it has none. A credit whose track list names no
+    position of the release is left out - never spread to every track."""
+    if not isinstance(release, dict):
+        return None
+    wide, scoped = split_scoped_credits(release.get('extraartists') or [])
+    if not scoped:
+        return None
+    positions = release_positions(release.get('tracklist'))
+    named, video = [], []
+    for credit in scoped:
+        if not str(credit.get('tracks') or '').strip():
+            kind = video_disc_of_role(credit.get('role'))      # (CRD-1b: that disc's tracks only)
+            if kind:
+                video.append((credit, kind))
+            continue
+        names = credit_track_positions(credit.get('tracks'), positions)
+        if names:
+            named.append((credit, set(names)))
+    return (wide, named, video) if named or video else None
+
+
+def track_video_kinds(position, release) -> set:
+    """CRD-1b: the kinds of video disc a track is on - {"blu-ray", "video"},
+    {"dvd", "video"}, {"video"} or none: from its position where that names
+    a video disc ("BD1-3", "DVD2-1"; "BR-4" only where the release lists a
+    Blu-ray), else from the release's one format when it has one only."""
+    m = _VIDEO_POSITION.match(str(position or ''))
+    names = [str(f.get('name') or '').strip().casefold() for f in (release or {}).get('formats') or ()
+             if isinstance(f, dict) and str(f.get('name') or '').strip().casefold() not in _NO_CARRIER]
+    if m and not (m.group('bd') and m.group('bd').casefold() == 'br'
+                  and not any(n in _VIDEO_DISC_FORMATS['blu-ray'] for n in names)):
+        return {'blu-ray' if m.group('bd') else 'dvd', 'video'}
+    if len(set(names)) != 1:
+        return set()
+    for kind, formats in _VIDEO_DISC_FORMATS.items():
+        if names[0] in formats:
+            return {kind, 'video'}
+    return {'video'} if names[0] in _VIDEO_ONLY_FORMATS else set()
+
+
+def track_credits(entry, scope, release=None) -> dict:
+    """CRD-1: the credit tags of one Discogs track (a tracklist entry) from
+    the credits naming it - its position, the work it is a movement of, or
+    a movement of it (a credit naming "CD6-3a" names the work "CD6-3" listed
+    as one track) - and CRD-1b the video roles of its own disc's kind; each
+    tag with the album-wide credits of that tag beside them (the track's tag
+    replaces the album's). {} when no credit names it."""
+    if not scope or not isinstance(entry, dict):
+        return {}
+    wide, named, video = scope
+    keys = {normalize_position(entry.get('position'))} - {''}
+
+    def names_it(names):
+        if keys & names:
+            return True
+        for n in names:
+            work = _MOVEMENT_START.match(n)
+            if work and work.group(1) in keys:
+                return True
+        return False
+    mine = [c for c, names in named if keys and names_it(names)]
+    if video:
+        kinds = track_video_kinds(entry.get('position'), release)
+        mine += [c for c, kind in video if kind in kinds]
+    if not mine:
+        return {}
+    combined = extract_credits(list(wide) + mine)
+    return {k: combined[k] for k in extract_credits(mine) if k in combined}
+
+
+def _with_track_credits(entry, scope, release) -> dict:
+    credits = track_credits(entry, scope, release)
+    return dict(entry, **{'~discogs_credits': credits}) if credits else entry
+
+
 def extract_company_credits(companies: list[dict]) -> dict[str, list[str]]:
     """Map Discogs companies (pressing plant, mastering studio, distributor,
     etc.) onto discogs_company_<slug> supplementary fields.
@@ -706,12 +796,13 @@ def snapshot_artist_credits(metadata) -> dict:
     for field, spec in ARTIST_CREDIT_TAGS.items():
         value = list(metadata.getall(field))
         names = _first_nonempty(metadata, spec['names'])
-        if not names and len(value) > 1:
-            names = [str(v) for v in value]
+        ids = [str(v) for v in metadata.getall(spec['ids']) if str(v).strip()]
+        if not names and (len(value) > 1 or (value and len(ids) == len(value))):
+            names = [str(v) for v in value]       # (one artist with its ID: its name too)
         snap[field] = {
             'value': value,
             'names': names,
-            'ids': [str(v) for v in metadata.getall(spec['ids']) if str(v).strip()],
+            'ids': ids,
             'sorts': _first_nonempty(metadata, spec['sorts']),
         }
     return snap
@@ -764,6 +855,13 @@ def release_artists_for(release_id) -> dict | None:
     return _RELEASE_ARTISTS.get(str(release_id or ''))
 
 
+def _same_but_the(a, b) -> bool:
+    """The same artist name, a leading "The" aside ("Yellowjackets" / "The Yellowjackets")."""
+    def bare(v):
+        return re.sub(r'^the\s+', '', ' '.join(str(x) for x in v or ()).strip(), flags=re.I)
+    return same_artist_name(a, b) or same_artist_name([bare(a)], [bare(b)])
+
+
 def settle_artist_credits(metadata, before: dict, supplied=(), prefer_mb_names: bool = True,
                           discogs_artists: dict | None = None) -> list[str]:
     """Make each artist field safe for players that key artists by
@@ -798,6 +896,17 @@ def settle_artist_credits(metadata, before: dict, supplied=(), prefer_mb_names: 
         names = snap.get('names') or []
         ids = snap.get('ids') or []
         sorts = snap.get('sorts') or []
+        if field == 'artist' and not snap.get('value') and prefer_mb_names:
+            # no artist of its own (the album row: Picard keeps the credit in albumartist): the
+            # album artist's MusicBrainz name when Discogs credits the same artist (Yellowjackets -
+            # Mirage a trois: Discogs' "The Yellowjackets")
+            aa = (before or {}).get('albumartist') or {}
+            if aa.get('value') and aa.get('ids') and _same_but_the(aa['value'], value) \
+                    and [str(v) for v in value] != list(aa['value']):
+                metadata[field] = list(aa['value'])
+                changes.append(f'{field}: {value} -> {list(aa["value"])} (the album artist\'s '
+                               f'MusicBrainz name)')
+                continue
 
         if credit_names_same_artists(value, names):
             if len(names) < 2:
@@ -993,6 +1102,51 @@ def dedupe(values) -> list:
     return [chosen[key] for key in order]
 
 
+def _gtin_ok(digits: str) -> bool:
+    """The check digit of a UPC-A (12) or EAN-13 / EAN-8 holds."""
+    if len(digits) not in (8, 12, 13) or not digits.isdigit():
+        return False
+    body, check = digits[:-1], int(digits[-1])
+    total = sum(int(d) * (3 if i % 2 == 0 else 1) for i, d in enumerate(reversed(body)))
+    return (10 - total % 10) % 10 == check
+
+
+def barcode_digits(value) -> str:
+    """A barcode as the digits its bars encode: "0 9362-47031-2 9" and "0093624703129" ->
+    "093624703129" (a UPC-A as its 12 digits); a price add-on printed after it is dropped;
+    "" when no valid barcode is in it."""
+    d = re.sub(r'\D', '', str(value or ''))
+    for t in (d, d[:-2] if len(d) > 13 else '', d[:-5] if len(d) > 13 else ''):
+        if len(t) == 13 and t.startswith('0') and _gtin_ok(t[1:]):
+            return t[1:]
+        if _gtin_ok(t):
+            return t
+    return ''
+
+
+def release_barcode(release) -> str:
+    """The release's barcode as digits (TAG: never Discogs' printed text with its spaces and
+    dashes): its "Scanned" entry first (what the bars encode), then the others; "" when none
+    is a valid barcode. Yellowjackets - Club Nocturne: "0 9362-47031-2 9" (Text) and
+    "0093624703129" (Scanned) -> "093624703129". BAR-10: none valid, the first entry whose
+    digits are of a barcode's length (8, 12, 13, 14) as those digits, else the first entry of 8
+    to 14 digits as Discogs has it, its spaces taken out ("88561-1024-2", a catalogue number,
+    stays as it is); "" for anything shorter."""
+    ids = [i for i in (release or {}).get('identifiers') or ()
+           if isinstance(i, dict) and i.get('type') == 'Barcode' and i.get('value')]
+    ids.sort(key=lambda i: 0 if 'scan' in str(i.get('description') or '').casefold() else 1)
+    for i in ids:
+        got = barcode_digits(i['value'])
+        if got:
+            return got
+    # (none valid: the digits as Discogs has them where they make a barcode's length, never its
+    # spaces and dashes; any other number of 8 to 14 digits as it is)
+    digits = [re.sub(r'\D', '', str(i['value'])) for i in ids]
+    found = next((x for x in digits if len(x) in (8, 12, 13, 14)), '')
+    return found or next((str(i['value']).replace(' ', '') for i, x in zip(ids, digits)
+                          if 8 <= len(x) <= 14), '')
+
+
 def extract_discogs_fields(release: dict[str, Any]) -> dict[str, str | list[str]]:
     """Pull the fields we care about out of a Discogs release JSON blob."""
     out: dict[str, str | list[str]] = {}
@@ -1019,20 +1173,27 @@ def extract_discogs_fields(release: dict[str, Any]) -> dict[str, str | list[str]
         # catalogue number; that is not a catalogue number.
         catnos = dedupe(entry.get('catno', '') for entry in labels
                         if str(entry.get('catno') or '').strip().casefold() != 'none')
+        # BAR-15: a "catalogue number" that is the release's barcode, listed beside real ones, is
+        # no catalogue number (Derek Sherinian - Mythology: "6 93723 40582 7" beside IOMCD 191 and
+        # IOMACD 2099); the label's only one stays (Reprise numbers some releases by their barcode)
+        barcodes = {re.sub(r'\D', '', str(i.get('value') or '')).lstrip('0')
+                    for i in release.get('identifiers') or () if i.get('type') == 'Barcode'} - {''}
+        own = [c for c in catnos if not (re.fullmatch(r'[\d\s-]+', str(c).strip())
+                                         and re.sub(r'\D', '', str(c)).lstrip('0') in barcodes)]
+        catnos = own or catnos
         if label_names:
             out['label'] = label_names
         if catnos:
             out['catalognumber'] = catnos
             out['discogs_catalognumber'] = catnos
 
-    # BAR-11: the first Barcode entry whose digits make a barcode (EAN-8, UPC-A, EAN-13,
-    # GTIN-14); Discogs often lists the number printed under the bars first - "88561-1024-2",
-    # the catalogue number, as "Text" - and the scanned "088561102425" after it
-    codes = [str(i['value']).replace(' ', '') for i in release.get('identifiers') or []
-             if i.get('type') == 'Barcode' and i.get('value')]
-    real = [c for c in codes if len(re.sub(r'\D', '', c)) in (8, 12, 13, 14)]
-    if real or codes:
-        out['barcode'] = (real or codes)[0]
+    # BAR-10/BAR-11: a barcode, as the digits its bars encode - the "Scanned" entry first, then
+    # the first other entry whose check digit holds; the number printed under the bars that
+    # Discogs often lists first as "Text" ("88561-1024-2", the catalogue number) only when no
+    # entry is a barcode, and never with its spaces and dashes
+    barcode = release_barcode(release)
+    if barcode:
+        out['barcode'] = barcode
 
     # Discogs dates need normalising and a fallback. `released` is often
     # partial ("1987-07-00", "2020-00-00") because Discogs uses 00 for an
@@ -1070,13 +1231,11 @@ def extract_discogs_fields(release: dict[str, Any]) -> dict[str, str | list[str]
             out['releasecountry'] = code
 
     if formats := release.get('formats'):
-        format_descriptions = []
-        for fmt in formats:
-            name = fmt.get('name', '')
-            descriptions = fmt.get('descriptions', [])
-            format_descriptions.append(', '.join(filter(None, [name, *descriptions])))
-        if format_descriptions:
-            out['media'] = '; '.join(format_descriptions)
+        media, descriptions = media_of_formats(formats)
+        if media:
+            out['media'] = media
+        if descriptions:
+            out['discogs_format_descriptions'] = descriptions
 
     if release_id := release.get('id'):
         out['discogs_release_id'] = str(release_id)
@@ -1203,6 +1362,20 @@ def extract_remaining_release_fields(release: dict[str, Any]) -> dict[str, str |
 
 
 def parse_discs(release: dict[str, Any]) -> list[dict]:
+    """Split a Discogs tracklist into discs (_parse_discs), each track that a
+    credit scoped to its tracks names (CRD-1) carrying those credits as
+    "~discogs_credits" - mapped by extract_track_fields(). Such a track is a
+    copy of the release's entry; the release itself is never changed."""
+    discs = _parse_discs(release)
+    scope = track_credit_scope(release)
+    if not scope:
+        return discs
+    for disc in discs:
+        disc['tracks'] = [_with_track_credits(entry, scope, release) for entry in disc['tracks']]
+    return discs
+
+
+def _parse_discs(release: dict[str, Any]) -> list[dict]:
     """Split a Discogs tracklist into discs.
 
     Handles both real Discogs conventions (per their Database Guidelines
@@ -1519,6 +1692,9 @@ def extract_track_fields(track: dict, position: int, total: int) -> dict[str, st
     duration = str(track.get('duration') or '').strip()
     if duration:
         out['~discogs_track_length'] = duration
+    # CRD-1: the credits naming this track (parse_discs), each tag with the album's beside them
+    for tag, names in (track.get('~discogs_credits') or {}).items():
+        out[tag] = list(names)
     return out
 
 
@@ -1540,6 +1716,39 @@ def _track_number_of(metadata) -> int | None:
     return int(text) if text.isdigit() else None
 
 
+def _title_key(text) -> str:
+    t = unicodedata.normalize('NFKC', str(text or '')).replace('\u2019', "'").casefold()
+    return re.sub(r'[^\w]+', ' ', t).strip()
+
+
+def _align_by_title(audio: list, existing: list) -> list | None:
+    """Each file the Discogs track of its own title (its exact title first, then its title
+    without bracketed remarks); None when fewer than half the files are found so."""
+    def title_of(m):
+        try:
+            return (m.get('title') if isinstance(m, dict) else (m.getall('title') or [''])[0]) or ''
+        except Exception:
+            return ''
+    exact = {}
+    bare = {}
+    for t in audio:
+        exact.setdefault(_title_key(t.get('title')), t)
+        bare.setdefault(_title_key(re.sub(r'\s*[\[(][^\])]*[\])]', '', str(t.get('title') or ''))), t)
+    out, used, found = [], set(), 0
+    for m in existing:
+        title = title_of(m)
+        t = exact.get(_title_key(title))
+        if t is None and not re.search(r'[\[(]', title):
+            t = bare.get(_title_key(title))
+        if t is not None and id(t) not in used:
+            used.add(id(t))
+            out.append(t)
+            found += 1
+        else:
+            out.append(None)
+    return out if found * 2 >= len(existing) else None
+
+
 def align_tracks_to_files(tracks: list, existing: list) -> list:
     """Line Discogs' tracks up against the files, best-effort.
 
@@ -1559,6 +1768,15 @@ def align_tracks_to_files(tracks: list, existing: list) -> list:
 
     numbers = [_track_number_of(m) for m in existing]
     usable = [n for n in numbers if n is not None and 1 <= n <= len(audio)]
+    if len(usable) == len(existing) and len(set(usable)) == len(usable) and len(audio) == len(existing):
+        return [audio[n - 1] for n in numbers]
+    if len(audio) != len(existing):
+        # another track count (your edition's bonus tracks, radio versions, new mixes - Tame
+        # Impala - Innerspeaker [2021 Remaster]: 13 files, the release 11): each file its own
+        # track by title, wherever it is; a file no track is titled as gets none
+        by_title = _align_by_title(audio, existing)
+        if by_title is not None:
+            return by_title
     if len(usable) == len(existing) and len(set(usable)) == len(usable):
         return [audio[n - 1] for n in numbers]
 
@@ -1687,6 +1905,17 @@ def resolve_field_value(
 
     if not existing_list:
         return new_list  # nothing to preserve either way — just fill it
+
+    # Discogs has no sort names: its "artists_sort" is the credit as shown ("Derek Sherinian"),
+    # never MusicBrainz's "Sherinian, Derek" - it only fills a sort tag that is empty
+    if field in ('albumartistsort', 'artistsort'):
+        return None
+    # a date that says less of the same day ("2004" for "2004-11-08": a master's year) is
+    # no reason to replace the full one
+    if field in ('date', 'originaldate') and len(new_list) == 1 and len(existing_list) == 1 \
+            and str(existing_list[0]).startswith(str(new_list[0])) \
+            and len(str(existing_list[0])) > len(str(new_list[0])):
+        return None
 
     if mode == MODE_FILL_GAPS:
         return None
@@ -2063,6 +2292,9 @@ def explain_release_match(candidate: dict[str, Any],
         'missed': missed,
         'available': available,
         'comparable': len(matched) + len(missed),
+        # where each fact compared was read, when it was your copy rather than MusicBrainz
+        # ("barcode": "the folder name"): discogs_evidence.match_facts
+        'sources': dict(mb.get('_from') or {}),
     }
 
 
@@ -2081,6 +2313,8 @@ def describe_match(detail: dict[str, Any]) -> tuple[str, str]:
     The label goes in the picker's Match column; the explanation is its
     tooltip and detail-pane line.
     """
+    if detail and detail.get('label') and 'text' in detail:
+        return detail['label'], detail['text']      # (discogs_decide.match_detail: TagMender's)
     if not detail or not detail.get('comparable'):
         return '', ('Nothing to compare against — Picard has no barcode, '
                     'catalogue number, year, country or medium for these files.')
@@ -2102,11 +2336,16 @@ def describe_match(detail: dict[str, Any]) -> tuple[str, str]:
     else:
         label = 'No match'
 
+    sources = detail.get('sources') or {}
+
+    def _named(items):
+        return [f'{i} (from {sources[i]})' if sources.get(i) else i for i in items]
+
     parts = []
     if matched:
-        parts.append('agrees on ' + _human_list(matched))
+        parts.append('agrees on ' + _human_list(_named(matched)))
     if missed:
-        parts.append('differs on ' + _human_list(missed))
+        parts.append('differs on ' + _human_list(_named(missed)))
     return label, (label + ': ' + '; '.join(parts) if parts else label)
 
 
@@ -2695,13 +2934,34 @@ def stale_discogs_tags(existing_names, protected=None) -> list:
     return sorted(out)
 
 
-# ---------------------------------------------------------------------------
-# ORG-1 (decided 2026-12-02 by the user): an album whose pressing is not proven writes every tag
-# of the album - pooled from all its releases - and none of one pressing. The same rules as the
-# Picard plugin's discogs_mapping (0.17.7).
-# ---------------------------------------------------------------------------
+# ---- one album of several on one release ("two on one") ---------------------------------------
+# The tags that say which pressing your copy is: written even when the release holds more than
+# the album Picard matched. The album's own identity (title, artists, original date, credits,
+# track titles and numbers) stays the matched album's.
+PRESSING_TAGS = frozenset({'date', 'releasecountry', 'catalognumber', 'label', 'media', 'barcode',
+                           'genre', 'releasestatus'})
+_PARTS = re.compile(r'\s+(?:/|\+|&|and|-)\s+|\s*/\s*', re.I)
+
+
+def _folded(text) -> str:
+    return re.sub(r'[^0-9a-z]+', ' ', unicodedata.normalize('NFKD', str(text or '')).encode(
+        'ascii', 'ignore').decode().casefold()).strip()
+
+
+def holds_more_than_album(release: dict, album_title: str, album_tracks: int) -> bool:
+    """The Discogs RELEASE holds more than the album Picard matched: more tracks, and its title
+    is several albums' (Steve Howe / Tomorrow - "Beginnings / Tomorrow", a "Two On One" CD: the
+    matched album "Beginnings" is one of its parts)."""
+    tracks = sum(1 for t in (release or {}).get('tracklist') or ()
+                 if str(t.get('type_') or 'track') == 'track')
+    if not album_tracks or tracks <= album_tracks:
+        return False
+    parts = [_folded(p) for p in _PARTS.split(str((release or {}).get('title') or '')) if _folded(p)]
+    return len(parts) >= 2 and _folded(album_title) in parts
+
+
 # What is true of one pressing only, not of the album: a release of another pressing than yours
-# must not fill these
+# must not fill these (the tag sources' "album-wide only")
 PRESSING_ONLY_FIELDS = frozenset({'date', 'releasecountry', 'catalognumber', 'label', 'media', 'barcode',
                                   'asin', 'releasestatus', 'totaldiscs', 'disctotal', 'discsubtitle'})
 ALBUM_WIDE_DISCOGS = frozenset({'discogs_master_id', 'discogs_style', 'discogs_genre',
@@ -2709,7 +2969,8 @@ ALBUM_WIDE_DISCOGS = frozenset({'discogs_master_id', 'discogs_style', 'discogs_g
                                 'discogs_most_recent_release', 'discogs_most_recent_release_url'})
 # Discogs' companies and credits that are of the album, whichever release lists them: who owns
 # the recording and its songs, where it was recorded and mixed. The others (pressed by, made by,
-# distributed by, licensed to) are of the one pressing
+# distributed by, licensed to, mastered at - for a record, where its lacquers were cut) are of
+# the one pressing
 ALBUM_WIDE_COMPANIES = frozenset({
     'copyright', 'phonographic_copyright', 'published_by', 'recorded_at', 'mixed_at',
     'produced_at', 'engineered_at', 'overdubbed_at', 'remixed_at', 'edited_at', 'produced_for',
@@ -2717,9 +2978,9 @@ ALBUM_WIDE_COMPANIES = frozenset({
     # edition companies: of the release the album is tagged from only (without_edition_credits)
     'mastered_at', 'remastered_at'})
 PRESSING_CREDITS = frozenset()
-# what one edition of the album was given, not the album: an unproven album takes them from its
-# base release only - never pooled from the album's other releases (a 2015 remaster's mastering
-# engineer is not the 1977 album's)
+# what one edition of the album was given, not the album (user, 2026-12-02): an unproven album
+# takes them from its base release only - never pooled from the album's other releases (a 2015
+# remaster's mastering engineer is not the 1977 album's)
 EDITION_ROLES = frozenset({'mastered by', 'remastered by', 'lacquer cut by', 'remastered', 'mastering',
                            'remastering', 'lacquer cut', 'transferred by', 'restoration'})
 EDITION_COMPANIES = frozenset({'mastered at', 'remastered at', 'lacquer cut at', 'cut at'})
@@ -2739,6 +3000,45 @@ def without_edition_credits(release: dict) -> dict:
     out['tracklist'] = [dict(t, extraartists=[c for c in t.get('extraartists') or () if not edition(c.get('role'))])
                         for t in out.get('tracklist') or ()]
     return out
+# MusicBrainz's tags of a pressing that is not yours, dropped when Discogs (first) wrote none
+MB_PRESSING_TAGS = ('media', 'catalognumber', 'label', 'barcode', 'releasecountry', 'date', 'asin')
+# what your copy was made from (discogs_kind) as MusicBrainz's media name
+MEDIA_OF_KIND = {'digital': 'Digital Media', 'vinyl': 'Vinyl', 'cassette': 'Cassette', 'cd': 'CD'}
+
+
+# Discogs' format names as MusicBrainz names the medium (Picard's media tag)
+_MEDIUM_NAMES = {'file': 'Digital Media', 'cdr': 'CD-R', 'dvdr': 'DVD-R', 'blu-ray-r': 'Blu-ray-R',
+                 'minidisc': 'MiniDisc', 'dvd': 'DVD', 'cd': 'CD', 'vinyl': 'Vinyl', 'cassette': 'Cassette'}
+# Discogs format names that are no medium: what holds the media, or "every medium" of a set
+_NO_MEDIUM = {'box set', 'all media'}
+
+
+def media_of_formats(formats) -> tuple[str, list[str]]:
+    """(the media as Picard writes MusicBrainz's - "CD", "2×CD", "CD + DVD", "Hybrid SACD",
+    "Digital Media" -, the descriptions each once: ["Album", "Remastered", "Deluxe Edition"]).
+    The medium tag is never Discogs' descriptions joined to it ("CD, Album"); they are a tag of
+    their own, one value each."""
+    media, descriptions = [], []
+    for fmt in formats or ():
+        if not isinstance(fmt, dict):
+            continue
+        name = str(fmt.get('name') or '').strip()
+        descs = [str(d).strip() for d in _as_list(fmt.get('descriptions')) if str(d).strip()]
+        for d in descs + ([name] if name.casefold() in _NO_MEDIUM else []):
+            if d.casefold() not in {x.casefold() for x in descriptions}:
+                descriptions.append(d)
+        if not name or name.casefold() in _NO_MEDIUM:
+            continue
+        medium = _MEDIUM_NAMES.get(name.casefold(), name)
+        if name.casefold() == 'sacd' and any(d.casefold() == 'hybrid' for d in descs):
+            medium = 'Hybrid SACD'
+        try:
+            qty = int(str(fmt.get('qty') or '1').strip() or 1)
+        except ValueError:
+            qty = 1
+        # (a download's "qty" counts its files, not media)
+        media.append(f'{qty}\u00d7{medium}' if qty > 1 and medium != 'Digital Media' else medium)
+    return ' + '.join(media), descriptions
 
 
 def is_album_wide(key: str) -> bool:
@@ -2761,16 +3061,16 @@ def album_wide_only(fields: dict) -> dict:
 
 def pool_album_wide(fields_of_releases: list, master: dict | None = None) -> dict:
     """The album-wide tags of every release of the album together (each its album_wide_only
-    fields, the base release first): an unproven pressing is no reason to take the album's
+    fields, the best-fitting first): an unproven pressing is no reason to take the album's
     genres, styles, credits and companies from one release only - The Head And The Heart -
-    Aperture: its Canadian LP lists one genre and no style; its US LPs list "Folk", "Rock",
-    "Pop" and the copyright holder. A list is every release's values, the most often listed
-    first (as written by the first to list it); a single value the first release's - but the
-    original date and year, the earliest of them (the album's first release). Genres and
-    styles are the MASTER's (Discogs' own of the album) when it lists them: each release's are
-    typed in by hand and stray (Lord Huron - The Cosmic Selector Vol. 1: the master and five
-    releases "Rock / Indie Rock", its cassette "Jazz, Funk / Soul"); the releases' together
-    only when the master lists none."""
+    Aperture: its Canadian LP, picked, lists one genre and no style; its US LPs list "Folk",
+    "Rock", "Pop" and the copyright holder. A list is every release's values, the most often
+    listed first (as written by the first to list it); a single value the first release's -
+    but the original date and year, the earliest of them (the album's first release).
+    Genres and styles are the MASTER's (Discogs' own of the album) when it lists them: each
+    release's are typed in by hand and stray (Lord Huron - The Cosmic Selector Vol. 1: the
+    master and five releases "Rock / Indie Rock", its cassette "Jazz, Funk / Soul"); the
+    releases' together only when the master lists none."""
     out, counts, order = {}, {}, {}
     for fields in fields_of_releases:
         for k, v in (fields or {}).items():
@@ -2792,3 +3092,47 @@ def pool_album_wide(fields_of_releases: list, master: dict | None = None) -> dic
         if own := dedupe((master or {}).get(src)):
             out[k] = own
     return out
+
+
+def pressing_only(fields: dict) -> dict:
+    """FIELDS less everything but the pressing's tags (PRESSING_TAGS and Discogs' own)."""
+    return {k: v for k, v in fields.items()
+            if k in PRESSING_TAGS or (k.startswith('discogs_') and not k.startswith('~'))}
+
+
+def picker_search_terms(text: str) -> dict:
+    """What the picker's search box was given, as Discogs search terms: a barcode (8-14 digits,
+    spaces or dashes between them: "6 66496 40312 3"), a catalogue number (a short code with
+    digits: "BIG 4031-2", "C5CD 528"), or words searched as they are."""
+    text = str(text or '').strip()
+    digits = re.sub(r'[\s-]', '', text)
+    if digits.isdigit() and 8 <= len(digits) <= 14:
+        return {'barcode': digits}
+    tokens = text.split()
+    if re.search(r'\d', text) and len(tokens) <= 3 and not any(len(t) > 10 and t.isalpha() for t in tokens):
+        return {'catalog_number': text}
+    return {'query': text}
+
+
+def other_part(release: dict, album_title: str, album_artist: str, track_titles) -> dict | None:
+    """The other album of a two-on-one RELEASE ("Beginnings / Tomorrow") than the one Picard
+    matched (ALBUM_TITLE, with TRACK_TITLES): {"title", "artist", "tracks": [{"title", "artist",
+    "duration"}]} in the release's order - its tracks those whose titles are not the matched
+    album's. None unless the release title has exactly one other part."""
+    parts = [p.strip() for p in _PARTS.split(str((release or {}).get('title') or '')) if p.strip()]
+    others = [p for p in parts if _folded(p) != _folded(album_title)]
+    if len(parts) < 2 or len(others) != 1 or len(others) == len(parts):
+        return None
+    mine = {_folded(t) for t in track_titles or () if _folded(t)}
+    rel_artists = [clean_artist_name(a.get('name') or '') for a in (release or {}).get('artists') or ()
+                   if isinstance(a, dict)]
+    part_artist = next((a for a in rel_artists if _folded(a) != _folded(album_artist)), '') or \
+        (rel_artists[0] if rel_artists else '')
+    tracks = []
+    for t in (release or {}).get('tracklist') or ():
+        if str(t.get('type_') or 'track') != 'track' or _folded(t.get('title')) in mine:
+            continue
+        names = [clean_artist_name(a.get('name') or '') for a in t.get('artists') or () if isinstance(a, dict)]
+        tracks.append({'title': str(t.get('title') or '').strip(), 'artist': ' & '.join(n for n in names if n) or part_artist,
+                       'duration': str(t.get('duration') or '')})
+    return {'title': others[0], 'artist': part_artist, 'tracks': tracks} if tracks else None

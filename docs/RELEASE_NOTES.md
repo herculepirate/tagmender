@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.9.5
+
+**One Discogs mapping for TagMender and the Discogs Enrichment plugin**
+- `plugins_builtin/discogs/discogs_mapping.py` is now byte-identical to the plugin's `discogs_mapping.py`: each project's tests compare the two when both checkouts sit side by side, so a Discogs release is read into the same tags by both.
+- The barcode is the digits the bars encode: Discogs's "Scanned" entry first, then the first whose check digit holds, a UPC-A as its 12 digits ("0093624703129" -> "093624703129"). A catalogue number of fewer than 8 digits is never written as the barcode (BAR-11, BAR-10).
+- A Discogs "catalogue number" that is the release's barcode, listed beside the real ones, is no longer written as one; a label's only number stays (BAR-15).
+- Media is the medium only, as Picard writes MusicBrainz's ("CD", "2×CD + DVD", "Hybrid SACD", "Digital Media"); Discogs's descriptions ("Album", "Remastered", "Deluxe Edition") go in discogs_format_descriptions, one value each. A set of several formats still gets each disc's own format (MED-15) (MED-25).
+- Discogs never overwrites an Artist Sort or Album Artist Sort - it has no sort names, only fills an empty one (NAM-14) - and never replaces a full date with its year (DAT-5).
+- A file with no artist of its own gets its album artist's MusicBrainz name where Discogs credits the same artist with a leading "The" (NAM-15).
+- The plugin, in turn, now writes a credit naming its tracks on those tracks only (CRD-1, video roles CRD-1b), marks an "Unofficial Release" a bootleg (BOOT-1), reads a tracklist numbered by its medium as one disc per medium (TRK-3), counts a box or "All Media" as no disc, and writes a track title Discogs repeats around " | " once.
+- An edition named by the release's Discogs descriptions ("Deluxe Edition", "Reissue", "Unofficial Release") is still read now the media tag holds the medium alone (MED-25, ED-3b).
+
 ## 0.9.4
 
 **A vinyl rip's Album tag always names the rip**

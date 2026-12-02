@@ -132,7 +132,10 @@ def edition_name(tags) -> str:
     """ED-3b: the edition name the release itself carries - its media (Discogs's "CD, Album, Deluxe
     Edition, Stereo"), its comment or its title ("Echoes of Life (Deluxe Edition)") - in title case
     ("Deluxe Edition", "25th Anniversary Edition"); "" for none."""
-    text = " ".join(str(x) for k in ("~edition_media", "media", "releasecomment", "~releasecomment", "album")
+    # (MED-25: the merged Discogs mapping writes the medium alone, "CD"; its descriptions -
+    # "Album", "Deluxe Edition", "Reissue" - are a tag of their own)
+    text = " ".join(str(x) for k in ("~edition_media", "media", "discogs_format_descriptions", "releasecomment",
+                                     "~releasecomment", "album")
                     for x in (tags.get(k) if isinstance(tags.get(k), list) else [tags.get(k) or ""]))
     m = _EDITION_NAME.search(text)
     if not m:
@@ -148,7 +151,8 @@ def _reissue_word(tags) -> str:
     named = edition_name(tags)
     if named:
         return named
-    text = " ".join(str(x) for k in ("~edition_media", "media", "releasecomment", "~releasecomment")
+    text = " ".join(str(x) for k in ("~edition_media", "media", "discogs_format_descriptions", "releasecomment",
+                                     "~releasecomment")
                     for x in (tags.get(k) if isinstance(tags.get(k), list) else [tags.get(k) or ""])).lower()
     return "Reissue" if "reissue" in text and "remaster" not in text else "Remaster"
 
@@ -159,7 +163,8 @@ def _unofficial(tags) -> bool:
         v = tags.get(k)
         return [str(x) for x in (v if isinstance(v, list) else [v or ""])]
     return any(x.strip().lower() == "bootleg" for x in vals("releasestatus")) or any(
-        "unofficial release" in x.lower() for k in ("media", "~edition_media") for x in vals(k))
+        "unofficial release" in x.lower() for k in ("media", "~edition_media", "discogs_format_descriptions")
+        for x in vals(k))
 
 
 def edition(tags: dict, mode: str = "edition_year") -> str:

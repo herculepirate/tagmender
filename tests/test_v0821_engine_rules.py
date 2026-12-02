@@ -3,7 +3,16 @@
 HF-5, DSC-1, MIX-1, BOOT-1, CLS-1, ART-1). Synthetic fixtures only: no network, no music
 library, no personal configuration."""
 import os as _prf_os  # noqa: E402
-_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
+
+
+def setUpModule():   # PRF-1: this file's fixtures carry no evidence of a copy - its picks tested
+    _prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # as exact (pre-PRF-1); its own tests only
+
+
+def tearDownModule():
+    _prf_os.environ.pop("TAGMENDER_TESTS_UNPROVEN_EXACT", None)
+
+
 import shutil
 import subprocess
 import sys

@@ -10,7 +10,16 @@ album only (the album's own fields; the files' release tags stay).
 Plan level: synthetic FLACs (test_executor.Base). Engine level: ffmpeg FLACs, mocked providers
 (test_engine.Base, FakeHttp)."""
 import os as _prf_os  # noqa: E402
-_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
+
+
+def setUpModule():   # PRF-1: this file's fixtures carry no evidence of a copy - its picks tested
+    _prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # as exact (pre-PRF-1); its own tests only
+
+
+def tearDownModule():
+    _prf_os.environ.pop("TAGMENDER_TESTS_UNPROVEN_EXACT", None)
+
+
 import os as _os, tempfile as _tempfile  # noqa: E402
 _os.environ.setdefault("XDG_CONFIG_HOME", _tempfile.mkdtemp(prefix="tm-config-"))
 _os.environ.setdefault("XDG_STATE_HOME", _tempfile.mkdtemp(prefix="tm-state-"))

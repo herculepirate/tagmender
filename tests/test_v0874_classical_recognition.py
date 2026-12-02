@@ -3,7 +3,16 @@
 # MusicBrainz album is read with its recordings' and works' relationships and its works'
 # parents; an album that is not classical asks nothing more. Synthetic data, mocked providers.
 import os as _prf_os  # noqa: E402
-_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
+
+
+def setUpModule():   # PRF-1: this file's fixtures carry no evidence of a copy - its picks tested
+    _prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # as exact (pre-PRF-1); its own tests only
+
+
+def tearDownModule():
+    _prf_os.environ.pop("TAGMENDER_TESTS_UNPROVEN_EXACT", None)
+
+
 import copy
 import os
 import sys

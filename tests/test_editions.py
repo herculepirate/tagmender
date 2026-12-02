@@ -191,8 +191,11 @@ class Plans(Base):
 
     def test_off(self):
         p = self.plan([self.t(1, "A"), self.t(2, "B")])
-        # (VIN-3, decided 2026-11-17: a vinyl rip names its rip even with editions off)
-        self.assertEqual(self.folders(p), ["Meshuggah/2004 - I [Vinyl Rip CAT 1]"])
+        # (VIN-3, decided 2026-11-17: a vinyl rip names its rip even with editions off; VIN-13,
+        # decided 2026-11-29: its Album tag carries the whole bracket whatever the edition option -
+        # the pressing's year too - and the folder names the tag's bracket once)
+        self.assertEqual(self.folders(p), ["Meshuggah/2004 - I [2019 Vinyl Rip CAT 1]"])
+        self.assertEqual(p["albums"][0]["files"][0]["changes"]["album"], ["I [2019 Vinyl Rip CAT 1]"])
 
     def test_mixed_media_set_stays_in_one_folder(self):
         ts = [self.t(1, "A", media=["CD"], discnumber=["1"], totaldiscs=["2"], date=["2004-07-06"]),
@@ -218,7 +221,8 @@ class Plans(Base):
         ts = [self.t(1, "A", album=["Catch Thirtythree Remastered Edition"]),
               self.t(2, "B", album=["Catch Thirtythree Remastered Edition"])]
         p = pl.build([self.proposal(targets=ts)], prof)
-        self.assertEqual(self.folders(p), ["Meshuggah/2004 - Catch Thirtythree [Vinyl Rip CAT 1]"])   # (VIN-3)
+        # (VIN-3; VIN-13: the Album tag's bracket, never cut by the album's word limit)
+        self.assertEqual(self.folders(p), ["Meshuggah/2004 - Catch Thirtythree [2019 Vinyl Rip CAT 1]"])
 
     def test_album_tag(self):
         p = self.plan([self.t(1, "A"), self.t(2, "B")], album_editions="edition_year")

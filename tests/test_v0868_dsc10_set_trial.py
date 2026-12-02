@@ -5,7 +5,16 @@
 # leading discs (B). Before, each disc was matched to a standalone release of its own and the set
 # was filed apart. Synthetic data only.
 import os as _prf_os  # noqa: E402
-_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
+
+
+def setUpModule():   # PRF-1: this file's fixtures carry no evidence of a copy - its picks tested
+    _prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # as exact (pre-PRF-1); its own tests only
+
+
+def tearDownModule():
+    _prf_os.environ.pop("TAGMENDER_TESTS_UNPROVEN_EXACT", None)
+
+
 import sys
 import unittest
 from pathlib import Path

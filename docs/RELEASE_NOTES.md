@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.9.4
+
+**A vinyl rip's Album tag always names the rip**
+- Its pressing unproven too: "Piano Man [Vinyl Rip PBTHAL ripped 2012]" - the ripper and the year ripped, never another pressing's year or catalogue number. Since PRF-1 most vinyl rips are unproven, and their Album tag carried no bracket at all; the Discogs Enrichment plugin wrote it (VIN-13).
+- Whatever the album-edition option, "off" included; a 12-13 digit barcode a database lists as the catalogue number is never written in it (VIN-11, VIN-13). TagMender and the plugin now build it with one function.
+
+**Tests**
+- Test files whose fixtures predate PRF-1 (65) opt out of the proof gate for their own tests only (setUpModule): before, one such file imported by 124 others switched the gate off for theirs too.
+
 ## 0.9.3
 
 **A pressing's tags only when your copy proves it**

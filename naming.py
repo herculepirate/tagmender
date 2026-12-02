@@ -245,6 +245,38 @@ def folder_edition(tags: dict, mode: str = "edition_year") -> str:
     return ed
 
 
+def album_rip_edition(tags: dict, mode: str = "edition_year") -> str:
+    """VIN-12 / VIN-13 (user, 2026-11-29 and 2026-12-02): the bracket a vinyl rip's ALBUM TAG
+    carries, the same in TagMender and the Discogs Enrichment plugin (tm_editions), "" for a copy
+    that is no vinyl rip (~rip_vinyl unset). Always - whatever the album-edition option (MODE
+    "off" too: VIN-3's "a vinyl rip still gets [Vinyl Rip ...]") and whatever is proven:
+      * the pressing proven and the release a record: "1977 Vinyl Rip PBTHAL SRM-1-1184 ripped
+        2012" - ED-2's edition, the ripper, his name for the transfer, the pressing's catalogue
+        number (never a 12-13 digit barcode a database lists as one, VIN-11), the year ripped;
+      * the pressing unproven (~edition_unproven), or the release no record: "Vinyl Rip PBTHAL
+        ripped 2012" - never another pressing's year or catalogue number; "Vinyl Rip" alone when
+        nothing of the rip is known;
+      * the profile's vinyl_rip_folders off (~rip_plain): ED-2's "1977 Vinyl Rip" (or "Vinyl
+        Rip"), without the rip's details."""
+    if not tags.get("~rip_vinyl"):
+        return ""
+    t = dict(tags)
+    cat = _tag1(t, "~rip_catalog")
+    if cat and re.fullmatch(r"\d{12,13}", re.sub(r"[\s-]", "", cat)):
+        t.pop("~rip_catalog", None)                 # (VIN-11: a barcode is no catalogue number)
+    proven = not t.get("~edition_unproven")
+    # (the profile's mode: "edition" names the kind alone, "Vinyl Rip"; off or any other: its year)
+    ed = edition({k: v for k, v in t.items() if k != "~edition_unproven"},
+                 mode if mode in EDITION_VAR else "edition_year") if proven else ""
+    if not ed.endswith("Vinyl Rip"):
+        ed, proven = "Vinyl Rip", False
+    if t.get("~rip_plain"):
+        return ed
+    if not proven:
+        t.pop("~rip_catalog", None)
+    return _rip_words(t, ed)
+
+
 _ALBUM_EXPR = re.compile(r"\$words\(%album%,\s*\d+\)|%album%", re.I)
 
 
@@ -477,8 +509,16 @@ class Ctx:
             m = re.search(r" \[([^\[\]]+)\]$", album)
             for mode_ in ("edition_year", "edition") if m else ():
                 e, b_ = edition(t, mode_), m.group(1)
-                if not (e and e.endswith("Vinyl Rip") and b_ != e and b_.startswith(e + " ") and _own_rip_bracket(b_)):
+                if not e and t.get("~edition_unproven") and t.get("~rip_vinyl"):
+                    # (VIN-13: an unproven rip's Album tag carries "[Vinyl Rip PBTHAL ripped 2012]",
+                    # or "[Vinyl Rip]" written before its ripper was known: the folder names it once)
+                    e = "Vinyl Rip"
+                    if b_ == e:
+                        b_ = e + " "
+                if not (e and e.endswith("Vinyl Rip") and b_ != e and b_.startswith(e + " ")
+                        and _own_rip_bracket(b_.strip())):
                     continue
+                b_ = b_.strip()
                 album = album[:-len(m.group(0))]
                 t["album"] = [album] + list(t.get("album") or [])[1:]
                 fresh = folder_edition(t, mode_)

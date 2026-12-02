@@ -6,7 +6,16 @@ for the source but never applied to the copy: a script added since the first cop
 first copy's compilation flag, stays on the copy for good, while the same run in place or
 moving deletes it."""
 import os as _prf_os  # noqa: E402
-_prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # PRF-1: fixtures with no evidence of a copy - picks tested as exact (pre-PRF-1)
+
+
+def setUpModule():   # PRF-1: this file's fixtures carry no evidence of a copy - its picks tested
+    _prf_os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"   # as exact (pre-PRF-1); its own tests only
+
+
+def tearDownModule():
+    _prf_os.environ.pop("TAGMENDER_TESTS_UNPROVEN_EXACT", None)
+
+
 import os
 import sys
 import unittest

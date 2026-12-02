@@ -2762,13 +2762,14 @@ class Planner:
                        if x not in target and p.policy(x) not in ("preserve", "lock", "fill_missing")}
             as_tagged = {**{k: v for k, v in before.items() if k not in gone_ed}, **target, **rel_tags}
             tag_ed = naming.edition(as_tagged, album_mode) if album_mode != "off" else ""
-            if tag_ed.endswith("Vinyl Rip"):
-                # VIN-12 (decided 2026-11-21): a vinyl rip's Album tag names the rip as its folder
-                # does - "Lateralus [2005 Vinyl Rip 61422-3116-1]" -, so two rips of one pressing are
-                # two albums in a player too, never one album of two rips' audio
-                full = naming.folder_edition(as_tagged, album_mode)
-                if full.startswith(tag_ed):
-                    tag_ed = full
+            rip_ed = naming.album_rip_edition(as_tagged, album_mode)
+            if rip_ed:
+                # VIN-12 / VIN-13 (decided 2026-11-21, 2026-11-29, 2026-12-02): a vinyl rip's Album tag
+                # names the rip as its folder does - "Lateralus [2005 Vinyl Rip 61422-3116-1]" -, so
+                # two rips of one pressing are two albums in a player too; always, whatever the album
+                # edition option, and its pressing unproven too ("[Vinyl Rip PBTHAL ripped 2012]",
+                # never another pressing's year or number) - as the Discogs Enrichment plugin does
+                tag_ed = rip_ed
                 if getattr(self, "_in_place_note", None) and not as_tagged.get("~rip_plain"):
                     # VIN-12: another copy of this release is filed (or planned) where this rip would
                     # be named - the same title and bracket, so a player (LMS: title, release ID,
@@ -2779,7 +2780,7 @@ class Planner:
                     tag_ed = f"{tag_ed} {res or 'copy 2'}"
             # (never on a Partial or album-only album: its edition would be read from an unproven
             # media tag)
-            if identified and (not unproven or tag_ed == "HD") and tag_ed and (target.get("album") or [""])[0]:
+            if identified and (not unproven or tag_ed == "HD" or rip_ed) and tag_ed and (target.get("album") or [""])[0]:
                 album = str(target["album"][0])
                 if re.search(r"(?:Remaster|Reissue)(?: HD)?$", tag_ed):
                     # ED-6: a version mark as general as "Remastered" says no more than the edition

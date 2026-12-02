@@ -21,8 +21,10 @@ engine.Engine._partial) are written from PARTIAL_FIELDS only, at every level:
   basic        the Basic fields (date is the album's original date)
   enthusiast   + sort names, original date/year, release type, recording-level credits and
                works, MusicBrainz artist / release group / recording IDs, the Discogs master
-               and artist IDs (never a release ID, barcode, catalogue number, label, country,
-               media, pressing date, ASIN, script or release status)
+               and artist IDs, and (ORG-1) the album's Discogs credits, companies (copyright,
+               publishing, studios) and master fields (never a release ID - but MusicBrainz
+               preferred, the album's original release's -, barcode, catalogue number, label,
+               country, media, pressing date, ASIN, script or release status)
   audiophile   enthusiast + the measurements (ReplayGain, dynamic range, quality, rip log
                verdict and disc ID of your own rip, AcoustID)
 Lyrics are written at every level where they are looked up (Audiophile, or the profile's
@@ -115,12 +117,34 @@ def _compilation_fields(profile) -> set:
     return compilations.written_fields(profile)
 
 
+# ORG-1 (decided 2026-12-02 by the user): the Discogs fields of the album an unproven album
+# writes beside PARTIAL_FIELDS, at Enthusiast and Audiophile (never Basic): every credit
+# (discogs_credit_*), the album's companies (copyright, publishing, studios: match_core.
+# ALBUM_WIDE_COMPANIES - never pressed / distributed / licensed by) and the master's fields
+ALBUM_WIDE_DISCOGS = ("discogs_genre", "discogs_main_release", "discogs_main_release_url", "discogs_versions_url",
+                      "discogs_most_recent_release", "discogs_most_recent_release_url")
+
+
+# ORG-1, MusicBrainz preferred: the fields of the release group's original an unproven album is
+# tagged from (engine._album_only), beside PARTIAL_FIELDS: its IDs and your copy's media
+ORIGINAL_FIELDS = ("musicbrainz_albumid", "musicbrainz_trackid", "musicbrainz_releasetrackid", "media")
+
+
+def album_wide_discogs(name: str) -> bool:
+    """ORG-1: a Discogs field of the album (discogs_mapping.is_album_wide's discogs_* fields)."""
+    import match_core
+    k = name.lower()
+    return k.startswith("discogs_credit_") or match_core.album_wide_company(k) or k in ALBUM_WIDE_DISCOGS
+
+
 def partial_field(name: str, profile) -> bool:
     """Whether a Partial album writes this field at the profile's level (lyrics: they are only
     there when the level or the profile looks them up)."""
     k = name.lower()
     if k in ALWAYS or _lyrics(k) or k in _compilation_fields(profile):
         return True
+    if level(profile) != "basic" and album_wide_discogs(k):
+        return True                                      # (ORG-1)
     return any(k == f or (f.endswith(":") and k.startswith(f)) for f in PARTIAL_FIELDS[level(profile)])
 
 
@@ -133,7 +157,7 @@ def album_field(name: str) -> bool:
     widest level's PARTIAL_FIELDS. What a Partial or an album-only album may carry, from
     any source (engine._partial_kept, engine._album_only, web_tag.album_only_tags)."""
     k = name.lower()
-    if k in ALWAYS or _lyrics(k):
+    if k in ALWAYS or _lyrics(k) or album_wide_discogs(k):          # (ORG-1)
         return True
     return any(k == f or (f.endswith(":") and k.startswith(f)) for f in PARTIAL_FIELDS["audiophile"])
 
@@ -142,7 +166,11 @@ def restrict(target: dict, profile, tier: str = "") -> dict:
     """The part of one file's tags this profile's level writes (tiers "partial" and
     "album_only": of its PARTIAL_FIELDS only, what a tagger script set included)."""
     if tier in ALBUM_TIERS:
-        target = {k: v for k, v in target.items() if k.startswith("~") or partial_field(k, profile)}
+        # (ORG-1: MusicBrainz preferred, the album's original release - engine._album_only marks it
+        # "~mb_original" - is written as its musicbrainz_albumid, the album marked Partial)
+        original = level(profile) != "basic" and bool(target.get("~mb_original"))
+        target = {k: v for k, v in target.items() if k.startswith("~") or partial_field(k, profile)
+                  or (original and k in ORIGINAL_FIELDS)}
         if target.get("~remove"):
             target["~remove"] = [x for x in target["~remove"] if partial_field(str(x), profile)]
     lf = profile.get("level_fields") or {}

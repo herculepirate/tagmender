@@ -1,5 +1,24 @@
 # Release notes
 
+## 0.9.2
+
+**An album whose pressing is not proven gets every tag of the album**
+- When the album is known but not its exact pressing (album only, Partial), it is tagged from the album's original release in what your copy was made from - a vinyl rip from the first record pressing, a CD rip from the first CD, a download from the file release (none listed: the first CD) - with the album's credits, performers, companies (copyright, publishing, studios), genres and styles gathered from all its releases. Nothing of one pressing is written: no barcode, catalogue number, release ID, matrix codes or notes; label, country, media and date only where every tied pressing agrees, as before (ORG-1).
+- Genres and styles are the Discogs master's when it lists them, so one release's stray genres stay out (Lord Huron - The Cosmic Selector Vol. 1); The Head And The Heart - Aperture [24-96] now gets its US releases' styles and copyright beside the Canadian LP's one genre (ORG-1).
+- Mastering, remastering and lacquer cutting credits come only from that original release, never from a later reissue (ORG-1).
+- The credits are written whether or not the pressings share their recordings; only the recording IDs and ISRCs still need them to (ORG-1, replacing the same-recordings guard on credits).
+- MusicBrainz preferred: the release group's original in your copy's format is written as the album's MusicBrainz release (the album marked Partial), the Discogs release it links fills the Discogs side, and the credits of the group's other releases are added (ORG-1).
+- MusicBrainz preferred: the album is tagged from that original release whole (its own IDs, titles and numbering), its pressing details left out; when it does not line up with your files, the release found stays and no other release's ID is written (ORG-1).
+- The tracks' own Discogs fields (titles, track artists, credits naming tracks) come from that original release too. Every way an album ends up with its pressing unproven, Partial included, now gets the same tags (ORG-1).
+- When your copy's catalogue number or barcode narrows it to a few pressings, the album is tagged from the earliest of those, not from the album's first release: Metallica - Ride the Lightning [1989 Vinyl Rip 838 140-1] from the 1989 Vertigo pressings, not the 1984 Megaforce LP (ORG-2).
+
+**Your copy's codes read as written**
+- A catalogue number written with a middle dot, bullet, underscore or any dash matches the same number written otherwise: Rush - Signals [... JP Epic 25-3P-378] now finds Discogs' "25·3P-378" (CAT-14).
+- A 12- or 13-digit barcode in the folder name is your copy's barcode: Tool - Lateralus [... Zomba 614223116013] is matched by that barcode across its seven releases, not by one entry listing it as a catalogue number (BAR-14).
+
+**Credits**
+- Discogs jobs are no longer written as performers ("Management", "Cover", "Product Manager", "Creative Director"...); "Written-By" and "Executive-Producer" are read as writer and producer (ORG-1).
+
 ## 0.9.1
 
 **A CD rip with one track trimmed is still a CD rip**

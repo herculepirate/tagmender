@@ -336,7 +336,10 @@ def work_lookups(http, rel, log=None, cap=MAX_WORK_LOOKUPS) -> tuple:
 # every role it does not know a performer:<role>)
 DISCOGS_ROLES = {"performer:libretto by": "lyricist", "performer:text by": "lyricist",
                  "performer:libretto": "lyricist",
-                 "performer:composer": "composer", "performer:translated by": "discogs_credit_translated_by"}
+                 "performer:composer": "composer", "performer:translated by": "discogs_credit_translated_by",
+                 # (ORG-1: such roles are jobs now - discogs_mapping._role_tag - no performer:* any more)
+                 "discogs_credit_libretto_by": "lyricist", "discogs_credit_text_by": "lyricist",
+                 "discogs_credit_libretto": "lyricist"}
 
 
 def discogs_roles(fields: dict) -> dict:

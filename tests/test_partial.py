@@ -950,7 +950,9 @@ PRESSING_ALL = PRESSING + (
     "discogs_released_formatted", "discogs_format_quantity", "discogs_blocked_from_sale", "discogs_is_offensive",
     "discogs_estimated_weight", "discogs_data_quality", "discogs_lowest_price", "discogs_num_for_sale",
     "discogs_community_have", "discogs_series", "discogs_uri", "discogs_year", "discogs_notes", "discogs_label",
-    "discogs_company_pressed_by", "discogs_credit_mastered_by", "releasedate", "language", "releasetype_of_pressing",
+    # (ORG-1, 2026-12-02: discogs_credit_* - discogs_credit_mastered_by too - are the album's credits now,
+    # the base release's edition credits included: no longer a pressing field)
+    "discogs_company_pressed_by", "releasedate", "language", "releasetype_of_pressing",
     "musicbrainz_discid_of_pressing", "discogs_country", "discogs_formats")
 
 
@@ -1479,15 +1481,22 @@ class AlbumOnlyFields(Base):
                 {"source": "discogs", "id": "b", "year": 2005, "formats": ["vinyl"], "layout": [5, 4]}]
         p, plan = self.album_only(full, tied=tied)
         self.assertEqual(p.tier, "album_only")
+        # (ORG-1, 2026-12-02: the credits are the album's, written whatever the recordings - the
+        # same-recordings guard keeps only the recording IDs and ISRCs out)
+        credits = {"producer", "performer:guitar"}
         for where in (p.targets[0], plan["albums"][0]["files"][0]["changes"]):
-            for k in one:
+            for k in set(one) - credits:
                 self.assertNotIn(k, where)
+            for k in credits:
+                self.assertIn(k, where)
         self.assertEqual(engine.mc.album_only_tags(dict(full), tied), {
-            "album": ["Album P"], "albumartist": ["Band P"], "musicbrainz_releasegroupid": ["rg"]})
+            "album": ["Album P"], "albumartist": ["Band P"], "musicbrainz_releasegroupid": ["rg"],
+            "producer": ["P"], "performer:guitar": ["G"]})
         # one media, one layout: the numbers are every pressing's; recordings from Discogs are not known
         same = [dict(t, formats=["cd"], layout=[9]) for t in tied]
         kept = engine.mc.album_only_tags(dict(full), same)
-        self.assertEqual({k for k in one if k in kept}, {"tracknumber", "totaltracks", "discnumber", "totaldiscs"})
+        self.assertEqual({k for k in one if k in kept},
+                         {"tracknumber", "totaltracks", "discnumber", "totaldiscs"} | credits)
         # MusicBrainz pressings of the group with the same recordings: those too
         mbs = [dict(t, source="mb") for t in same]
         group = {"ids": {"a", "b"}, "whole": True,

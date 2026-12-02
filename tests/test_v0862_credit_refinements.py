@@ -125,28 +125,30 @@ class VideoRoles(unittest.TestCase):
         self.assertEqual(field(rel, "composer"), [["Ann Composer"]] * 6)
 
     def test_CRD1b_a_video_role_is_on_no_file_of_a_cd_rip(self):
+        # (ORG-1, 2026-12-02: Authoring is a job - discogs_credit_authoring, no performer)
         rel = box(AUTHORING + [{"name": "Jacques Bourton", "role": "Film Director", "tracks": ""}])
         out = tags(rel)
         self.assertEqual(len(out), 6)                          # (the Blu-ray's chapters: no files)
-        self.assertFalse([t for t in out if "performer:authoring" in t or "performer:film director" in t], out)
+        self.assertFalse([t for t in out if "discogs_credit_authoring" in t or "performer:film director" in t], out)
         album, _t, _n = __import__("engine").discogs_parts(copy.deepcopy(rel), DM, None, None)
-        self.assertNotIn("performer:authoring", album)
+        self.assertNotIn("discogs_credit_authoring", album)
         # (a release of CDs only: no disc of the role's at all)
         cds = box(AUTHORING, bluray=False)
-        self.assertEqual(field(cds, "performer:authoring"), [None] * 6)
+        self.assertEqual(field(cds, "discogs_credit_authoring"), [None] * 6)
 
     def test_CRD1b_kept_on_the_blu_ray_audio_of_the_rip(self):
+        # (ORG-1, 2026-12-02: Authoring is a job - discogs_credit_authoring, no performer)
         rel = bluray_audio(AUTHORING + [{"name": "Dee Vee", "role": "Authoring [DVD]", "tracks": ""}])
         out = tags(rel)
         self.assertEqual(len(out), 8)                          # (6 CD tracks + the Blu-ray's 2)
-        self.assertEqual([t.get("performer:authoring") for t in out],
+        self.assertEqual([t.get("discogs_credit_authoring") for t in out],
                          [None] * 6 + [["Richard Osborn", "Type40 Creative"]] * 2)
         # (a DVD's role is not the Blu-ray's)
         self.assertFalse([t for t in out if "Dee Vee" in str(t)], out)
         # a Blu-ray Audio release on its own: every track
         one = box(AUTHORING, bluray=False)
         one["formats"] = [{"name": "Blu-ray", "qty": "1", "descriptions": ["Blu-ray Audio", "Stereo"]}]
-        self.assertEqual(field(one, "performer:authoring"), [["Richard Osborn", "Type40 Creative"]] * 6)
+        self.assertEqual(field(one, "discogs_credit_authoring"), [["Richard Osborn", "Type40 Creative"]] * 6)
 
     def test_CRD1b_a_plain_album_wide_credit_stays_on_every_track(self):
         self.assertEqual(field(box([PRODUCER] + AUTHORING), "producer"), [["Mike Producer"]] * 6)
@@ -189,11 +191,12 @@ class REP2BluRayAudio(_Stale):
     files, is not taken back from them."""
 
     def test_CRD1b_REP2_a_kept_bluray_credit_stays_on_the_bluray_audio_files(self):
+        # (ORG-1, 2026-12-02: Authoring is a job - discogs_credit_authoring, no performer)
         one = box([PRODUCER] + AUTHORING, bluray=False)
         one["formats"] = [{"name": "Blu-ray", "qty": "1", "descriptions": ["Blu-ray Audio", "Stereo"]}]
         now = tags(one)[:2]
         credits = [{k: v for k, v in t.items() if ma.credit_field(k)} for t in now]
-        self.assertEqual([c.get("performer:authoring") for c in credits],
+        self.assertEqual([c.get("discogs_credit_authoring") for c in credits],
                          [["Richard Osborn", "Type40 Creative"]] * 2)
         prof = self.profile()
         first = pl.build([self.proposal(targets=[target(1, "First", **credits[0]),
@@ -204,8 +207,8 @@ class REP2BluRayAudio(_Stale):
                                     credits_read=dict(READ_DG))], prof)
         for f in (self.f1, self.f2):
             rows, _fe = self.rows(p, f)
-            self.assertNotIn("performer:authoring", rows)
-        self.assertEqual(tagio.read(self.f1).get("performer:authoring"), ["Richard Osborn", "Type40 Creative"])
+            self.assertNotIn("discogs_credit_authoring", rows)
+        self.assertEqual(tagio.read(self.f1).get("discogs_credit_authoring"), ["Richard Osborn", "Type40 Creative"])
 
 
 class ComposerPrecedence(EngBase):

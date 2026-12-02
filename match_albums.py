@@ -2617,6 +2617,10 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False):
     typed = {mc.norm_code(c) for c in note_catnos + log_codes}
     typed_search = [c for c in note_catnos + log_codes if c not in folder_hints]
     tags_barcodes = {mc.norm_code(i["barcode"]) for _p, i in infos if i["barcode"]}
+    # BAR-14: a 12- or 13-digit number in the folder name whose check digit is valid is your copy's
+    # barcode, as the ripper names it (Tool - Lateralus [Vinyl Rip 24bit 96khz Zomba 614223116013]),
+    # not only a catalogue number: the copy's own code, as the folder's catalogue numbers are
+    folder_barcodes = mc.folder_barcodes(album_folder)
     tag_codes, tag_search = _tag_catno_forms(infos)          # CAT-10
     sacd_disc = sacd_disc_catnos(album_dir, album_folder)
     headers = [log["header"] for log in ripped if log.get("header")]
@@ -2686,8 +2690,9 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False):
                               "channels": i.get("channels") or 0, "sacd_area": i.get("sacd_area") or ""}}
                    for _p, i in infos],
         # the tags' barcode, else one the ripper's notes name ("Barcode: 5013929020160")
-        "barcodes": tags_barcodes,
+        "barcodes": tags_barcodes | folder_barcodes,
         "tag_barcodes": set(tags_barcodes),
+        "folder_barcodes": sorted(folder_barcodes),                 # BAR-14
         "disc_only_codes": disc_only_codes,                     # (DSC-8: one disc's album's, not the set's)
         # a barcode the ripper's notes name ("Barcode: 5013929020160"): typed, perhaps from another
         # edition's page, so never the tags' barcode; the documents step searches it as read print
@@ -10552,6 +10557,13 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
     # release ID in your files is contradicted, or only not confirmed)
     sure_picks = {name: str(res["best"]["cand"]["id"]) for name, res in (("mb", mb_res), ("discogs", dg_res))
                   if res and res.get("status") == "auto" and res.get("best")}
+    # ORG-1: the Discogs releases scored, with whether their tracks fit your files and their artist
+    # is yours (engine._album_wide_discogs pools an unproven album's tags from those of its master)
+    out["discogs_scored"] = [{"id": str(s["cand"]["id"]), "confidence": s.get("confidence"),
+                              "tracks_ok": bool(s.get("tracks_ok")), "artist_sim": s.get("artist_sim"),
+                              # ORG-2: it carries your copy's code (catalogue number, barcode), nothing against it
+                              "carries": mc.carries_copy_code(s) and not (s.get("clues_against") or s.get("conflict"))}
+                             for s in sorted((dg_res or {}).get("scored") or [], key=lambda s: -s["confidence"])]
     out.update(status=status, why=why, best=summarize(final), alts=alts, pool=pool, choices=release_choices((mb_res, dg_res)),
                sure_picks=sure_picks, release_ids=release_ids_view(final, (mb_res, dg_res), album),
                # TAG-1: TagMender's own earlier pick whose deciding clue your copy no longer shows

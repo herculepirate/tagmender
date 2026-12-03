@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.9.10
+
+**One window at start**
+- TagMender no longer shows two windows while it starts: the Overview's status-bar lines, and the settings' footnotes, group titles and sections, were shown before they had a parent, so each was briefly a window of its own (the dock counted two TagMender windows for seconds). They get their parent first and only hide what is empty; a test fails on any untitled parentless window.
+
 ## 0.9.9
 
 **The same tags as the Discogs Enrichment plugin, on the albums they still differed on**

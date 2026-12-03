@@ -1335,8 +1335,8 @@ class DiffDelegate(QStyledItemDelegate):
 class ElidedLabel(QLabel):
     """One line, cut with "…" where the pane is too narrow; the whole text in its tooltip."""
 
-    def __init__(self, text=""):
-        super().__init__(text)
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
         self.setWordWrap(False)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.setToolTip(text)

@@ -562,7 +562,8 @@ class Row(QFrame):
         self._head = head
         left.addLayout(head)
         self.foot = caption(footnote)
-        self.foot.setVisible(bool(footnote))
+        if not footnote:                                     # (never setVisible(True) on a widget with no
+            self.foot.hide()                                 #  parent yet: Qt shows it as a window of its own)
         left.addWidget(self.foot)
         line.addLayout(left, 1)
         wide = isinstance(control, (FolderField, ListField, QLineEdit))
@@ -670,7 +671,8 @@ class Group(QWidget):
         self.title = QLabel(title.upper() if title else "")
         self.title.setProperty("role", "grouptitle")
         self.title.setAccessibleName(title)
-        self.title.setVisible(bool(title))
+        if not title:
+            self.title.hide()
         self.title.setContentsMargins(16, 0, 0, 0)
         v.addWidget(self.title)
         self.card = QFrame()
@@ -681,7 +683,8 @@ class Group(QWidget):
         v.addWidget(self.card)
         self.foot = caption(footnote)
         self.foot.setContentsMargins(16, 0, 16, 0)
-        self.foot.setVisible(bool(footnote))
+        if not footnote:
+            self.foot.hide()
         v.addWidget(self.foot)
         self.rows = []
 
@@ -768,11 +771,15 @@ class SectionFold(QToolButton):
         self.setToolTip(tr("Click to fold or unfold this section"))
         self.toggled.connect(self._show)
         self.clicked.connect(lambda on: self.toggled_by_user.emit(on))
-        self._show(True)
+        self._chevron(True)                                  # (the holder: open as made, not shown before it
+                                                             #  has a parent - it would be a window)
 
-    def _show(self, on):
+    def _chevron(self, on):
         self.setIcon(icons.icon("chevron-down" if on else "chevron-right", "ink", 18))
         self.setIconSize(QSize(18, 18))
+
+    def _show(self, on):
+        self._chevron(on)
         self.holder.setVisible(on)
 
 

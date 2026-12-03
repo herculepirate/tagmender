@@ -665,10 +665,11 @@ class Overview(QWidget):
         rl.addWidget(self.panes, 1)
         # the status bar's two ends (the window puts them there): what the list holds, and what
         # was last done (the work's progress while it runs)
-        self.counts_line = QLabel("")
+        self.counts_line = QLabel("", self)                # (a parent from the start: shown before the
+                                                          #  window takes it, a parentless one is a window)
         self.counts_line.setAccessibleName(tr("Albums in the preview"))
         from .preview_panes import ElidedLabel
-        self.summary = ElidedLabel("")
+        self.summary = ElidedLabel("", self)
         self.summary.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.summary.setAccessibleDescription(tr("Summary"))    # (no fixed name: the words are what is read)
         self.ready_line = self.counts_line

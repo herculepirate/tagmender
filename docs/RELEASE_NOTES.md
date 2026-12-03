@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.9.14
+
+**A barcode read right off the bars; an empty MCN is no barcode**
+- The barcode decoded off your scans is now checked against the bars' own widths: where they spell another code clearly, line after line, that code is taken. The decoder (zbar) can misread clean bars into a code that still passes the check digit: XTC - Oranges & Lemons (the Mobile Fidelity Ultradisc, UDCD 682) was read "015115768820" for the printed 0 15775 16822 0, so the release your scans show was taken for another product and the album stayed "Partial". It is now identified: MusicBrainz 1501cd99 with Discogs 2343413, barcode, catalogue number and all. Scans read before are decoded again once (BAR-18).
+- A "barcode" of one digit over and over - a rip's empty disc MCN, a cue sheet's "CATALOG 0000000000000" - is no barcode: it no longer argues against a release (BAR-17).
+
 ## 0.9.13
 
 **Your disc ID over scans of another edition**

@@ -829,11 +829,12 @@ def upce_to_upca(code):
 
 
 def valid_barcode(code, symbology=None):
-    """The check digit, so a phone number or a run of noise is not a barcode.
-    EAN-13 and UPC-A always; an 8-digit code only when the scanner says what it is:
+    """The check digit, so a phone number or a run of noise is not a barcode, nor one digit
+    over and over ("0000000000000" passes the check: a ripper's empty MCN, a cue's CATALOG,
+    BAR-17). EAN-13 and UPC-A always; an 8-digit code only when the scanner says what it is:
     "EAN8" (its own rule) or "UPCE" (checked as the UPC-A it is short for)."""
     code = str(code or "")
-    if not code.isdigit():
+    if not code.isdigit() or len(set(code)) == 1:
         return False
     if len(code) == 8 and symbology == "UPCE":
         return bool(upce_to_upca(code)) and valid_barcode(upce_to_upca(code))

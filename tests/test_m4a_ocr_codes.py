@@ -466,31 +466,31 @@ class Investigation(unittest.TestCase):
         finally:
             shutil.rmtree(d)
 
-    def test_an_older_reading_keeps_its_code_and_an_empty_one_is_read_again(self):
-        """barcodes2 -> barcodes3: a code an older reading decoded is kept as is; an empty
-        older reading is decoded again once (it was tried only in a white margin then)."""
+    def test_an_older_reading_is_read_again_once(self):
+        """barcodes2/3 -> barcodes4 (BAR-18): an older reading, with a code or without, is
+        decoded again once (its code was not checked against the bars' widths), then cached."""
         import sqlite3
         db = sqlite3.connect(":memory:")
         a, b = ["/nonexistent/a.jpg"], ["/nonexistent/b.jpg"]
-        ma._cached(db, "barcodes2", ma.images_key(a), lambda: {"codes": ["111"], "from": {}})
+        ma._cached(db, "barcodes3", ma.images_key(a), lambda: {"codes": ["111"], "from": {}})
         ma._cached(db, "barcodes2", ma.images_key(b), lambda: [])
         seen = []
         with mock.patch.object(ma, "ocr_barcodes", lambda paths, *x, **k: seen.append(paths) or {"222"}):
-            self.assertEqual(ma.decoded_barcodes(db, a), {"111"})
+            self.assertEqual(ma.decoded_barcodes(db, a), {"222"})
             self.assertEqual(ma.decoded_barcodes(db, b), {"222"})
             self.assertEqual(ma.decoded_barcodes(db, b), {"222"})       # then cached
-        self.assertEqual(seen, [b])
+        self.assertEqual(seen, [a, b])
 
     def test_the_first_pass_empty_decode_is_not_redone(self):
         """15 scans or fewer: the investigation's scans are the first pass's, and its empty
-        decode (cached as barcodes3) is reused, not searched again for up to ~100 s."""
+        decode (cached as barcodes4) is reused, not searched again for up to ~100 s."""
         import sqlite3
         d = Path(tempfile.mkdtemp())
         try:
             Image.new("L", (1200, 900), 200).save(d / "back.jpg")
             db = sqlite3.connect(":memory:")
             _imgs, key = ma.list_images(d, 15)
-            ma._cached(db, "barcodes3", key, lambda: [])            # the first pass read nothing
+            ma._cached(db, "barcodes4", key, lambda: [])            # the first pass read nothing
             seen = []
             album = {"barcodes": set(), "catno_search": [], "artist": "Alcest", "title": "Écailles De Lune"}
             with mock.patch.object(ma, "ocr_deep", lambda paths: ""), \

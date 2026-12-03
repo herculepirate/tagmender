@@ -7278,10 +7278,10 @@ def decoded_barcodes(*args, **kw):
 
 
 def _scan_barcodes(db, images, log=None):
-    """ocr_barcodes(images), cached for exactly these scans ("barcodes3"), with the scan
-    each code was decoded on noted in log["barcodes"]. A code an older reading ("barcodes2")
-    decoded is kept; an older empty reading is read again once (the crops were tried only in
-    a white margin then: Mekong Delta - Visions Fugitives, bars up to the label's edge)."""
+    """ocr_barcodes(images), cached for exactly these scans ("barcodes4"), with the scan
+    each code was decoded on noted in log["barcodes"]. Older readings ("barcodes2",
+    "barcodes3") are read again once: their codes were not checked against the bars'
+    widths (BAR-18), so a misreading zbar gave may be among them."""
     images = [str(p) for p in images]
     if not images:
         return set()
@@ -7291,15 +7291,7 @@ def _scan_barcodes(db, images, log=None):
         codes = sorted(ocr_barcodes(images))           # (albums looked up at once share _DECODED_ON)
         where = {c: [p for p in list(_DECODED_ON.get(c, ())) if p in images] for c in codes}
         return {"codes": codes, "from": {c: min(images.index(p) for p in on) for c, on in where.items() if on}}
-    if db is not None:
-        db.execute("CREATE TABLE IF NOT EXISTS ocr_cache (key TEXT PRIMARY KEY, value TEXT)")
-        row = db.execute("SELECT value FROM ocr_cache WHERE key=?", (f"barcodes2:{key}",)).fetchone()
-        old = json.loads(row[0]) if row else None
-        if isinstance(old, list):
-            old = {"codes": old, "from": {}}
-        if old and old.get("codes"):
-            compute = (lambda old=old: old)
-    value = _cached(db, "barcodes3", key, compute)
+    value = _cached(db, "barcodes4", key, compute)
     if isinstance(value, list):                        # a reading stored as the codes alone
         value = {"codes": value, "from": {}}
     found = set(value.get("codes") or ())
@@ -7327,12 +7319,118 @@ def barcode_from_symbol(kind, data):
 
 
 def _decoded_barcodes(decode, image, symbols):
+    """zbar's codes on one image, each checked against the bars' own widths (BAR-18): a
+    code the widths read clearly the same way on most lines replaces a different one zbar
+    gave, as zbar can misread clean bars into a code that passes the check digit (XTC -
+    Oranges & Lemons, MFSL: "015115768820" and, smaller, "015175768280" for the printed
+    0 15775 16822 0). Where the widths read nothing, zbar's code is kept."""
     found = set()
     for d in decode(image, symbols=symbols):
         code = barcode_from_symbol(d.type, d.data.decode("ascii", "ignore"))
         if code:
             found.add(code)
+    if found:
+        measured = barcode_by_widths(image)
+        if measured and not {mc.barcode_key(c) for c in found} & {mc.barcode_key(measured)}:
+            found = {measured}
     return found
+
+
+_EAN_L = {"0001101": 0, "0011001": 1, "0010011": 2, "0111101": 3, "0100011": 4,
+          "0110001": 5, "0101111": 6, "0111011": 7, "0110111": 8, "0001011": 9}
+_EAN_R = {"".join("1" if b == "0" else "0" for b in k): v for k, v in _EAN_L.items()}
+_EAN_G = {k[::-1]: v for k, v in _EAN_R.items()}
+# the first digit of an EAN-13, from the L (odd) / G (even) parities of the left six
+_EAN_FIRST = {"LLLLLL": 0, "LLGLGG": 1, "LLGGLG": 2, "LLGGGL": 3, "LGLLGG": 4,
+              "LGGLLG": 5, "LGGGLL": 6, "LGLGLG": 7, "LGLGGL": 8, "LGGLGL": 9}
+
+
+def _ean_from_runs(runs):
+    """The EAN-13 (a UPC-A as 13 digits) that 59 alternating bar/space widths spell, read
+    left to right, or "" (a digit no pattern fits, a parity no first digit has, a failed
+    check digit)."""
+    if len(runs) != 59:
+        return ""
+    left, right, parity = [], [], ""
+    for i, base in enumerate([3 + 4 * k for k in range(6)] + [32 + 4 * k for k in range(6)]):
+        group = runs[base:base + 4]
+        total = sum(group)
+        modules = [max(1, round(w * 7 / total)) for w in group]
+        if sum(modules) != 7 or max(modules) > 4:
+            return ""
+        # a digit starts with a space on the left half, with a bar on the right half
+        pattern = "".join(str(1 - (base + j) % 2) * m for j, m in enumerate(modules))   # (even runs: bars)
+        if i < 6:
+            if pattern in _EAN_L:
+                left.append(_EAN_L[pattern])
+                parity += "L"
+            elif pattern in _EAN_G:
+                left.append(_EAN_G[pattern])
+                parity += "G"
+            else:
+                return ""
+        elif pattern in _EAN_R:
+            right.append(_EAN_R[pattern])
+        else:
+            return ""
+    if parity not in _EAN_FIRST:
+        return ""
+    code = "".join(map(str, [_EAN_FIRST[parity]] + left + right))
+    return code if mc.valid_barcode(code) else ""
+
+
+def barcode_by_widths(image, rows=24):
+    """The EAN-13 / UPC-A an image of one barcode spells by its bars' widths, measured along
+    `rows` lines across the bars (upright or sideways, either way round): the code most lines
+    read, when at least three read it and no other code as often; else "". A check on zbar,
+    not a decoder of whole pages (lines through a picture beside the bars read nothing)."""
+    try:
+        from PIL import Image, ImageOps
+        gray = ImageOps.grayscale(image)
+    except Exception:
+        return ""
+    counts = {}
+    for turned in (False, True):
+        g = gray.transpose(Image.Transpose.ROTATE_90) if turned else gray      # sideways bars
+        w, h = g.size
+        if w < 95 or h < 4:
+            continue
+        data = g.tobytes()
+        for k in range(rows):
+            y = int(h * (0.15 + 0.7 * k / max(1, rows - 1)))
+            line = data[y * w:(y + 1) * w]
+            lo, hi = min(line), max(line)
+            if hi - lo < 60:
+                continue
+            for cut in ((lo + hi) // 2, lo + (hi - lo) * 3 // 5):
+                dark = [v < cut for v in line]
+                if True not in dark:
+                    continue
+                s = dark.index(True)
+                runs, n = [], 1
+                for a, b in zip(dark[s:], dark[s + 1:]):
+                    if a == b:
+                        n += 1
+                    else:
+                        runs.append(n)
+                        n = 1
+                runs.append(n)
+                # runs[0] is a bar; the barcode is the 59 runs from some bar on (a picture
+                # or a frame beside it adds runs either side), its guards a module wide
+                read = set()
+                for i in range(0, len(runs) - 58, 2):
+                    seq = runs[i:i + 59]
+                    module = sum(seq) / 95
+                    if module < 1 or any(not 0.4 * module <= x <= 2.2 * module for x in seq[:3] + seq[-3:]):
+                        continue
+                    read |= {c for c in (_ean_from_runs(seq), _ean_from_runs(seq[::-1])) if c}
+                for code in read:
+                    counts[code] = counts.get(code, 0) + 1
+    if not counts:
+        return ""
+    ranked = sorted(counts.items(), key=lambda kv: -kv[1])
+    best, n = ranked[0]
+    return best if n >= 3 and (len(ranked) == 1 or ranked[1][1] < n) else ""
 
 
 def _barcode_variants(im):

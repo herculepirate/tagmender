@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.9.13
+
+**Your disc ID over scans of another edition**
+- Scans in a folder can be another edition's (the first edition's booklet beside a reissue's rip, a download's art). When your disc ID is on a release with as many tracks as your files, a barcode or catalogue number on the scans that only releases of another track count carry no longer outweighs it: the release your disc is on is identified, with its own barcode, catalogue number, label and date. Martin Newell - The Greatest Living Englishman: the 14-track 1996 UK CD (BAH 10) your disc ID and fingerprints are on - before, the 12-track US CD of the scans (PIPECD 002), pressing unproven; its tracks 13 and 14, swapped in the rip's names, now titled as on the disc (BAR-16).
+- The Discogs Enrichment plugin writes the proven pressing's barcode, never your scans' or a cue sheet's over it (the Low Roar - 0 cue's disc MCN had replaced the release's barcode).
+
 ## 0.9.12
 
 **Every credit Discogs lists under a track**

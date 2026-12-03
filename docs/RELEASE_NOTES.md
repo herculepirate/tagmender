@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.9.15
+
+**Audiophile pressings named after their label**
+- A pressing from an audiophile label or series is named after it wherever the edition goes - the folder, the Album tag, ALBUMVERSION: XTC - Skylarking, the Mobile Fidelity Ultradisc II (UDCD 615), is "[1994 MFSL]", no longer "[1994 Remaster]"; an MFSL SACD "[2010 MFSL SACD]", an MFSL LP's rip "[1980 MFSL Vinyl Rip ...]", a Chesky CD "[1991 Chesky]". Mobile Fidelity, DCC, Audio Fidelity, Analogue Productions, Acoustic Sounds, Tone Poet, Impex, Intervention, Speakers Corner, ORG, Classic Records, Pure Pleasure, Analog Spark, Rhino High Fidelity, Electric Recording Company, Music Matters, Mastersound, XRCD, Chesky, Reference Recordings, Sheffield Lab, Telarc, Linn, 2L, Opus 3, Stockfisch, Proprius, Three Blind Mice, FIM, LIM, AudioQuest, Water Lily, Esoteric, Wilson Audiophile, Groove Note, Cisco, Naim, Hi-Q, Nautilus and Mapleshade, known by the release's label, series or catalogue number - only for a pressing your copy proves. On by default: Profile > Names > "Name audiophile pressings". The same in the Discogs Enrichment plugin (its own option); copy the naming script's edition lines into Picard again (Profile > Names) for Picard's folders (ED-9).
+
 ## 0.9.14
 
 **A barcode read right off the bars; an empty MCN is no barcode**

@@ -289,7 +289,9 @@ def scan_text(paths) -> str:
 
 # TagMender's own folder edition (VIN-3): "[1977 Vinyl Rip PBTHAL SRM-1-1184 ripped 2012]",
 # "[Vinyl Rip SRM-1-1184]" - no resolution, no other words
-_OWN_FOLDER = re.compile(r"^(?:(?:19|20)\d\d )?Vinyl Rip(?: (?P<rest>.+?))?(?: ripped (?P<year>(?:19|20)\d\d))?$")
+# (ED-9: an audiophile organization's name before it - "1980 MFSL Vinyl Rip ...", up to 3 words)
+_OWN_FOLDER = re.compile(r"^(?:(?:19|20)\d\d )?(?:[A-Z0-9][\w-]*(?: [A-Z0-9][\w-]*){0,2} )?Vinyl Rip"
+                         r"(?: (?P<rest>.+?))?(?: ripped (?P<year>(?:19|20)\d\d))?$")
 
 
 def own_folder(folder_name: str, catno: str = "") -> dict:

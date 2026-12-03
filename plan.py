@@ -2736,10 +2736,13 @@ class Planner:
                 for k, v in ch0.items():
                     if v is None:
                         m0.pop(k, None)
-                rel = {k: list(m0[k]) for k in ("media", "date", "originaldate", "originalyear") if m0.get(k)}
+                rel = {k: list(m0[k]) for k in ("media", "date", "originaldate", "originalyear", "label",
+                                                 "catalognumber", "discogs_series") if m0.get(k)}
             except Exception:
                 rel = {}
         rel_tags = {f"~edition_{k}": v for k, v in rel.items()}
+        if nm.get("audiophile", True) is False:
+            rel_tags["~audiophile_off"] = ["1"]            # (ED-9: the profile's naming.audiophile off)
         # ED-5: hi-res audio adds HD to a CD-type or download edition, and is the only edition
         # an album known (its pressing unproven) shows
         if identified and (folder_mode != "off" or album_mode != "off") and kept:

@@ -288,8 +288,9 @@ DEFAULTS = {
     # editions: "Separate editions in folder names": off | edition ([Vinyl], [WEB], [Tape])
     #   | edition_year ([2019 Vinyl], [2014 CD]); album_editions: the same, added to the Album tag
     # duplicate_suffix: a second file of one name gets " (2)" (number) or " ~1a2b" (code)
+    # audiophile: an audiophile organization's pressing named in the edition, "[1994 MFSL]" (ED-9)
     "naming": {"preset": "artist-album-track", "template": "", "editions": "off", "album_editions": "off",
-               "duplicate_suffix": "number"},
+               "audiophile": True, "duplicate_suffix": "number"},
     "rename_in_place": False,             # in_place: also rename the files where they are
     "on_existing": "keep_both",           # a file of that name already there: keep_both | skip | ask
     "companions": COMPANIONS_V2 + [".nfo", ".accurip", ".md5", ".sfv", ".ffp", ".toc", ".tif", ".tiff", ".heic",
@@ -818,6 +819,8 @@ def validate(data: dict) -> list[str]:
     for k in ("editions", "album_editions"):
         if (d["naming"] or {}).get(k, "off") not in _naming.EDITIONS:
             p.append(f"naming.{k} must be one of {', '.join(_naming.EDITIONS)}")
+    if not isinstance((d["naming"] or {}).get("audiophile", True), bool):
+        p.append("naming.audiophile must be true or false")
     if d["tag_level"] not in levels.LEVELS:
         p.append(f"tag_level must be one of {', '.join(levels.LEVELS)}")
     for k in ("add", "drop"):

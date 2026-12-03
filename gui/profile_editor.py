@@ -274,6 +274,13 @@ class S:
             plant(data, self.key, value)
 
 
+def _audiophile_put(d, v, _vals):
+    """naming.audiophile (ED-9): on is the default - written only into a naming section there is,
+    so a profile whose naming cannot be read stays unreadable rather than rebuilt."""
+    if isinstance(d.get("naming"), dict) or v is False:
+        plant(d, "naming.audiophile", bool(v))
+
+
 def _tagger_get(key):
     def get(d):
         return copy.deepcopy((d.get("tagger") or {}).get(key))
@@ -1186,6 +1193,12 @@ SETTINGS = [
       choices=(("off", N_("Off")), ("edition", N_("Edition ([Vinyl Rip], [SACD], [Remaster], [HD])")),
                ("edition_year", N_("Edition and year ([1999 SACD], [2015 Remaster HD])"))),
       foot=N_("The same, added to the album title in the tags.")),
+    S("naming.audiophile", N_("Name audiophile pressings"), "switch", "names",
+      get=lambda d: dig(d, "naming.audiophile", True) is not False,          # (on unless the file says off)
+      put=_audiophile_put,
+      foot=N_("An edition from an audiophile label or series is named after it: [1994 MFSL] instead of "
+              "[1994 Remaster], [2010 MFSL SACD], [1991 Chesky]. Mobile Fidelity, DCC, Audio Fidelity, Analogue "
+              "Productions, Speakers Corner, XRCD and others; only for a pressing your copy proves.")),
     S("_subfolders", N_("Folders inside the album folder"), "list", "subfolders", custom="check",
       get=_subfolders_get, put=_subfolders_put, read=_subfolders_read, known=SUBFOLDER_ITEMS,
       words=SUBFOLDER_WORDS, setlike=True, attr="sub_covers",

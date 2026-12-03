@@ -167,6 +167,106 @@ def _unofficial(tags) -> bool:
         for x in vals(k))
 
 
+# ED-9 (decided 2026-12-03): the audiophile organizations - reissue houses, audiophile labels and
+# their series - by the mark an edition names them with: (mark, label or series names, catalogue
+# number prefixes). A release is theirs by its label, its series or its catalogue number.
+AUDIOPHILE = (
+    ("MFSL", ("Mobile Fidelity Sound Lab", "Mobile Fidelity", "MoFi", "MFSL", "Original Master Recording",
+              "Ultradisc", "Ultradisc II", "UltraDisc UHR", "MoFi Silver Label", "MoFi Fidelity"),
+     ("MFSL", "UDCD", "UDSACD", "MFQR")),
+    ("DCC", ("DCC Compact Classics", "DCC"), ("GZS", "LPZ")),
+    ("Audio Fidelity", ("Audio Fidelity",), ("AFZ",)),
+    ("Analogue Productions", ("Analogue Productions",), ("CAPP", "AAPP", "AAPJ")),
+    ("Acoustic Sounds", ("Acoustic Sounds", "Acoustic Sounds Series"), ()),
+    ("Tone Poet", ("Tone Poet", "Blue Note Tone Poet Series", "Tone Poet Audiophile Vinyl Reissue Series"), ()),
+    ("Impex", ("Impex Records", "Impex"), ()),
+    ("Intervention", ("Intervention Records",), ()),
+    ("Speakers Corner", ("Speakers Corner Records", "Speakers Corner"), ()),
+    ("ORG", ("Original Recordings Group", "ORG Music"), ()),
+    ("Classic Records", ("Classic Records",), ()),
+    ("Pure Pleasure", ("Pure Pleasure Records", "Pure Pleasure"), ()),
+    ("Analog Spark", ("Analog Spark",), ()),
+    ("Rhino High Fidelity", ("Rhino High Fidelity",), ()),
+    ("ERC", ("The Electric Recording Company", "Electric Recording Company", "Electric Recording Co."), ()),
+    ("Music Matters", ("Music Matters Jazz", "Music Matters Ltd.", "Music Matters"), ()),
+    ("Mastersound", ("Mastersound", "Sony Mastersound"), ()),
+    ("XRCD", ("XRCD", "XRCD2", "XRCD24", "JVC XRCD"), ()),
+    ("Chesky", ("Chesky Records", "Chesky"), ()),
+    ("Reference Recordings", ("Reference Recordings",), ()),
+    ("Sheffield Lab", ("Sheffield Lab",), ()),
+    ("Telarc", ("Telarc", "Telarc Digital", "Telarc International"), ()),
+    ("Linn", ("Linn Records", "Linn"), ()),
+    ("2L", ("2L",), ()),
+    ("Opus 3", ("Opus 3", "Opus3"), ()),
+    ("Stockfisch", ("Stockfisch Records", "Stockfisch"), ()),
+    ("Proprius", ("Proprius",), ()),
+    ("TBM", ("Three Blind Mice",), ()),
+    ("FIM", ("First Impression Music", "FIM"), ()),
+    ("LIM", ("Lasting Impression Music",), ()),
+    ("AudioQuest", ("AudioQuest Music", "AudioQuest"), ()),
+    ("Water Lily", ("Water Lily Acoustics",), ()),
+    ("Esoteric", ("Esoteric",), ()),
+    ("Wilson Audiophile", ("Wilson Audiophile", "Wilson Audio"), ()),
+    ("Groove Note", ("Groove Note",), ()),
+    ("Cisco", ("Cisco Music",), ()),
+    ("Naim", ("Naim Label", "Naim Records", "Naim Jazz", "Naim Edge", "Naim"), ()),
+    ("Hi-Q", ("Hi-Q Records",), ()),
+    ("Nautilus", ("Nautilus Recordings",), ()),
+    ("Mapleshade", ("Mapleshade",), ()),
+)
+AUDIOPHILE_MARKS = tuple(m for m, _n, _c in AUDIOPHILE)
+assert all(re.fullmatch(r"[A-Za-z0-9 -]+", m) for m in AUDIOPHILE_MARKS)   # (as they are in a Picard regex)
+
+
+def _org_key(name) -> str:
+    """A label's name as compared: lower case, Discogs's "(2)" and a company's "Inc." / "Ltd."
+    off, punctuation as spaces."""
+    s = re.sub(r"\s*\(\d+\)\s*$", "", str(name or "")).casefold()
+    s = re.sub(r"[,.]?\s*\b(?:inc|ltd|llc|gmbh|co|corp)\b\.?\s*$", "", s)
+    return " ".join(re.sub(r"[^\w&+-]+", " ", s).split())
+
+
+_AUDIOPHILE_NAMES = {_org_key(n): m for m, names, _c in AUDIOPHILE for n in names}
+_AUDIOPHILE_PREFIX = re.compile(
+    r"^(" + "|".join(sorted({p for _m, _n, ps in AUDIOPHILE for p in ps}, key=len, reverse=True)) + r")[\s\-]*\d",
+    re.I)
+_AUDIOPHILE_BY_PREFIX = {p.upper(): m for m, _n, ps in AUDIOPHILE for p in ps}
+
+
+def audiophile_mark(tags: dict) -> str:
+    """ED-9: the audiophile organization a release is of ("MFSL", "Analogue Productions"), by its
+    label, its series (Discogs's, "Original Master Recording"), its catalogue number ("UDCD 615")
+    or a format of its media ("XRCD"); "" for none, for a pressing not proven yours
+    ("~edition_unproven": never by your folder or old tags) and with the setting off
+    ("~audiophile_off": the profile's naming.audiophile, the plugin's option)."""
+    if tags.get("~audiophile_off") or tags.get("~edition_unproven"):
+        return ""
+
+    def vals(*keys):
+        for k in keys:
+            v = tags.get(k)
+            for x in (v if isinstance(v, list) else [v] if v not in (None, "") else []):
+                for part in str(x).split(";"):
+                    if part.strip():
+                        yield part.strip()
+    first_disc = bool(tags.get("~edition_media"))
+    lab = ("~edition_label",) if first_disc and tags.get("~edition_label") else ("label",)
+    ser = ("~edition_discogs_series",) if first_disc and tags.get("~edition_discogs_series") else ("discogs_series",)
+    cat = ("~edition_catalognumber",) if first_disc and tags.get("~edition_catalognumber") else ("catalognumber",)
+    for name in vals(*lab, *ser):
+        mark = _AUDIOPHILE_NAMES.get(_org_key(name))
+        if mark:
+            return mark
+    for number in vals(*cat):
+        m = _AUDIOPHILE_PREFIX.match(number)
+        if m:
+            return _AUDIOPHILE_BY_PREFIX[m.group(1).upper()]
+    media = " ".join(vals("~edition_media" if first_disc else "media", "discogs_format_descriptions")).lower()
+    if re.search(r"\bxrcd(?:2|24)?\b", media):
+        return "XRCD"
+    return ""
+
+
 def edition(tags: dict, mode: str = "edition_year") -> str:
     """The edition text for a folder and the album tag (ED-1 to ED-4): an SACD, DVD-Audio or
     Blu-ray always "1999 SACD"; a vinyl or tape rip always "1977 Vinyl Rip", "1984 Tape Rip"
@@ -174,7 +274,8 @@ def edition(tags: dict, mode: str = "edition_year") -> str:
     "2015 Remaster" ("2015 Reissue" when the release says reissue). "" for the original CD or
     download, unknown media or mode "off". ED-5: hi-res audio ("~edition_hd") on a CD-type
     or download edition adds HD: "HD", "2015 Remaster HD"; an album known ("~edition_unproven")
-    shows only "HD". Mode "edition": the kind alone ("Vinyl Rip", "SACD", "Remaster").""" 
+    shows only "HD". Mode "edition": the kind alone ("Vinyl Rip", "SACD", "Remaster"). ED-9: an
+    audiophile organization's pressing by its name, always: "1994 MFSL", "2010 MFSL SACD"."""
     if mode not in EDITION_VAR:
         return ""
     hd = bool(tags.get("~edition_hd"))
@@ -183,6 +284,15 @@ def edition(tags: dict, mode: str = "edition_year") -> str:
         # pressing unproven, the copy is a vinyl rip by its own evidence, VIN-3's ~rip_vinyl)
         return "HD" if hd and not tags.get("~rip_vinyl") and edition_parts(tags)[0] != "Vinyl" else ""
     kind, reissue = edition_parts(tags)
+    mark = audiophile_mark(tags) if kind and not _unofficial(tags) else ""
+    if mark:
+        # ED-9: an audiophile organization's pressing is always marked, by its name, with the
+        # pressing's year: "1994 MFSL", "2010 MFSL SACD", "1980 MFSL Vinyl Rip", "2014 Analogue
+        # Productions HD" - in place of "Remaster" / "Reissue" (and with any original of theirs)
+        word = {"Vinyl": "Vinyl Rip", "Tape": "Tape Rip"}.get(kind) or \
+            (kind if kind in _ALWAYS_MARKED else ("HD" if hd else ""))
+        word = f"{mark} {word}".strip()
+        return word if mode == "edition" else f"{_pressing_year(tags)} {word}".strip()
     if kind in _ALWAYS_MARKED:
         word = _ALWAYS_MARKED[kind]
         return word if mode == "edition" else f"{_pressing_year(tags)} {word}".strip()
@@ -288,7 +398,11 @@ _ALBUM_EXPR = re.compile(r"\$words\(%album%,\s*\d+\)|%album%", re.I)
 # what a script's own edition lines strip off the album tag, and the words ED-1..4 add
 _OWN_SUFFIX_WORDS = "\\(?:CD|WEB|Vinyl|Tape\\)"
 _OWN_SUFFIX_WORDS_8 = "\\(?:CD|WEB|Vinyl|Tape|SACD|DVD-A|Blu-ray\\)"       # (ED-8: since 0.8.68)
-_RULE_SUFFIX_WORDS = "\\(?:CD|WEB|Vinyl Rip|Tape Rip|Vinyl|Tape|SACD|DVD-A|Blu-ray|Remaster HD|Reissue HD|Remaster|Reissue|HD\\)"
+_OLD_RULE_SUFFIX_WORDS = "\\(?:CD|WEB|Vinyl Rip|Tape Rip|Vinyl|Tape|SACD|DVD-A|Blu-ray|Remaster HD|Reissue HD|Remaster|Reissue|HD\\)"
+# (ED-9: since 0.9.15 an audiophile organization's mark too, "MFSL", "MFSL SACD", "MFSL Vinyl Rip")
+_RULE_SUFFIX_WORDS = ("\\(?:CD|WEB|Vinyl Rip|Tape Rip|Vinyl|Tape|SACD|DVD-A|Blu-ray|Remaster HD|Reissue HD|Remaster|Reissue|HD|"
+                      "\\(?:" + "|".join(AUDIOPHILE_MARKS) + "\\)"
+                      "\\(?: \\(?:Vinyl Rip|Tape Rip|SACD|DVD-A|Blu-ray|HD\\)\\)?\\)")
 
 
 def with_editions(template: str, mode: str) -> str:
@@ -302,7 +416,8 @@ def with_editions(template: str, mode: str) -> str:
         # ED-1..4: the edition TagMender's rules give, in place of the script's own (an
         # original download is no "[WEB]"); and the album tag's suffix in those words is taken
         # off as the script takes off its own (" [2015 WEB]")
-        template = template.replace(_OWN_SUFFIX_WORDS_8, _RULE_SUFFIX_WORDS).replace(_OWN_SUFFIX_WORDS, _RULE_SUFFIX_WORDS)
+        template = template.replace(_OLD_RULE_SUFFIX_WORDS, _RULE_SUFFIX_WORDS).replace(
+            _OWN_SUFFIX_WORDS_8, _RULE_SUFFIX_WORDS).replace(_OWN_SUFFIX_WORDS, _RULE_SUFFIX_WORDS)
         var = "_ed_rule_kind" if mode == "edition" else "_ed_rule"
         if _RULE_SUFFIX_WORDS not in template:
             var += "_add"                    # (the script names the album tag as it is: suffix once)
@@ -331,10 +446,13 @@ def _picard_edition(mode: str, prefix: str = "") -> list:
         f"$set({v}edkind,$if($in(%media%,Vinyl),Vinyl,$if($or($in(%media%,Digital),$in(%media%,File)),WEB,$if($in(%media%,Cassette),Tape,"
         f"$if($in(%media%,SACD layer),SACD,$if($in(%media%,CD layer),CD,$if($in(%media%,CD side),CD,$if($in(%media%,SACD),SACD,$if($in(%media%,DVD-Audio),DVD-A,$if($in(%media%,Blu-ray),Blu-ray,$if(%media%,CD,)))))))))))",
         f"$set({v}edyear,$if($and(%date%,$ne($left(%date%,4),$left(%{v}usedate%,4))),$left(%date%,4),))",
-        f"$set({v}edword,$if($eq(%{v}edkind%,Vinyl),Vinyl Rip,$if($eq(%{v}edkind%,Tape),Tape Rip,"
-        f"$if($or($eq(%{v}edkind%,SACD),$eq(%{v}edkind%,DVD-A),$eq(%{v}edkind%,Blu-ray)),%{v}edkind%,))))",
-        f"$set({v}reword,$if($and($in($lower(%media%),reissue),$not($in($lower(%media%),remaster))),Reissue,Remaster))",
         f"$set({v}hd,$if($and($in({lossless},$lower( %_extension% )),$or($gt(%_bits_per_sample%,16),$gt(%_sample_rate%,44100))),HD,))",
+        # ED-9: %_audiophile% (the Discogs Enrichment plugin's, the proven pressing's organization,
+        # "MFSL"): always marked, by its name before the kind - "MFSL", "MFSL SACD", "MFSL HD"
+        f"$set({v}edword,$if($eq(%{v}edkind%,Vinyl),$trim(%_audiophile% Vinyl Rip),$if($eq(%{v}edkind%,Tape),$trim(%_audiophile% Tape Rip),"
+        f"$if($or($eq(%{v}edkind%,SACD),$eq(%{v}edkind%,DVD-A),$eq(%{v}edkind%,Blu-ray)),$trim(%_audiophile% %{v}edkind%),"
+        f"$if($and(%_audiophile%,%{v}edkind%),%_audiophile%$if(%{v}hd%, HD),)))))",
+        f"$set({v}reword,$if($and($in($lower(%media%),reissue),$not($in($lower(%media%),remaster))),Reissue,Remaster))",
     ]
     if mode == "edition":
         lines.append(f"$set({v}edition,$if(%{v}edword%,%{v}edword%,$if(%{v}edyear%,%{v}reword%$if(%{v}hd%, HD),%{v}hd%)))")
@@ -500,6 +618,9 @@ class Ctx:
         tag = riptag(t)
         if tag:                                            # VIN-3
             t["_riptag"] = [tag]
+        aud = audiophile_mark(t)
+        if aud and edition_parts(t)[0]:                    # ED-9: as the Discogs Enrichment plugin sets it
+            t["_audiophile"] = [aud]
         off = folder_edition(t, "off")
         if off:
             t["_vinylrip"] = [off]                         # (editions "off": a vinyl rip's own bracket)

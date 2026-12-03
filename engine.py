@@ -10399,6 +10399,8 @@ def _credit_scope(det, dm):
         names = dm.credit_track_positions(credit.get("tracks"), positions)
         if names:
             named.append((credit, set(names)))
+    if hasattr(dm, "track_own_credits"):
+        named += dm.track_own_credits(det.get("tracklist"))      # CRD-3: the tracks' own credits
     return wide, named, video
 
 
@@ -11091,6 +11093,9 @@ def discogs_parts(det, dm, http=None, s=None, whole_works=False, tracks_det=None
         t = dict(dm.extract_disc_fields({"number": disc}, total_discs))
         # numbered within each disc: the plugin's automatic path numbers through the whole
         # release, which would give disc 2's first track number 11
+        featured = dm.featured_artist(entry, det, scope) if hasattr(dm, "featured_artist") else ""
+        if featured:                                   # CRD-3: "Low Roar feat. Emma Lindström"
+            entry = dict(entry, **{"~discogs_featured_artist": featured})
         t.update(dm.extract_track_fields(entry, seen[disc], per_disc[disc]))
         t["discnumber"], t["totaldiscs"] = str(disc), str(total_discs)
         medium = media[i] if media is not None else (carriers[0] if len(set(carriers)) == 1 else "")

@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.9.12
+
+**Every credit Discogs lists under a track**
+- The credits Discogs lists under a track itself (not at the release) are now that track's: 44% of Discogs releases list their writers and players so, and neither TagMender nor the plugin read them. Nick Mulvey - First Mind: every cello, viola, drum and synth of it (180 -> 274 credit names); Low Roar - Maybe Tomorrow 120 -> 235, Low Roar - 0 156 -> 189, Lord Huron - The Cosmic Selector 312 -> 350. They are pooled across the album's releases like the others. One rule with the Discogs Enrichment plugin (CRD-3).
+- A "Featuring" credit is the track's artist, never a performer: Low Roar - Inure, track 3 "Low Roar feat. Emma Lindström" (your files' "Low Roar & Emma Lindström" had been rewritten "Low Roar"). MusicBrainz's artist stays the lead with its ID; where MusicBrainz lists the featured artist too, its names and IDs win as before (CRD-3).
+
 ## 0.9.11
 
 **An unproven album's credits from all its releases**

@@ -5767,7 +5767,10 @@ class Engine:
                     break
                 d = details(rid)
                 seen.add(rid)
-                if d and d.get("master_id") == mid and (not n or mc.discogs_audio_tracks(d) == n):
+                # ORG-4: the same album - most tracks shared by title - not only as many tracks
+                fits = dm.pool_fits(base_titles, d) if hasattr(dm, "pool_fits") and base_titles \
+                    else (not n or mc.discogs_audio_tracks(d) == n)
+                if d and d.get("master_id") == mid and fits:
                     pooled.append(fields_of(dm.without_edition_credits(d), True))
                     if dates is not None:
                         dates.append(str(d.get("released") or ""))

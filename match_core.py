@@ -8384,8 +8384,9 @@ def pool_versions(versions, seen_ids=(), main=None) -> list:
     the IDs of a Discogs master's VERSIONS (/masters/{id}/versions) still to read for an unproven
     album's pool, beyond SEEN_IDS (the base and the releases the matcher scored) - of any format
     (the album's tags are the same on each), in the master's order: by year (undated last), the
-    MAIN release first within a year, then by ID. The caller reads them in turn, keeping those whose
-    audio tracks are your files' count, until POOL_LOOKUPS releases are pooled."""
+    MAIN release first within a year, then by ID. The caller reads them in turn, keeping those of
+    the same album as your tracks (ORG-4, discogs_mapping.pool_fits: most tracks shared by title,
+    not only as many), until POOL_LOOKUPS releases are pooled."""
     seen = {str(x) for x in seen_ids or ()}
     out = [v for v in versions or () if v.get("id") and str(v["id"]) not in seen]
     out.sort(key=lambda v: (version_year(v), v.get("id") != main, v.get("id") or 0))

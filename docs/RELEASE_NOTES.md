@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.9.11
+
+**An unproven album's credits from all its releases**
+- A vinyl without a download's bonus tracks, or a deluxe edition with more, is the same album: its credits, studios and companies join the album's tags when most of its tracks are yours by title - before, only releases with exactly as many tracks as your files did, and the LPs that carry an album's credits were left out. Lord Huron - Long Lost: 3 credit fields -> 24 (the band, strings, producer, engineers); Nick Mulvey - New Mythology 2 -> 10; Low Roar - House In The Woods 1 -> 8. A single, a one-track promo or another album under the master still does not join. One rule with the Discogs Enrichment plugin (ORG-4).
+
 ## 0.9.10
 
 **One window at start**

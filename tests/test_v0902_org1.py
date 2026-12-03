@@ -536,15 +536,22 @@ class ORG3_MasterVersions(_Fixture):
         extra = credited(904, "2012-01-01", credits=[("Liner Person", "Liner Notes"), ("Re Master", "Remastered By")])
         longer = credited(905, "2013-01-01", credits=[("Bonus Person", "Liner Notes")],
                           durs=("0:10", "0:20", "0:30", "0:40"))
-        http.dg.update({904: extra, 905: longer})
+        other = credited(906, "2014-01-01", credits=[("Other Album", "Liner Notes")],
+                         durs=("0:10", "0:20", "0:30", "0:40"))
+        for i, t in enumerate(other["tracklist"]):
+            t["title"] = f"Another Song {i}"
+        http.dg.update({904: extra, 905: longer, 906: other})
         http.versions[500]["versions"] += [{"id": 904, "major_formats": ["Cassette"], "released": "2012"},
-                                           {"id": 905, "major_formats": ["CD"], "released": "2013"}]
+                                           {"id": 905, "major_formats": ["CD"], "released": "2013"},
+                                           {"id": 906, "major_formats": ["CD"], "released": "2014"}]
         eng = self.engine(http)
         det = http.get_json("https://api.discogs.com/releases/900", "discogs")
         wide, _base, _m, count = eng._discogs_album_pool(det, self.out({"id": 900}), {"tracks": [{}] * 3}, 3)[:4]
-        self.assertEqual(wide.get("discogs_credit_liner_notes"), ["Liner Person"])   # (any format)
+        # (any format; ORG-4: 905, your three tracks and a bonus one, is the album too - 906, four
+        # tracks none of which is yours, is not)
+        self.assertEqual(wide.get("discogs_credit_liner_notes"), ["Liner Person", "Bonus Person"])
         self.assertNotIn("Re Master", wide.get("engineer") or [])                    # (edition credits: base's)
-        self.assertEqual(count, 4)                       # 901 base, 900, 902 scored, 904 (905: other tracks)
+        self.assertEqual(count, 5)                       # 901 base, 900, 902 scored, 904, 905
 
 
 if __name__ == "__main__":

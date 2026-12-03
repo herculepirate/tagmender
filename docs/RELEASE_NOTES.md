@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.9.16
+
+**Short audiophile marks**
+- Audiophile pressings are named with short marks, as collectors write them: [1996 RR] (Reference Recordings), [2012 AP SACD] (Analogue Productions), [2010 AF] (Audio Fidelity), [1994 MFSL], [1992 DCC]; Rhino HiFi, Sheffield, Wilson; short names stay as they are - Chesky, Telarc, Impex, Speakers Corner (ED-9).
+
 ## 0.9.15
 
 **Audiophile pressings named after their label**

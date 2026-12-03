@@ -25,7 +25,9 @@ class AudiophileMark(unittest.TestCase):
                          "MFSL")
         self.assertEqual(naming.audiophile_mark({"label": ["Geffen"], "catalognumber": ["UDCD 682"]}), "MFSL")
         self.assertEqual(naming.audiophile_mark({"label": ["Warner"], "catalognumber": ["GZS-1031"]}), "DCC")
-        self.assertEqual(naming.audiophile_mark({"label": ["Analogue Productions"]}), "Analogue Productions")
+        self.assertEqual(naming.audiophile_mark({"label": ["Analogue Productions"]}), "AP")
+        self.assertEqual(naming.audiophile_mark({"label": ["Reference Recordings"]}), "RR")
+        self.assertEqual(naming.audiophile_mark({"label": ["Audio Fidelity"]}), "AF")
         self.assertEqual(naming.audiophile_mark({"label": ["DCC Compact Classics, Inc."]}), "DCC")
         self.assertEqual(naming.audiophile_mark({"label": ["Victor"], "media": ["CD, Album, Reissue, XRCD24"]}), "XRCD")
 

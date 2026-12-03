@@ -167,7 +167,9 @@ def _unofficial(tags) -> bool:
         for x in vals(k))
 
 
-# ED-9 (decided 2026-12-03): the audiophile organizations - reissue houses, audiophile labels and
+# ED-9 (decided 2026-12-03; short marks the user asked for, "instantly recognizable": the
+# collectors' own abbreviations - MFSL, DCC, AF, AP, ORG, ERC, RR, TBM - or the name's short form):
+# the audiophile organizations - reissue houses, audiophile labels and
 # their series - by the mark an edition names them with: (mark, label or series names, catalogue
 # number prefixes). A release is theirs by its label, its series or its catalogue number.
 AUDIOPHILE = (
@@ -175,8 +177,8 @@ AUDIOPHILE = (
               "Ultradisc", "Ultradisc II", "UltraDisc UHR", "MoFi Silver Label", "MoFi Fidelity"),
      ("MFSL", "UDCD", "UDSACD", "MFQR")),
     ("DCC", ("DCC Compact Classics", "DCC"), ("GZS", "LPZ")),
-    ("Audio Fidelity", ("Audio Fidelity",), ("AFZ",)),
-    ("Analogue Productions", ("Analogue Productions",), ("CAPP", "AAPP", "AAPJ")),
+    ("AF", ("Audio Fidelity",), ("AFZ",)),
+    ("AP", ("Analogue Productions",), ("CAPP", "AAPP", "AAPJ")),
     ("Acoustic Sounds", ("Acoustic Sounds", "Acoustic Sounds Series"), ()),
     ("Tone Poet", ("Tone Poet", "Blue Note Tone Poet Series", "Tone Poet Audiophile Vinyl Reissue Series"), ()),
     ("Impex", ("Impex Records", "Impex"), ()),
@@ -186,14 +188,14 @@ AUDIOPHILE = (
     ("Classic Records", ("Classic Records",), ()),
     ("Pure Pleasure", ("Pure Pleasure Records", "Pure Pleasure"), ()),
     ("Analog Spark", ("Analog Spark",), ()),
-    ("Rhino High Fidelity", ("Rhino High Fidelity",), ()),
+    ("Rhino HiFi", ("Rhino High Fidelity",), ()),
     ("ERC", ("The Electric Recording Company", "Electric Recording Company", "Electric Recording Co."), ()),
     ("Music Matters", ("Music Matters Jazz", "Music Matters Ltd.", "Music Matters"), ()),
     ("Mastersound", ("Mastersound", "Sony Mastersound"), ()),
     ("XRCD", ("XRCD", "XRCD2", "XRCD24", "JVC XRCD"), ()),
     ("Chesky", ("Chesky Records", "Chesky"), ()),
-    ("Reference Recordings", ("Reference Recordings",), ()),
-    ("Sheffield Lab", ("Sheffield Lab",), ()),
+    ("RR", ("Reference Recordings",), ()),
+    ("Sheffield", ("Sheffield Lab",), ()),
     ("Telarc", ("Telarc", "Telarc Digital", "Telarc International"), ()),
     ("Linn", ("Linn Records", "Linn"), ()),
     ("2L", ("2L",), ()),
@@ -206,7 +208,7 @@ AUDIOPHILE = (
     ("AudioQuest", ("AudioQuest Music", "AudioQuest"), ()),
     ("Water Lily", ("Water Lily Acoustics",), ()),
     ("Esoteric", ("Esoteric",), ()),
-    ("Wilson Audiophile", ("Wilson Audiophile", "Wilson Audio"), ()),
+    ("Wilson", ("Wilson Audiophile", "Wilson Audio"), ()),
     ("Groove Note", ("Groove Note",), ()),
     ("Cisco", ("Cisco Music",), ()),
     ("Naim", ("Naim Label", "Naim Records", "Naim Jazz", "Naim Edge", "Naim"), ()),
@@ -287,8 +289,7 @@ def edition(tags: dict, mode: str = "edition_year") -> str:
     mark = audiophile_mark(tags) if kind and not _unofficial(tags) else ""
     if mark:
         # ED-9: an audiophile organization's pressing is always marked, by its name, with the
-        # pressing's year: "1994 MFSL", "2010 MFSL SACD", "1980 MFSL Vinyl Rip", "2014 Analogue
-        # Productions HD" - in place of "Remaster" / "Reissue" (and with any original of theirs)
+        # pressing's year: "1994 MFSL", "2010 MFSL SACD", "1980 MFSL Vinyl Rip", "2014 AP HD" - in place of "Remaster" / "Reissue" (and with any original of theirs)
         word = {"Vinyl": "Vinyl Rip", "Tape": "Tape Rip"}.get(kind) or \
             (kind if kind in _ALWAYS_MARKED else ("HD" if hd else ""))
         word = f"{mark} {word}".strip()

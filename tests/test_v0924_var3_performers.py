@@ -20,6 +20,7 @@ TITLE = "Songs And Symphoniques: The Music Of Moondog"
 class LeadTrackArtist(unittest.TestCase):
     def test_the_performers_under_a_composer(self):
         self.assertEqual(ma._lead_track_artist("Moondog", [GTO] * 5 + ["Moondog"]), GTO)
+        self.assertEqual(ma._lead_track_artist("Moondog; Ghost Train Orchestra, Kronos Quartet", [GTO] * 3), GTO)
 
     def test_none_otherwise(self):
         self.assertEqual(ma._lead_track_artist("Moondog", ["Moondog"] * 6), "")

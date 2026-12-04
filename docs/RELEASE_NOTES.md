@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.9.25
+
+**VAR-3 also for an album credited jointly**
+- The performers' name is compared also when the album artist is MusicBrainz's joint credit naming them ("Moondog; Ghost Train Orchestra, Kronos Quartet"), as Discogs Enrichment reads an album from the release Picard matched.
+
 ## 0.9.24
 
 **A composer's album credited to its performers is matched**

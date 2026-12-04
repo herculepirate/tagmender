@@ -2298,7 +2298,9 @@ def _lead_track_artist(album_artist, track_artists) -> str:
     if len(named) < 2 or not album_artist:
         return ""
     lead, n = Counter(named).most_common(1)[0]
-    if n * 3 < len(names) * 2 or mc.fold(album_artist) in mc.fold(lead) or mc.fold(lead) in mc.fold(album_artist):
+    # (the album artist's own name, or it with a guest - "Moondog feat. X" - is no other artist;
+    # one of a joint credit's names - "Moondog; Ghost Train Orchestra, Kronos Quartet" - is)
+    if n * 3 < len(names) * 2 or mc.fold(album_artist) in mc.fold(lead):
         return ""
     return lead
 

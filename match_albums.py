@@ -5029,6 +5029,41 @@ def retry_after(headers, now=None):
     return min(float(RETRY_AFTER_MAX), secs)
 
 
+def _pace_file(limit) -> Path:
+    return Path(os.environ.get("XDG_CACHE_HOME", "~/.cache")).expanduser() / "tagmender" / f"pace-{limit}"
+
+
+def _shared_slot(limit, slot, delay) -> float:
+    """SPD-11: SLOT, or later - DELAY after the last start any TagMender process took for host
+    LIMIT (a small file, locked while read and written). Unreadable: SLOT as it is."""
+    if os.environ.get("TAGMENDER_PACE_ALONE"):          # (tests: their clocks are their own)
+        return slot
+    try:
+        import fcntl
+        p = _pace_file(limit)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a+") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            try:
+                fh.seek(0)
+                try:
+                    prev = float(fh.read().strip() or 0)
+                except ValueError:
+                    prev = 0.0
+                if prev - time.time() > 60:               # (a clock set back: not waited out)
+                    prev = 0.0
+                slot = max(slot, prev + delay)
+                fh.seek(0)
+                fh.truncate()
+                fh.write(repr(slot))
+                fh.flush()
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+    except (OSError, ImportError):
+        pass
+    return slot
+
+
 def share_pace(http):
     """`http` (an Http) pacing its requests with every other shared Http of this process:
     their last-call times and per-host locks are the process's (_SHARED_LAST,
@@ -5267,6 +5302,8 @@ class Http:
         row = self.db.execute("SELECT body, ts FROM http_cache WHERE url=?", (key,)).fetchone()
         if row and not (self.max_age and time.time() - float(row[1] or 0) > self.max_age):
             return row[0]
+        if host == "mb" and self._missing(key):
+            return None                                  # (SPD-10: MusicBrainz said none, today)
         trial = self._breaker_gate(host)
         try:
             return self._fetch(url, host, key, headers, 1 if trial else attempts, trial)
@@ -5278,6 +5315,36 @@ class Http:
     # the down/breaker state and the run's health records with the Http it came from, and has
     # its own SQLite connection to the same cache. A host's live requests are taken one at a
     # time across the clones (_host_lock), so a host's limit is never multiplied.
+    MISSING_AGE = 24 * 3600.0           # (SPD-10: a MusicBrainz "not found" trusted this long)
+    PACE_SHARED = ("mb", "discogs")     # (SPD-11: hosts paced with the other TagMender processes)
+
+    def _missing(self, key, now=None):
+        """SPD-10: MusicBrainz answered "not found" for KEY within MISSING_AGE (now given: it
+        just did - remembered). A disc ID or ISRC nobody submitted was asked again each look-up."""
+        try:
+            self.db.execute("CREATE TABLE IF NOT EXISTS http_missing (url TEXT PRIMARY KEY, ts REAL)")
+            if now is not None:
+                self.db.execute("INSERT OR REPLACE INTO http_missing (url, ts) VALUES (?,?)", (key, now))
+                self.db.commit()
+                return True
+            row = self.db.execute("SELECT ts FROM http_missing WHERE url=?", (key,)).fetchone()
+        except sqlite3.Error:
+            return False
+        return bool(row) and 0 <= time.time() - float(row[0] or 0) <= self.MISSING_AGE
+
+    def _reserve(self, limit, delay) -> float:
+        """SPD-9: the next start for host LIMIT, DELAY after the one before (this process's
+        requests, and SPD-11: the other TagMender processes' - the watcher and the app each kept
+        their own pace, together too fast, and MusicBrainz answered 503); the seconds to wait
+        for it. The lock is held only while the start is taken."""
+        with self._host_lock(limit):
+            now = time.time()
+            slot = max(now, self.last.get(limit, 0) + delay)
+            if limit in self.PACE_SHARED:
+                slot = _shared_slot(limit, slot, delay)
+            self.last[limit] = slot
+        return slot - now
+
     def _host_lock(self, host):
         with _HOST_LOCKS_GUARD:
             locks = self.__dict__.setdefault("_host_locks", {})
@@ -5335,17 +5402,11 @@ class Http:
         """_fetch_paced, the host's live requests one at a time across this Http's clones (and,
         shared, every Http of the process: share_pace). A clone whose look-up is given up while
         it waits for the host stops waiting."""
-        lock = self._host_lock(host)
+        # SPD-9: the host's lock is held only to take the request's start (_reserve), never
+        # through the request: a 1.5 s answer held every other album's request back 1.5 s, and
+        # MusicBrainz ran at a fifth of its rate. Starts stay DELAY apart, as before.
         with stagetimes.stage(stagetimes.provider_of(host)):
-            if self.__dict__.get("_stop") is None:
-                with lock:
-                    return self._fetch_paced(url, host, key, extra, at_most, trial)
-            while not lock.acquire(timeout=0.25):
-                self._check_stop(host)
-            try:
-                return self._fetch_paced(url, host, key, extra, at_most, trial)
-            finally:
-                lock.release()
+            return self._fetch_paced(url, host, key, extra, at_most, trial)
 
     def _fetch_paced(self, url, host, key, extra, at_most, trial):
         """get_text's live request, with the host's retries (at_most: fewer)."""
@@ -5375,11 +5436,11 @@ class Http:
         for attempt in range(attempts):
             if attempt:
                 self._check_stop(host)                   # (a clone whose look-up was given up)
-            wait = delay - (time.time() - self.last.get(limit, 0))
+            wait = self._reserve(limit, delay)
             if wait > 0:
-                self._pause(wait)
+                with stagetimes.stage(stagetimes.provider_of(host) + " queue"):
+                    self._pause(wait)
                 self._check_stop(host)
-            self.last[limit] = time.time()
             try:
                 with open_kept(urllib.request.Request(url, headers=headers), timeout) as r:
                     body = r.read().decode("utf-8")
@@ -5402,6 +5463,8 @@ class Http:
             except urllib.error.HTTPError as e:
                 if e.code == 404:
                     self._health(host)                     # an answer: there is no such thing
+                    if host == "mb":
+                        self._missing(key, time.time())
                     return None
                 if e.code in (401, 403) and host == "discogs":
                     raise AuthError("Discogs rejected the token (HTTP %d)" % e.code)
@@ -5421,7 +5484,8 @@ class Http:
                     if attempt == attempts - 1:
                         # giving up: no sleep now, but the host's next request still waits the
                         # pause out (the pacing wait is delay - (now - last))
-                        self.last[limit] = max(self.last.get(limit, 0), time.time() + pause - delay)
+                        with self._host_lock(host):
+                            self.last[limit] = max(self.last.get(limit, 0), time.time() + pause - delay)
                         break
                     _tell(f"    {host} HTTP {e.code}, waiting {pause:.0f}s")
                     stagetimes.back_off(stagetimes.provider_of(host), pause)   # (the app shows the wait)

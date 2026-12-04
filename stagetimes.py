@@ -22,8 +22,8 @@ import threading
 import time
 from contextlib import contextmanager
 
-STAGES = ("scan", "tags", "ocr", "fingerprint", "musicbrainz", "musicbrainz back-off", "discogs",
-          "discogs back-off", "web", "web back-off", "ai")
+STAGES = ("scan", "tags", "ocr", "fingerprint", "musicbrainz", "musicbrainz queue", "musicbrainz back-off",
+          "discogs", "discogs queue", "discogs back-off", "web", "web queue", "web back-off", "ai")
 
 _CUR = contextvars.ContextVar("tagmender_stage_times", default=None)
 

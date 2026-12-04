@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.9.28
+
+**MusicBrainz at its full rate** (SPD-9 to SPD-11)
+- A request no longer holds MusicBrainz's queue for the time it takes to answer: requests still start a second apart, but overlap, so while one album waits for an answer the next album's request goes out. Before, a 1.5 s answer held every other album back 1.5 s, and look-ups ran at about a fifth of the rate MusicBrainz allows.
+- The app and the watcher keep one pace between them, so together they no longer ask too fast and get "slow down" answers (503s), which slowed every request after them.
+- MusicBrainz's "not found" (a disc ID or ISRC nobody submitted) is remembered for a day, not asked again on every look-up.
+- The timing lines in the log show the wait for a start ("musicbrainz queue") apart from the requests themselves.
+
 ## 0.9.27
 
 **Long lists: finding the albums of a whole library** (SPD-4 to SPD-8)

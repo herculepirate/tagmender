@@ -16,6 +16,8 @@ def tearDownModule():
 import os as _os, tempfile as _tempfile  # noqa: E402
 _os.environ["XDG_CONFIG_HOME"] = _tempfile.mkdtemp(prefix="tm-config-")
 _os.environ["XDG_STATE_HOME"] = _tempfile.mkdtemp(prefix="tm-state-")
+_os.environ["XDG_CACHE_HOME"] = _tempfile.mkdtemp(prefix="tm-cache-")   # (remembered tags, pacing)
+_os.environ["TAGMENDER_PACE_ALONE"] = "1"          # (SPD-11 off: a test's clock is its own)
 
 import shutil
 import subprocess

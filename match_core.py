@@ -4751,6 +4751,13 @@ def score_candidate(album, cand, cfg, ocr_text=""):
         if by_tracks > a_sim:
             a_sim = by_tracks
             notes.append("album artist Various: your track artists are the release's")
+    # VAR-3: the performers two thirds of the files credit, under a composer's album artist
+    lead = album.get("lead_track_artist") or ""
+    if lead and a_sim < 0.85:
+        by_lead = max(artist_sim(lead, cand["artist"]), artist_sim(lead, cand.get("artist_alt") or ""))
+        if by_lead > a_sim:
+            a_sim = by_lead
+            notes.append(f"your files' track artist {lead} is the release's artist")
     # learned from your library: albums by this artist are filed under that folder
     aliases = cfg.get("artist_aliases") or {}
     learned = [a for key in (album["artist"], album.get("artist_folder") or "")

@@ -2288,6 +2288,21 @@ _DISC_HEAD = re.compile(r"[\(\[]?\s*(?:cd|disc|disk|dvd|lp|side|vol(?:ume)?|part
 
 
 # (a compilation's folder: "VA - Now 50" names no artist)
+def _lead_track_artist(album_artist, track_artists) -> str:
+    """VAR-3: the track artist two thirds of the files (two at least) credit, when it is another
+    artist than the album artist - the performers of a composer's album ("Moondog", MusicBrainz's
+    "Moondog; Ghost Train Orchestra, Kronos Quartet", its tracks by "Ghost Train Orchestra"):
+    the release may credit them ("Ghost Train Orchestra And Kronos Quartet", Discogs). "" else."""
+    names = [str(t or "").strip() for t in track_artists]
+    named = [t for t in names if t]
+    if len(named) < 2 or not album_artist:
+        return ""
+    lead, n = Counter(named).most_common(1)[0]
+    if n * 3 < len(names) * 2 or mc.fold(album_artist) in mc.fold(lead) or mc.fold(lead) in mc.fold(album_artist):
+        return ""
+    return lead
+
+
 def _others_credited(album_artist, track_artists) -> bool:
     """VAR-2: the files' tracks are other artists' than the album artist - at least three of them,
     on two thirds of the files or more, none naming the album artist ("Motörhead feat. X" is the
@@ -2716,6 +2731,10 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False):
                           if _VARIOUS_HEAD.fullmatch((top("artist") or "").strip())
                           or _others_credited(top("artist") or "", [i.get("track_artist") or "" for _p, i in infos])
                           else []),
+        # VAR-3: the one artist two thirds of the files credit, when it is not the album artist (a
+        # composer's album artist, "Moondog", its performers "Ghost Train Orchestra" on every track)
+        "lead_track_artist": _lead_track_artist(top("artist") or "",
+                                                [i.get("track_artist") or "" for _p, i in infos]),
         "year": year or None, "discs": n_discs,
         "dropped_formats": dropped_formats, "dropped_tracks": dropped_tracks,
         "tracks": [{"disc": i["disc_eff"], "disc_tag": i["disc"] or 0, "num": i["num"], "title": i["title"],

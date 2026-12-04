@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.9.24
+
+**A composer's album credited to its performers is matched**
+- An album whose album artist is the composer (as MusicBrainz credits it first) and whose tracks are by the performers is now compared with a release credited to those performers (VAR-3). Ghost Train Orchestra and Kronos Quartet - Songs And Symphoniques: The Music Of Moondog, a CD rip whose barcode and catalogue number are the Discogs CD's, was held Partial because "Moondog" is not "Ghost Train Orchestra And Kronos Quartet"; it is now that CD, exactly.
+
 ## 0.9.23
 
 **An album unticked while it waits is not applied; moe. is filed in moe**

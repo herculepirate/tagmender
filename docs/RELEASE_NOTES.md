@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.9.26
+
+**LST-1: Cancel stops finding the albums**
+- Cancel while a folder's albums are being found (a whole library, over a network share) stops the reading at the next album; the albums read so far stay listed and nothing is looked up. Before, the reading went on to the end, and every album was then looked up.
+
 ## 0.9.25
 
 **VAR-3 also for an album credited jointly**

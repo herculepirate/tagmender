@@ -8419,7 +8419,7 @@ class Engine:
             self.reached.add(key)
         return out
 
-    def listing(self, path, within=None, meta=None, on_album=None) -> dict:
+    def listing(self, path, within=None, meta=None, on_album=None, cancel=None) -> dict:
         """The albums PATH holds, not looked up yet (List first): a plan whose albums are
         "listed" - nothing is asked of any database and nothing can be applied. within: only
         the albums inside these folders (several folders dropped at once, listed under the folder
@@ -8437,8 +8437,12 @@ class Engine:
                 yield from self.albums_in(path)
             scan = stand_in()
             walked.append(Path(os.path.abspath(Path(path).expanduser())))
-        with ex.meta_memo(meta, walked) if meta is not None else contextlib.nullcontext():
+        stopped, read_whole = False, []                  # (stopped: what was not read is not forgotten)
+        with ex.meta_memo(meta, read_whole) if meta is not None else contextlib.nullcontext():
             for g in scan:
+                if cancel is not None and cancel():
+                    stopped = True                       # (LST-1: Cancel while the albums are found)
+                    break
                 here = os.path.realpath(str(g.folder)) if roots else ""
                 if roots and not any(here == r or here.startswith(r.rstrip(os.sep) + os.sep) for r in roots):
                     continue
@@ -8450,8 +8454,13 @@ class Engine:
                 albums.append(entry)
                 if on_album is not None:
                     on_album(entry)
-        return {"job": self.job, "profile": getattr(self.profile, "name", ""),
-                "operation": self.profile["operation"], "listed": True, "albums": albums, "provider_notes": {}}
+            if not stopped:
+                read_whole.extend(walked)
+        out = {"job": self.job, "profile": getattr(self.profile, "name", ""),
+               "operation": self.profile["operation"], "listed": True, "albums": albums, "provider_notes": {}}
+        if stopped:
+            out["cancelled"] = True
+        return out
 
     def plan(self, path, progress=None, cancel=None, only=None, meta=None) -> dict:
         """meta: a dict kept by the caller (see listing): files whose metadata it remembers, unchanged,

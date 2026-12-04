@@ -238,6 +238,15 @@ LOOK_UP = (("profile", N_("Profile's sources")), ("musicbrainz_only", N_("MusicB
 META_STORE: dict = {}
 
 
+def _takes_cancel(fn) -> bool:
+    """The engine's listing can be stopped part-way (cancel)."""
+    import inspect
+    try:
+        return "cancel" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
 def _takes_on_album(fn) -> bool:
     """The engine's listing can send each album as soon as it is read (on_album)."""
     import inspect
@@ -248,10 +257,13 @@ def _takes_on_album(fn) -> bool:
     return "on_album" in ps or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in ps.values())
 
 
-def listing(e, path, within=None, meta=None, on_album=None) -> dict:
+def listing(e, path, within=None, meta=None, on_album=None, cancel=None) -> dict:
     """Engine E's listing of PATH; ON_ALBUM(album) called (on this thread) with each album as soon
-    as its folder is read, when the engine can (one that cannot: the list whole, at the end)."""
+    as its folder is read, when the engine can (one that cannot: the list whole, at the end).
+    CANCEL(): true - the listing stops at its next album (LST-1), when the engine can."""
     kw = {"within": within} if within is not None else {}
+    if cancel is not None and _takes_cancel(e.listing):
+        kw["cancel"] = cancel
     if on_album is not None and _takes_on_album(e.listing):
         try:
             return e.listing(path, meta=meta, on_album=on_album, **kw)
@@ -1602,7 +1614,8 @@ class Overview(QWidget):
 
         def work(w):
             import engine
-            return listing(engine.Engine(prof), path, within=within or None, meta=META_STORE, on_album=w.partial.emit)
+            return listing(engine.Engine(prof), path, within=within or None, meta=META_STORE, on_album=w.partial.emit,
+                           cancel=lambda: w.cancelled)
 
         def failed(msg):
             self.end_listing_rows()
@@ -1673,6 +1686,12 @@ class Overview(QWidget):
         if not look_up:
             self.keep_plain_edits(plan["albums"])          # (EDT-2: once nothing runs - they can be edited)
         n = len(plan["albums"])
+        if plan.get("cancelled") or (self.worker is not None and getattr(self.worker, "cancelled", False)):
+            look_up = False                                  # (LST-1: cancelled - nothing is looked up)
+            self.keep_plain_edits(plan["albums"])
+            self.summary.setText(tr("Cancelled: {0} found before you cancelled, not looked up. Select the albums "
+                                    "you want and press Look Up.").format(plural(n, tr("album"), tr("albums"))))
+            return
         if look_up and n:
             self.look_up(self.sources.currentData() or "profile", list(plan["albums"]), queued=True)
             return

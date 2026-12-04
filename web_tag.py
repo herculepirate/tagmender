@@ -586,14 +586,25 @@ def discogs_artist_id(http, name, cache, album_title="", token=""):
 def artist_ids(http, name, cache, album_title="", token="", year=None):
     """(MusicBrainz ID, Discogs ID) for one artist name, from the artist + album
     pair: MusicBrainz first, then Wikidata's record of the artist, then Discogs
-    (whose artist page MusicBrainz may link to)."""
-    mbid = mb_artist_id(http, name, cache, album_title, year)
+    (whose artist page MusicBrainz may link to). A database that does not answer (OUT-1) leaves
+    the ID it would give empty - the album's other tags are still written - and nothing is
+    remembered of it, so the next look-up asks again."""
+    try:
+        mbid = mb_artist_id(http, name, cache, album_title, year)
+    except ma.ProviderUnavailable:
+        mbid = ""
     if mbid:
         return mbid, ""
-    wmb, wdg = wikidata_artist_ids(http, name, cache)
+    try:
+        wmb, wdg = wikidata_artist_ids(http, name, cache)
+    except ma.ProviderUnavailable:
+        wmb, wdg = "", ""
     if wmb:
         return wmb, ""
-    did, linked = discogs_artist_id(http, name, cache, album_title, token)
+    try:
+        did, linked = discogs_artist_id(http, name, cache, album_title, token)
+    except ma.ProviderUnavailable:
+        did, linked = "", ""
     return linked, did or wdg
 
 

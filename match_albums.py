@@ -10544,8 +10544,14 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
             have = {s["cand"]["id"] for s in (mb_res or {}).get("scored", [])}
             new = []
             for rid in sorted(rels - have)[:6]:
-                det = http.get_json(f"https://musicbrainz.org/ws/2/release/{rid}"
-                                    f"?inc=recordings+artist-credits+labels+url-rels&fmt=json", "mb")
+                try:
+                    det = http.get_json(f"https://musicbrainz.org/ws/2/release/{rid}"
+                                        f"?inc=recordings+artist-credits+labels+url-rels&fmt=json", "mb")
+                except ProviderUnavailable as exc:
+                    # (OUT-1: a candidate MusicBrainz cannot give now is not compared; the album is
+                    # still decided on what both databases gave - never abandoned)
+                    source_notes.append(f"MusicBrainz lookup failed ({exc}); a release it holds was not compared")
+                    break
                 if det:
                     new.append(mb_candidate(det))
             if (mb_res or {}).get("scored") or new:
@@ -10565,8 +10571,14 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
             have = {s["cand"]["id"] for s in (mb_res or {}).get("scored", [])}
             new = []
             for rid in sorted(rels - have)[:6]:
-                det = http.get_json(f"https://musicbrainz.org/ws/2/release/{rid}"
-                                    f"?inc=recordings+artist-credits+labels+url-rels&fmt=json", "mb")
+                try:
+                    det = http.get_json(f"https://musicbrainz.org/ws/2/release/{rid}"
+                                        f"?inc=recordings+artist-credits+labels+url-rels&fmt=json", "mb")
+                except ProviderUnavailable as exc:
+                    # (OUT-1: a candidate MusicBrainz cannot give now is not compared; the album is
+                    # still decided on what both databases gave - never abandoned)
+                    source_notes.append(f"MusicBrainz lookup failed ({exc}); a release it holds was not compared")
+                    break
                 if det:
                     new.append(mb_candidate(det))
             if (mb_res or {}).get("scored") or new:
@@ -10744,14 +10756,14 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
     # (a disc lookup that failed as a whole, "disc lookup", lost the MusicBrainz disc ID too)
     lost = [what for what in MB_CLUES + ("disc lookup",) if what in (album.get("clue_failures") or {})
             and (what != "musicbrainz disc ID" or album.get("tocs"))]
+    lost_hold = ""
     if status == "auto" and lost and not hard_proof(final.get("best")):
         # MusicBrainz could not be asked for your copy's disc ID (or its links/ISRCs), which
-        # may have pointed at another pressing, and nothing else proves this one: retried
-        # once MusicBrainz answers, never filed on the weaker clues
-        status = "error"
-        why.append(f"{' and '.join(lost).replace('musicbrainz', 'MusicBrainz')} failed and nothing "
-                   "else proves this pressing (exact disc ID, the files' shop link, barcode): "
-                   "tried again later")
+        # may have pointed at another pressing, and nothing else proves this one: never filed
+        # on the weaker clues - the album's tags only (OUT-1, below), else retried once
+        # MusicBrainz answers
+        lost_hold = (f"{' and '.join(lost).replace('musicbrainz', 'MusicBrainz')} failed and nothing "
+                     "else proves this pressing (exact disc ID, the files' shop link, barcode)")
     if row.get("Status") == "partial" and status == "auto":
         status = "review"
         why.append("album is partially tagged already")
@@ -10858,7 +10870,22 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
         # than the edition your folder name or SACD rip log names)
         ao = mc.scans_name_another(final, out.get("scans")) or \
             mc.edition_named_another(final, album, cfg, tie_source(album, final))
-        if not ao and final.get("best") and not os.environ.get("TAGMENDER_TESTS_UNPROVEN_EXACT"):
+        if not ao and final.get("best") and lost_hold:
+            # OUT-1 (decided 2026-12-04 by the user): the album is as sure as an automatic pick;
+            # only the pressing MusicBrainz's disc ID might have named is unchecked - the album's
+            # tags, no pressing's, with a note; looked up again soon (watcher: an outage's album)
+            ao = mc.unproven_album_only(final, list(final.get("scored") or [final["best"]]), cfg,
+                                        tie_source(album, final))
+            if ao:
+                out["why"] = [lost_hold + ": the album's tags only, looked up again later (OUT-1)"] + \
+                    list(out.get("why") or [])
+                twin = album_only_twin(final, mb_res, ao, album, cfg)
+                if twin and out.get("best") and not out["best"].get("mb_id"):
+                    out["best"]["mb_id"] = twin["mb_id"]
+            else:
+                out["status"] = "error"
+                out["why"] = list(out.get("why") or []) + [lost_hold + ": tried again later"]
+        elif not ao and final.get("best") and not os.environ.get("TAGMENDER_TESTS_UNPROVEN_EXACT"):
             # (TAGMENDER_TESTS_UNPROVEN_EXACT: a test hook only - the test files written before PRF-1
             # whose fixtures carry no evidence of a copy, testing other rules on a pick, set it)
             # PRF-1: a pressing's tags only when your copy proves it (its disc ID, its barcode or

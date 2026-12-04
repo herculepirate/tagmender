@@ -77,6 +77,23 @@ class LinkLookups(unittest.TestCase):
         self.assertEqual(errors, {"musicbrainz": "outage"})
 
 
+def assert_album_only_noted(tc, p, kind="rate_limited"):
+    """OUT-1 (user, 2026-12-04): the album is written - its album-only tags, never a pressing's -
+    with a note of the database that did not answer; the outage stays on it, so it is retried soon."""
+    tc.assertEqual(p.status, "identified", (p.reason, p.why))
+    tc.assertNotEqual(engine_tier(p), "exact", p.why)
+    tc.assertEqual((p.provider_errors or {}).get("musicbrainz"), kind)
+    tc.assertTrue(any("(OUT-1)" in str(w) for w in p.why or []), p.why)
+    for t in p.targets:
+        for f in ("musicbrainz_albumid", "discogs_release_id", "catalognumber", "barcode", "releasecountry"):
+            tc.assertFalse(t.get(f), (f, t.get(f)))
+
+
+def engine_tier(p):
+    import plan as planmod
+    return planmod.tier_of(p)
+
+
 class IsrcDownHttp(te.FakeHttp):
     def get_json(self, url, host):
         if host == "mb" and "/isrc/" in url:
@@ -94,18 +111,15 @@ class LinkLookupsInTheEngine(te.Base):
                        isrc="DEXX05000000")
         eng = self.engine(IsrcDownHttp(mb=[te.mb_release(TAG_LINK, "Band K", "Album K")]))
         p = eng.identify(eng.albums_in(d)[0])
-        self.assertEqual(p.status, "unresolved", p.reason)
-        self.assertEqual(p.provider_errors.get("musicbrainz"), "rate_limited")
-        self.assertIn("nothing else proves this pressing", p.reason)
+        assert_album_only_noted(self, p)
+        self.assertTrue(any("nothing else proves this pressing" in w for w in p.why), p.why)
 
     def test_without_hard_proof_the_album_is_retried_not_filed(self):
         d = self.album("Band L", "Album L", isrc="DEXX05000000")
         eng = self.engine(IsrcDownHttp(mb=[te.mb_release("mb-l", "Band L", "Album L")]))
         p = eng.identify(eng.albums_in(d)[0])
-        self.assertEqual(p.status, "unresolved")
-        self.assertEqual(p.provider_errors.get("musicbrainz"), "rate_limited")
-        self.assertIn("rate_limited", p.reason_codes)
-        self.assertIn("nothing else proves this pressing", p.reason)
+        assert_album_only_noted(self, p)
+        self.assertTrue(any("nothing else proves this pressing" in w for w in p.why), p.why)
 
     def test_answered_lookups_identify_as_before(self):
         d = self.album("Band L2", "Album L2", isrc="DEXX05000000")
@@ -164,9 +178,9 @@ class DiscIdLookup(te.Base):
     def test_failed_disc_id_is_an_error_retried_not_an_auto_pick(self):
         http = DiscIdHttp(fails=2)                                      # the re-ask fails too
         p = self.run_album(http)
-        self.assertEqual(p.status, "unresolved", (p.release_id, p.why))
-        self.assertEqual(p.provider_errors.get("musicbrainz"), "rate_limited")
-        self.assertIn("MusicBrainz disc ID failed and nothing else proves this pressing", p.reason)
+        assert_album_only_noted(self, p)                                # (OUT-1: never the pressing)
+        self.assertTrue(any("MusicBrainz disc ID failed and nothing else proves this pressing" in w
+                            for w in p.why), p.why)
         self.assertEqual(len(http.discid_calls()), 2)                   # one re-ask, no more
 
     def test_the_re_ask_after_the_search_can_still_decide(self):
@@ -196,8 +210,8 @@ class DiscIdLookup(te.Base):
         http = DiscIdHttp(fails=0)
         with mock.patch.object(ma, "toc_releases", mock.Mock(side_effect=RuntimeError("boom"))):
             p = self.run_album(http)
-        self.assertNotEqual(p.status, "identified", (p.release_id, p.why))
-        self.assertIn("disc lookup failed and nothing else proves this pressing", p.reason)
+        self.assertNotEqual(engine_tier(p), "exact", (p.release_id, p.why))      # (never the pressing)
+        self.assertTrue(any("disc lookup failed and nothing else proves this pressing" in w for w in p.why), p.why)
 
     def test_hard_proof(self):
         self.assertTrue(ma.hard_proof({"clues": {"disc TOC": mc.EXACT_TOC_CLUE}, "code": ""}))
@@ -434,9 +448,12 @@ class OutageRun(te.Base):
         self.assertGreater(mb_live[0], 0)
         self.assertEqual(mb_live[1], 0)
         for p in props:
-            self.assertEqual(p.status, "unresolved", p.reason)
+            # (OUT-1: the album Discogs established is written - no pressing's tags - and retried)
+            if p.status == "unresolved":
+                self.assertNotIn("no_candidate", p.reason_codes)
+            else:
+                self.assertNotEqual(engine_tier(p), "exact", p.why)
             self.assertEqual(p.provider_errors.get("musicbrainz"), "outage")
-            self.assertNotIn("no_candidate", p.reason_codes)
 
 
 if __name__ == "__main__":

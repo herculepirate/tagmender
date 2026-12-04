@@ -1191,18 +1191,20 @@ class Main(QMainWindow):
         is too narrow for everything (its narrowest width, the progress bar shown during work), the
         Inspector button loses its word, the search field, the profile pop-up and the progress bar
         narrow, the filter says "Attention", and Add Folder and Look Up show their icons alone. Clear Done
-        gives up its word first."""
+        gives up its word once search and the profile pop-up have narrowed."""
         bar = getattr(self, "toolbar", None)
         b = bar.widgetForAction(self.commands["show_inspector"]) if bar is not None else None
         if b is None:
             return
         # (inspector's word, search's widest, profile pop-up, progress bar, compact filter, icons alone,
         # the narrowest: no "Profile" word before the pop-up, Apply's count without "Albums")
-        # (Clear Done first shows its icon alone, then steps aside - it stays in Edit > Clear Done
-        # Albums - before search and the profile pop-up narrow and the Inspector gives up its word;
+        # (Clear Done shows its icon alone, then steps aside - it stays in Edit > Clear Done Albums -
+        # once search and the profile pop-up have narrowed, before the Inspector gives up its word;
         # bare: False words, None Clear Done's icon alone, "gone" Clear Done aside, True icons alone)
-        steps = ((True, 200, 200, 120, False, False, False), (True, 200, 200, 120, False, None, False),
-                 (True, 200, 200, 120, False, "gone", False), (True, 160, 180, 120, False, "gone", False),
+        # (Clear Done keeps its word while search, the profile pop-up and the progress bar narrow:
+        # a done album's row is what it is for, and an icon alone was missed - user, 2026-12-04)
+        steps = ((True, 200, 200, 120, False, False, False), (True, 160, 180, 120, False, False, False),
+                 (True, 140, 150, 100, False, False, False), (True, 140, 150, 100, False, None, False),
                  (True, 140, 150, 100, False, "gone", False),
                  (False, 160, 180, 120, False, "gone", False),
                  (False, 140, 150, 100, True, False, False), (False, 110, 130, 80, True, True, False),

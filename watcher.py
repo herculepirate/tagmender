@@ -706,7 +706,9 @@ class Watcher:
             web_only = not any(prof.provider_on(n) for n in ("musicbrainz", "discogs"))
         except Exception:
             web_only = False
-        retryable = prop.status == "unresolved" and any(
+        # (OUT-1: an album written with its album's tags only while a database did not answer is
+        # looked up again as soon as an outage's album is - its pressing may be proven then)
+        retryable = (prop.status == "unresolved" or planmod.tier_of(prop) != "exact") and any(
             v in ("outage", "rate_limited", "invalid_response") for k, v in errs.items() if k != "web" or web_only)
         status = ("excluded" if a["status"] == "excluded" or outcome == "excluded" else
                   "provider_error" if retryable else

@@ -4203,8 +4203,8 @@ class Engine:
         and rule metadata are read once (ex.meta_memo, tagio.reading)."""
         with ex.meta_memo(), tagio.reading():
             if names is None and len(getattr(g, "discs", None) or ()) > 1:
-                return self._identify_set(g)
-            return self._identify_album(g, names)
+                return _outage_noted(self._identify_set(g))
+            return _outage_noted(self._identify_album(g, names))
 
     def _identify_set(self, g: Group) -> planmod.Proposal:
         """DSC-1: the discs of a set in folders side by side ("Album CD1", "Album CD2"),
@@ -4361,7 +4361,7 @@ class Engine:
                 # FBK-3: what every pressing shares, when the album is established all the same -
                 # never nothing for an album the databases know (unless Partial is off)
                 ur = self.profile["unresolved"]
-                if ur.get("allow_partial", True) and not _provider_failed(errors) \
+                if ur.get("allow_partial", True) \
                         and self._accepts("partial") and not getattr(self, "_disc_alone", False) and \
                         not getattr(self, "_trialling", False):
                     try:
@@ -4415,10 +4415,10 @@ class Engine:
             # above is no flat layout (it may be the artist's own folder): the release is proposed
             # for you to confirm - no album-known, Partial or web tags are written on that reading
             return self._unresolved(out, files, base, errors)
-        if out and out.get("album_only") and out.get("best") and self._accepts("album") and \
-                not _provider_failed(errors):
-            # the album is certain, only its pressing is not: tag what every pressing shares
-            # (never while MusicBrainz or Discogs failed: once both answer, the pressing may be proven)
+        if out and out.get("album_only") and out.get("best") and self._accepts("album"):
+            # the album is certain, only its pressing is not: tag what every pressing shares - also
+            # while MusicBrainz or Discogs did not answer (OUT-1: written with a note, looked up again
+            # soon, when the pressing may be proven)
             try:
                 ao = self._album_only(self._identified(out, album, files, base, versions=False, album_wide=True),
                                       out["album_only"], pooled=True)
@@ -4448,7 +4448,7 @@ class Engine:
         # unless you tick it: WEB-1 below)
         ur = self.profile["unresolved"]
         partial_ok = ur.get("allow_partial", True) and ur.get("action") != "leave" and \
-            not _provider_failed(errors) and self._accepts("partial")
+            self._accepts("partial")                     # (OUT-1: also while a database did not answer)
         # WEB-1: with unresolved.action "leave" the web is still searched; what it establishes
         # is planned but held - shown in the preview, unticked, never applied unless you tick
         # it (a watched folder never applies it). Never for one disc or version of a set (a
@@ -7855,8 +7855,6 @@ class Engine:
         ID, label, catalogue number or barcode. Partial (no release proven): tagged where it is,
         filed when you ask. None when Partial is not written (the album is left as before)."""
         ur = self.profile["unresolved"]
-        if _provider_failed(errors):
-            return self._unresolved(out, files, base, errors)     # (retried: a release may fit it)
         if not (ur.get("allow_partial", True) and self._accepts("partial")):
             return None
         name = re.sub(r"^\s*(?:19|20)\d\d\s*[-.–]\s*", "", g.folder.name)
@@ -10153,6 +10151,30 @@ def _alternatives_hidden(out, best, margin) -> list:
             by.setdefault(m.group(1), []).append(float(m.group(3)))
     names = {"mb": "MusicBrainz", "discogs": "Discogs"}
     return [names.get(src, src) for src, scores in by.items() if len(scores) >= 3 and top - min(scores) < margin]
+
+
+def _outage_noted(p):
+    """OUT-1 (decided 2026-12-04 by the user: "you found a release that fits it 100% and yet you
+    held back. You should have tagged it without the release info and with a note"): an album
+    established while MusicBrainz or Discogs did not answer is written all the same - its album-only
+    or Partial tags, never a pressing's - and says which database did not answer; the watcher looks
+    it up again soon (watcher._status_of), when the pressing may be proven. An exact match from the
+    other database carries its own note already; an Unresolved album is held as before."""
+    if not isinstance(p, planmod.Proposal):
+        return p
+    errs = getattr(p, "provider_errors", None) or {}
+    if p.status == "unresolved" or not _provider_failed(errs) or planmod.tier_of(p) == "exact":
+        return p
+    down = sorted({"MusicBrainz" if k in ("musicbrainz", "mb") else "Discogs" if k == "discogs" else k
+                   for k, v in errs.items() if k not in CLUE_HOSTS and v in ("outage", "rate_limited", "invalid_response")})
+    kinds = sorted({str(v).replace("_", " ") for k, v in errs.items()
+                    if k not in CLUE_HOSTS and v in ("outage", "rate_limited", "invalid_response")})
+    words = (f"{' and '.join(down)} did not answer ({', '.join(kinds)}): the album's tags are written, no "
+             "pressing's; it is looked up again soon, when its pressing may be proven (OUT-1)")
+    if not any("(OUT-1)" in str(w) for w in p.why or []):
+        p.why = list(p.why or []) + [words]
+        p.notes = list(getattr(p, "notes", None) or []) + [words]
+    return p
 
 
 def _provider_failed(errors) -> bool:

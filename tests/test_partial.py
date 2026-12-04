@@ -327,7 +327,9 @@ class Partial(Base):
         self.assertEqual(p.status, "unresolved")
         partial.assert_not_called()
 
-    def test_a_provider_that_failed_during_the_search_is_retried_not_partial(self):
+    def test_a_provider_that_failed_during_the_search_still_gives_partial_with_a_note(self):
+        """OUT-1 (user, 2026-12-04): the album the databases established is written - Partial, no
+        pressing's - with a note of the database that did not answer; retried soon (the watcher)."""
         http = FakeHttp(mb=[mb_release("mb-a")])
         out = review(MB_BEST, why=["result is Discogs-only"])
 
@@ -336,12 +338,11 @@ class Partial(Base):
                 args.provider_errors["musicbrainz"] = kind
                 return out
             eng = self.engine(http)
-            with mock.patch.object(ma, "process", side_effect=failing), \
-                    mock.patch.object(engine.Engine, "_partial") as partial:
+            with mock.patch.object(ma, "process", side_effect=failing):
                 p = eng.identify(eng.albums_in(self.album())[0])
-            partial.assert_not_called()
-            self.assertEqual(p.status, "unresolved", kind)
-            self.assertIn("rate_limited" if kind == "rate_limited" else "musicbrainz_unavailable", p.reason_codes)
+            self.assertEqual(p.tier, "partial", kind)
+            self.assertEqual((p.provider_errors or {}).get("musicbrainz"), kind)
+            self.assertTrue(any("(OUT-1)" in w and "MusicBrainz did not answer" in w for w in p.notes), kind)
 
         # a missing Discogs token is no failure to retry: retrying changes nothing until you add one
         def no_token(row, http_, cfg, dm, args):

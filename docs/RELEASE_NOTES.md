@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.9.20
+
+**An album found while MusicBrainz is busy is tagged, not held**
+- An album MusicBrainz or Discogs established while the other did not answer (busy, down) was left Unresolved to be tried again. It is now written with the album's tags - never a pressing's IDs, barcode, catalogue number or country - and a note saying which database did not answer, and looked up again soon, when its pressing may be proven (OUT-1). Morse / Portnoy / George - Cover To Cover Anthology and Motorpsycho - Lobotomizer were left Unresolved while MusicBrainz was busy.
+- A sure pick whose MusicBrainz disc ID could not be checked is tagged as the album, not an error; a release MusicBrainz cannot give at the moment is left out of the comparison rather than stopping the look-up; an artist ID a busy database cannot give is left empty.
+- Clear Done keeps its word in the toolbar while a look-up runs: the search field and the profile pop-up narrow first.
+
 ## 0.9.19
 
 **Several folders dropped at once list as they are read**

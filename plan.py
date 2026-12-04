@@ -4921,6 +4921,8 @@ def _album_only_reason(prop) -> str:
         # (Needs attention, `tagmender plan PATH --release REF`)
         return reasons.encode(f"album known, pressing not established: {reasons.SUGGESTED_WORDS}{ref}",
                               ["ambiguous_release"])
+    if any("(LIV-1)" in str(w) for w in prop.why or []):
+        tied = "a live show no database lists: your own tags kept (LIV-1)"
     words = "album known, pressing not established" + (f": {tied.split(':', 1)[0]}" if tied else "")
     return reasons.encode(words, ["ambiguous_release"])
 

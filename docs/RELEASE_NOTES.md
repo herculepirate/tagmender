@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.9.22
+
+**A live show no database lists keeps its own tags**
+- A concert recording whose folder or album names the show's date (moe. - 2017-08-27 LOCKN' Festival - Arrington, VA), that no MusicBrainz or Discogs release is, and whose files already name their artist, album and title, is no longer Unresolved: its own tags are kept, nothing of a database is written, and a note says it is a live show no database lists (LIV-1). Not while a database did not answer: it may list the show.
+- An Unresolved album is shown under the name your files give it, never under the release it was compared with and did not fit: moe.'s 2017-06-17 4 Peaks Music Festival show was listed as "Moe. - Live At The 2019 Peach Music Festival", and its 2017-07-21 Playstation Theater show as "Moe. - Live From San Francisco".
+
 ## 0.9.21
 
 **A tribute album tagged with the artist it honours is found**

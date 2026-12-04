@@ -87,6 +87,22 @@ def _off_disc_subtitle(title: str) -> str:
     return head if head != title.strip() and len("".join(words)) >= 4 else title
 
 
+def _as_your_files_name_it(files) -> dict:
+    """An Unresolved album as your files name it ({"album", "albumartist", "artist", "genre"} of
+    its first readable file; {} when none names its album): never the release it was compared
+    with and did not fit - the album is shown, searched for and ruled on as itself (moe.'s
+    "2017-06-17 4 Peaks Music Festival" was listed as the rejected "Live At The 2019 Peach
+    Music Festival")."""
+    for f in files or []:
+        try:
+            t = tagio.read(f)
+        except Exception:
+            continue
+        if _first(t, "album"):
+            return {k: [_first(t, k)] for k in ("album", "albumartist", "artist", "genre") if _first(t, k)}
+    return {}
+
+
 def _first(meta, k):
     return ((meta.get(k) or [""])[0] or "").strip()
 
@@ -2457,6 +2473,7 @@ def styles_into_genre(t: dict, most: int = 5) -> dict:
 
 
 # Why a listing of the album could not be matched to your files (engine._known_from_own_tags)
+_SHOW_DATE = re.compile(r"(?<!\d)(?:19|20)\d\d([-.])(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])(?!\d)")
 _NOT_COMPARABLE = re.compile(r"durations unavailable$|only \d+% of durations agree$|"
                              r"title similarity [\d.]+ < [\d.]+$|confidence [\d.]+ < [\d.]+$")
 
@@ -4531,6 +4548,9 @@ class Engine:
         known = self._known_from_own_tags(out, files, base) if partial_ok and not alone else None
         if known:
             return known
+        live = self._live_show(out, files, base, errors) if partial_ok and not alone and not names else None
+        if live:
+            return live
         leave = ur.get("action") == "leave" and ur.get("allow_partial", True) and not _provider_failed(errors) \
             and self._accepts("partial")
         if (partial_ok or leave) and not alone and not names and len(files) > 1:
@@ -7911,6 +7931,43 @@ class Engine:
         self.log.info("%s: %s", g.folder, words)
         return p
 
+    def _live_show(self, out, files, base, errors):
+        """LIV-1: a concert recording no database lists - its folder or album names the show's
+        date (2017-08-27 LOCKN' Festival - Arrington, VA), nothing MusicBrainz or Discogs lists is
+        that album, and every file already names its artist, album and title: your own tags are
+        kept (album known from your tags, nothing of a database written), with a note, rather
+        than Unresolved. Never while a database did not answer (it may list the show). None
+        otherwise."""
+        if _provider_failed(errors) or len(files) < 2 or not self._accepts("album"):
+            return None
+        folder = Path(base.get("source_dir") or "")
+        best = (out or {}).get("best") or {}
+        if best and best.get("title_sim", 0) >= 0.75:
+            return None                          # (a listing of this album: decided as before)
+        album = ""
+        for f in files:
+            try:
+                t = tagio.read(f)
+            except Exception:
+                return None
+            if not (_first(t, "album") and (_first(t, "albumartist") or _first(t, "artist"))
+                    and _first(t, "title")):
+                return None
+            album = album or _first(t, "album")
+        date = _SHOW_DATE.search(album) or _SHOW_DATE.search(folder.name)
+        if not date:
+            return None
+        words = (f"a live show no database lists (its date, {date.group(0)}, in its name): your own tags "
+                 "are kept, nothing of a database written (LIV-1)")
+        why = [words]
+        if best:
+            why.append(f"the closest listing, {best.get('title') or best.get('id')}, is another album "
+                       f"(title similarity {best.get('title_sim', 0):.2f})")
+        return planmod.Proposal(**base, status="identified", tier="album_only", targets=[{} for _ in files],
+                                known_from_tags=True, confidence=0.0, evidence=[f"show date {date.group(0)}"],
+                                reason="album known from your tags", why=why, notes=[words],
+                                release=_as_your_files_name_it(files))
+
     def _known_from_own_tags(self, out, files, base):
         """Album known from your own tags, with no database field written: a database lists
         this artist's album but not in a form that can be matched (a promo, a sampler, a
@@ -7967,7 +8024,10 @@ class Engine:
                                 provider=best.get("source", ""), release_id=best.get("id", ""),
                                 url=best.get("url", ""), confidence=float(best.get("confidence") or 0),
                                 why=why, evidence=evidence_of(out, best),
-                                release=self._release(best) if best else {})
+                                # (a rule left the release out: the rules check what it is; else the
+                                # album is itself, never the release it did not fit)
+                                release=self._release(best) if best and status in ("ignored", "skipped")
+                                else _as_your_files_name_it(files))
 
     # ---- artwork -------------------------------------------------------------
     def add_artwork(self, prop: planmod.Proposal):

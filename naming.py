@@ -167,7 +167,7 @@ def _unofficial(tags) -> bool:
         for x in vals(k))
 
 
-# ED-9 (decided 2026-12-03; short marks the user asked for, "instantly recognizable": the
+# ED-10 (decided 2026-12-03; short marks the user asked for, "instantly recognizable": the
 # collectors' own abbreviations - MFSL, DCC, AF, AP, ORG, ERC, RR, TBM - or the name's short form):
 # the audiophile organizations - reissue houses, audiophile labels and
 # their series - by the mark an edition names them with: (mark, label or series names, catalogue
@@ -236,7 +236,7 @@ _AUDIOPHILE_BY_PREFIX = {p.upper(): m for m, _n, ps in AUDIOPHILE for p in ps}
 
 
 def audiophile_mark(tags: dict) -> str:
-    """ED-9: the audiophile organization a release is of ("MFSL", "Analogue Productions"), by its
+    """ED-10: the audiophile organization a release is of ("MFSL", "Analogue Productions"), by its
     label, its series (Discogs's, "Original Master Recording"), its catalogue number ("UDCD 615")
     or a format of its media ("XRCD"); "" for none, for a pressing not proven yours
     ("~edition_unproven": never by your folder or old tags) and with the setting off
@@ -276,7 +276,7 @@ def edition(tags: dict, mode: str = "edition_year") -> str:
     "2015 Remaster" ("2015 Reissue" when the release says reissue). "" for the original CD or
     download, unknown media or mode "off". ED-5: hi-res audio ("~edition_hd") on a CD-type
     or download edition adds HD: "HD", "2015 Remaster HD"; an album known ("~edition_unproven")
-    shows only "HD". Mode "edition": the kind alone ("Vinyl Rip", "SACD", "Remaster"). ED-9: an
+    shows only "HD". Mode "edition": the kind alone ("Vinyl Rip", "SACD", "Remaster"). ED-10: an
     audiophile organization's pressing by its name, always: "1994 MFSL", "2010 MFSL SACD"."""
     if mode not in EDITION_VAR:
         return ""
@@ -288,7 +288,7 @@ def edition(tags: dict, mode: str = "edition_year") -> str:
     kind, reissue = edition_parts(tags)
     mark = audiophile_mark(tags) if kind and not _unofficial(tags) else ""
     if mark:
-        # ED-9: an audiophile organization's pressing is always marked, by its name, with the
+        # ED-10: an audiophile organization's pressing is always marked, by its name, with the
         # pressing's year: "1994 MFSL", "2010 MFSL SACD", "1980 MFSL Vinyl Rip", "2014 AP HD" - in place of "Remaster" / "Reissue" (and with any original of theirs)
         word = {"Vinyl": "Vinyl Rip", "Tape": "Tape Rip"}.get(kind) or \
             (kind if kind in _ALWAYS_MARKED else ("HD" if hd else ""))
@@ -400,7 +400,7 @@ _ALBUM_EXPR = re.compile(r"\$words\(%album%,\s*\d+\)|%album%", re.I)
 _OWN_SUFFIX_WORDS = "\\(?:CD|WEB|Vinyl|Tape\\)"
 _OWN_SUFFIX_WORDS_8 = "\\(?:CD|WEB|Vinyl|Tape|SACD|DVD-A|Blu-ray\\)"       # (ED-8: since 0.8.68)
 _OLD_RULE_SUFFIX_WORDS = "\\(?:CD|WEB|Vinyl Rip|Tape Rip|Vinyl|Tape|SACD|DVD-A|Blu-ray|Remaster HD|Reissue HD|Remaster|Reissue|HD\\)"
-# (ED-9: since 0.9.15 an audiophile organization's mark too, "MFSL", "MFSL SACD", "MFSL Vinyl Rip")
+# (ED-10: since 0.9.15 an audiophile organization's mark too, "MFSL", "MFSL SACD", "MFSL Vinyl Rip")
 _RULE_SUFFIX_WORDS = ("\\(?:CD|WEB|Vinyl Rip|Tape Rip|Vinyl|Tape|SACD|DVD-A|Blu-ray|Remaster HD|Reissue HD|Remaster|Reissue|HD|"
                       "\\(?:" + "|".join(AUDIOPHILE_MARKS) + "\\)"
                       "\\(?: \\(?:Vinyl Rip|Tape Rip|SACD|DVD-A|Blu-ray|HD\\)\\)?\\)")
@@ -448,7 +448,7 @@ def _picard_edition(mode: str, prefix: str = "") -> list:
         f"$if($in(%media%,SACD layer),SACD,$if($in(%media%,CD layer),CD,$if($in(%media%,CD side),CD,$if($in(%media%,SACD),SACD,$if($in(%media%,DVD-Audio),DVD-A,$if($in(%media%,Blu-ray),Blu-ray,$if(%media%,CD,)))))))))))",
         f"$set({v}edyear,$if($and(%date%,$ne($left(%date%,4),$left(%{v}usedate%,4))),$left(%date%,4),))",
         f"$set({v}hd,$if($and($in({lossless},$lower( %_extension% )),$or($gt(%_bits_per_sample%,16),$gt(%_sample_rate%,44100))),HD,))",
-        # ED-9: %_audiophile% (the Discogs Enrichment plugin's, the proven pressing's organization,
+        # ED-10: %_audiophile% (the Discogs Enrichment plugin's, the proven pressing's organization,
         # "MFSL"): always marked, by its name before the kind - "MFSL", "MFSL SACD", "MFSL HD"
         f"$set({v}edword,$if($eq(%{v}edkind%,Vinyl),$trim(%_audiophile% Vinyl Rip),$if($eq(%{v}edkind%,Tape),$trim(%_audiophile% Tape Rip),"
         f"$if($or($eq(%{v}edkind%,SACD),$eq(%{v}edkind%,DVD-A),$eq(%{v}edkind%,Blu-ray)),$trim(%_audiophile% %{v}edkind%),"
@@ -620,7 +620,7 @@ class Ctx:
         if tag:                                            # VIN-3
             t["_riptag"] = [tag]
         aud = audiophile_mark(t)
-        if aud and edition_parts(t)[0]:                    # ED-9: as the Discogs Enrichment plugin sets it
+        if aud and edition_parts(t)[0]:                    # ED-10: as the Discogs Enrichment plugin sets it
             t["_audiophile"] = [aud]
         off = folder_edition(t, "off")
         if off:

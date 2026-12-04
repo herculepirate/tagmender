@@ -10776,6 +10776,12 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
                               "proven": bool(mc.copy_proves(s)),
                               "against": bool(s.get("clues_against") or s.get("conflict"))}
                              for s in sorted((dg_res or {}).get("scored") or [], key=lambda s: -s["confidence"])]
+    # MBW-1: the MusicBrainz releases scored, the same way (engine._album_mb_pick: an unproven album
+    # Discogs found takes the album's MusicBrainz tags - release group, artists, recordings - from them)
+    out["mb_scored"] = [{"id": str(s["cand"]["id"]), "confidence": s.get("confidence"),
+                         "tracks_ok": bool(s.get("tracks_ok")), "artist_sim": s.get("artist_sim"),
+                         "title_sim": s.get("title_sim"), "n_tracks": len(s["cand"].get("tracks") or ())}
+                        for s in sorted((mb_res or {}).get("scored") or [], key=lambda s: -s["confidence"])]
     out.update(status=status, why=why, best=summarize(final), alts=alts, pool=pool, choices=release_choices((mb_res, dg_res)),
                sure_picks=sure_picks, release_ids=release_ids_view(final, (mb_res, dg_res), album),
                # TAG-1: TagMender's own earlier pick whose deciding clue your copy no longer shows

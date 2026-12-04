@@ -288,7 +288,7 @@ DEFAULTS = {
     # editions: "Separate editions in folder names": off | edition ([Vinyl], [WEB], [Tape])
     #   | edition_year ([2019 Vinyl], [2014 CD]); album_editions: the same, added to the Album tag
     # duplicate_suffix: a second file of one name gets " (2)" (number) or " ~1a2b" (code)
-    # audiophile: an audiophile organization's pressing named in the edition, "[1994 MFSL]" (ED-9)
+    # audiophile: an audiophile organization's pressing named in the edition, "[1994 MFSL]" (ED-10)
     "naming": {"preset": "artist-album-track", "template": "", "editions": "off", "album_editions": "off",
                "audiophile": True, "duplicate_suffix": "number"},
     "rename_in_place": False,             # in_place: also rename the files where they are

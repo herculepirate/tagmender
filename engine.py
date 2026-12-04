@@ -5163,6 +5163,19 @@ class Engine:
         dgid = best.get("discogs_id") or (best["id"] if best["source"] == "discogs" else "")
         tags_mb = tags_dg = None
         mb_down = None
+        if album_wide and not mbid and dgid and self.use_mb:
+            # MBW-1 (PRF-1 (C)'s mirror): an unproven album Discogs found, with no MusicBrainz release
+            # of your pressing: the album's MusicBrainz release in what your copy was made from gives
+            # what is the album's - release group, artist IDs, release type, the recordings when every
+            # release of the group has the same ones - never its pressing's (_album_only drops them)
+            try:
+                mbid = self._album_mb_pick(out, album, len(files), dgid)
+            except ma.ProviderUnavailable as exc:
+                self._note_mb_down(exc)
+                mbid = ""
+            except Exception as exc:
+                self.log.info("the album's MusicBrainz release of Discogs %s: %s", dgid, exc)
+                mbid = ""
         if mbid and self.use_mb:
             ps = self.profile.picard_tags()
             try:
@@ -5968,12 +5981,28 @@ class Engine:
                 if pick_year and str(first)[:4] == str(pick_year):
                     for k in ("originaldate", "originalyear"):
                         t.pop(k, None)
+            album_wide_shared = []
             if info.get("unproven") and not info.get("code_tie"):
-                # PRF-1: nothing of your copy proves a pressing: none of theirs is yours, whatever
-                # they share - no label, country or media, the album's first release for the date.
-                # (PRF-4: your copy's code on each tied pressing - what they all share is kept)
-                for k in ("label", "releasecountry", "media"):
-                    t.pop(k, None)
+                # PRF-1: nothing of your copy proves a pressing: none of theirs is yours - no
+                # country, the album's first release for the date. (PRF-4: your copy's code on each
+                # tied pressing - what they all share is kept.) MED-26: the media is your copy's own
+                # (a rip log, disc TOC, whole CD sectors, a vinyl rip, a download's shop tags), as
+                # the plugin writes it - never the pressings' own (an MP3 download's "Digital Media"
+                # on your FLAC files); LBL-3: the label stays when every release of the album has it
+                # (its Discogs master's versions)
+                t.pop("releasecountry", None)
+                own_medium = _MEDIA_OF_KIND.get(info.get("source") or "")
+                if own_medium:
+                    t["media"] = [own_medium]
+                    album_wide_shared.append("media")
+                else:
+                    t.pop("media", None)
+                label = self._album_label(t.get("discogs_master_id"))
+                if label:
+                    t["label"] = [label]
+                    album_wide_shared.append("label")
+                else:
+                    t.pop("label", None)
             if len(years) == 1 and None not in years and "" not in years and not info.get("scans") \
                     and not info.get("edition") and not info.get("doubt") and not info.get("media") \
                     and (not info.get("unproven") or info.get("code_tie")):
@@ -5992,6 +6021,7 @@ class Engine:
             # (PRF-4: a tie on your copy's code keeps what its pressings all share; every unproven
             # album is marked DISCOGS_PRESSING=unproven beside TAGMENDER=Partial, as the plugin marks it)
             shared = [k for k in levels.SHARED_PRESSING_FIELDS if t.get(k)] if info.get("code_tie") else []
+            shared += [k for k in album_wide_shared if k not in shared]
             if shared:
                 t["~shared_pressing"] = shared
             if info.get("unproven"):
@@ -6665,13 +6695,12 @@ class Engine:
         # (ALB-5: Discogs's pressings tied beside MusicBrainz's say nothing of recordings - the
         # MusicBrainz ones decide, all of them sharing each track's recording)
         tied = [t for t in tied or () if t.get("source") == "mb"]
-        if not tied:
-            return False
         # (and the release whose recordings would be written - the twin ALB-5 brings along, which
         # may be of another kind than your copy and so not among the tied)
         own = {str(v) for t in targets for v in ([t.get("musicbrainz_albumid")] if isinstance(
             t.get("musicbrainz_albumid"), str) else t.get("musicbrainz_albumid") or []) if v}
-        tied = tied + [{"source": "mb", "id": x} for x in sorted(own - {str(t.get("id")) for t in tied})]
+        if not tied and not own:
+            return False
         groups = {g for t in targets for g in ([t.get("musicbrainz_releasegroupid")]
                                                if isinstance(t.get("musicbrainz_releasegroupid"), str)
                                                else t.get("musicbrainz_releasegroupid") or [])}
@@ -6681,8 +6710,74 @@ class Engine:
         if not group:
             return False
         by_id = {g["id"]: [x["recording"] for x in g["tracks"]] for g in group["pressings"]}
+        if group.get("whole"):
+            # (TIE-8: a MusicBrainz release of another release group - another artist's album of
+            # the same title - is no pressing of this album: it says nothing of its recordings)
+            tied = [t for t in tied if str(t.get("id")) in by_id]
+        if not tied:
+            # REC-9: only Discogs's pressings tie (they say nothing of recordings), or none of
+            # MusicBrainz's is tied at all (MBW-1): the recordings are the album's when every
+            # release of the group with as many tracks as the one tagged - the whole group read -
+            # has the same recording on each track (Michael Angelo Batio - Tradition: one release)
+            if not group.get("whole"):
+                return False
+            mine = [by_id.get(x) for x in sorted(own)]
+            if not mine or not all(r and all(r) for r in mine):
+                return False
+            fit = [r for r in by_id.values() if len(r) == len(mine[0])]
+            return all(all(r) for r in fit) and len({tuple(r) for r in fit + mine}) == 1
+        tied = tied + [{"source": "mb", "id": x} for x in sorted(own - {str(t.get("id")) for t in tied})]
         recs = [by_id.get(t.get("id")) for t in tied]
         return all(r and all(r) for r in recs) and len({tuple(r) for r in recs}) == 1
+
+    def _album_label(self, master) -> str:
+        """LBL-3: the label every release of the album has - each version of its Discogs master
+        (MASTER: the discogs_master_id tag) on one label, its Discogs disambiguation ("(2)")
+        dropped - so the label is the album's, whatever pressing your copy is; "" when the
+        versions name several labels, cannot all be read (one page of 100), or there is no master."""
+        m = (master[0] if isinstance(master, list) and master else master) or ""
+        if not str(m).strip().isdigit() or self.dm is None or not (self.use_discogs or self.token):
+            return ""
+        try:
+            data = self.http.get_json(f"https://api.discogs.com/masters/{str(m).strip()}/versions?per_page=100",
+                                      "discogs") or {}
+        except ma.AuthError:
+            raise
+        except Exception:
+            return ""
+        return mc.one_album_label(data)
+
+    def _album_mb_pick(self, out, album, n_files, dgid) -> str:
+        """MBW-1: the MusicBrainz release an unproven album Discogs found takes the album's
+        MusicBrainz tags from (never its pressing's): of the MusicBrainz releases the matcher scored,
+        one of your artist and title whose tracks fit your files (as PRF-1 (C) picks the Discogs
+        one), else - none scored - a release of the release group MusicBrainz links to the Discogs
+        release's master with as many tracks as your files; then that group's original in what your
+        copy was made from (ORG-1, original_mb_release). "" when none."""
+        cands = [x for x in (out or {}).get("mb_scored") or () if x.get("tracks_ok")
+                 and (x.get("confidence") or 0) >= ALBUM_MIN_CONFIDENCE
+                 and (x.get("artist_sim") or 0) >= 0.85 and (x.get("title_sim") or 0) >= 0.85
+                 and x.get("n_tracks") in (None, 0, n_files)]
+        cands.sort(key=lambda x: -(x.get("confidence") or 0))
+        pick = str(cands[0]["id"]) if cands else ""
+        if not pick and self.dm is not None and (self.use_discogs or self.token):
+            det = self.http.get_json(f"https://api.discogs.com/releases/{dgid}", "discogs") or {}
+            master = det.get("master_id")
+            if master:
+                link = self.http.get_json("https://musicbrainz.org/ws/2/url?resource="
+                                          + ma.q(f"https://www.discogs.com/master/{master}")
+                                          + "&inc=release-group-rels&fmt=json", "mb") or {}
+                rgs = [str(((r or {}).get("release_group") or {}).get("id") or "")
+                       for r in link.get("relations") or () if (r or {}).get("target-type") == "release_group"]
+                rgs = [g for g in dict.fromkeys(rgs) if g]
+                if len(rgs) == 1:
+                    group = _mb_group(self.http, rgs[0]) or {}
+                    fit = [p for p in group.get("pressings") or () if len(p.get("tracks") or ()) == n_files]
+                    pick = str(fit[0]["id"]) if fit else ""
+        if not pick:
+            return ""
+        base = mc.original_mb_release(self.http, pick, _copy_made_from(album), n_files)
+        return str(base.get("id") or pick)
 
     def _recording_of(self, path):
         """(tags, AcoustID result, recording) of the file's recording by its fingerprint (score 0.9

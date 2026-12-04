@@ -1,4 +1,4 @@
-"""ED-9: an audiophile organization's pressing is named after it in the edition - "[1994 MFSL]",
+"""ED-10: an audiophile organization's pressing is named after it in the edition - "[1994 MFSL]",
 not "[1994 Remaster]" (XTC - Skylarking, MFSL Ultradisc II UDCD 615) - in TagMender's folders and
 Album tag, and in the Picard naming script's edition lines (%_audiophile%, set by the Discogs
 Enrichment plugin). The profile's naming.audiophile (on by default) turns it off."""

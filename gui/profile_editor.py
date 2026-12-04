@@ -275,7 +275,7 @@ class S:
 
 
 def _audiophile_put(d, v, _vals):
-    """naming.audiophile (ED-9): on is the default - written only into a naming section there is,
+    """naming.audiophile (ED-10): on is the default - written only into a naming section there is,
     so a profile whose naming cannot be read stays unreadable rather than rebuilt."""
     if isinstance(d.get("naming"), dict) or v is False:
         plant(d, "naming.audiophile", bool(v))

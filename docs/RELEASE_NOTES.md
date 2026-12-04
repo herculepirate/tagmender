@@ -1,14 +1,24 @@
 # Release notes
 
+## 0.9.17
+
+**Every tag of an album whose pressing is not proven**
+- An album found on Discogs whose pressing nothing of your copy proves, and of whose pressing MusicBrainz has no entry, now gets the album's MusicBrainz tags all the same: release group, artist and album artist IDs, release type and the recordings - taken from the MusicBrainz release of the album in what your copy was made from, never its release ID, catalogue number or barcode (MBW-1). Michael Lee Firkins - Michael Lee Firkins, the Europe CD on Discogs only, gets them from MusicBrainz's Japanese CD.
+- Recording IDs are written for such an album when every MusicBrainz release of the album with as many tracks has the same recordings, also when only Discogs pressings tie (REC-9): Michael Angelo Batio - Tradition.
+- Media is your copy's own - a rip log, a disc TOC, whole CD sectors, a vinyl rip, a download (MED-26); nothing of your copy saying, none, as the Discogs Enrichment plugin writes it: Michael Lee Firkins - Cactus Crüz, an EAC rip, is "CD".
+- The label is written when every release of the album is on it (LBL-3): Michael Angelo Batio - 2X Again, M.A.C.E. Music. The same in the Discogs Enrichment plugin.
+- Another artist's album of the same title and length is no longer counted among the album's tied pressings (TIE-8).
+- The audiophile edition rule is now numbered ED-10 (ED-9 was already the Mono rule).
+
 ## 0.9.16
 
 **Short audiophile marks**
-- Audiophile pressings are named with short marks, as collectors write them: [1996 RR] (Reference Recordings), [2012 AP SACD] (Analogue Productions), [2010 AF] (Audio Fidelity), [1994 MFSL], [1992 DCC]; Rhino HiFi, Sheffield, Wilson; short names stay as they are - Chesky, Telarc, Impex, Speakers Corner (ED-9).
+- Audiophile pressings are named with short marks, as collectors write them: [1996 RR] (Reference Recordings), [2012 AP SACD] (Analogue Productions), [2010 AF] (Audio Fidelity), [1994 MFSL], [1992 DCC]; Rhino HiFi, Sheffield, Wilson; short names stay as they are - Chesky, Telarc, Impex, Speakers Corner (ED-10).
 
 ## 0.9.15
 
 **Audiophile pressings named after their label**
-- A pressing from an audiophile label or series is named after it wherever the edition goes - the folder, the Album tag, ALBUMVERSION: XTC - Skylarking, the Mobile Fidelity Ultradisc II (UDCD 615), is "[1994 MFSL]", no longer "[1994 Remaster]"; an MFSL SACD "[2010 MFSL SACD]", an MFSL LP's rip "[1980 MFSL Vinyl Rip ...]", a Chesky CD "[1991 Chesky]". Mobile Fidelity, DCC, Audio Fidelity, Analogue Productions, Acoustic Sounds, Tone Poet, Impex, Intervention, Speakers Corner, ORG, Classic Records, Pure Pleasure, Analog Spark, Rhino High Fidelity, Electric Recording Company, Music Matters, Mastersound, XRCD, Chesky, Reference Recordings, Sheffield Lab, Telarc, Linn, 2L, Opus 3, Stockfisch, Proprius, Three Blind Mice, FIM, LIM, AudioQuest, Water Lily, Esoteric, Wilson Audiophile, Groove Note, Cisco, Naim, Hi-Q, Nautilus and Mapleshade, known by the release's label, series or catalogue number - only for a pressing your copy proves. On by default: Profile > Names > "Name audiophile pressings". The same in the Discogs Enrichment plugin (its own option); copy the naming script's edition lines into Picard again (Profile > Names) for Picard's folders (ED-9).
+- A pressing from an audiophile label or series is named after it wherever the edition goes - the folder, the Album tag, ALBUMVERSION: XTC - Skylarking, the Mobile Fidelity Ultradisc II (UDCD 615), is "[1994 MFSL]", no longer "[1994 Remaster]"; an MFSL SACD "[2010 MFSL SACD]", an MFSL LP's rip "[1980 MFSL Vinyl Rip ...]", a Chesky CD "[1991 Chesky]". Mobile Fidelity, DCC, Audio Fidelity, Analogue Productions, Acoustic Sounds, Tone Poet, Impex, Intervention, Speakers Corner, ORG, Classic Records, Pure Pleasure, Analog Spark, Rhino High Fidelity, Electric Recording Company, Music Matters, Mastersound, XRCD, Chesky, Reference Recordings, Sheffield Lab, Telarc, Linn, 2L, Opus 3, Stockfisch, Proprius, Three Blind Mice, FIM, LIM, AudioQuest, Water Lily, Esoteric, Wilson Audiophile, Groove Note, Cisco, Naim, Hi-Q, Nautilus and Mapleshade, known by the release's label, series or catalogue number - only for a pressing your copy proves. On by default: Profile > Names > "Name audiophile pressings". The same in the Discogs Enrichment plugin (its own option); copy the naming script's edition lines into Picard again (Profile > Names) for Picard's folders (ED-10).
 
 ## 0.9.14
 

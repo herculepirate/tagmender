@@ -2142,23 +2142,31 @@ def _albums_iter(eng, path, skip=(), within=None, walked=None):
         yield from _scan_from(eng, path, sc, path)
         return
     pieces, plans = got
-    out = []
-    for kind, d, ms in pieces:
+    # (albums_in's order, by album folder: each piece's albums lie at or below its folder d, so
+    # the pieces are read in d's order and an album comes out as soon as no piece left can hold
+    # one before it - several folders dropped are listed as each is read, not all at the end)
+    pending, n = [], 0
+    for kind, d, ms in sorted(pieces, key=lambda p: p[1]):
+        while pending and pending[0][0] < d:
+            yield heapq.heappop(pending)[2]
         if kind == "all":
             if walked is not None:
                 walked.append(d)
-            out += list(_scan_from(eng, path, sc, d, plans.get(d, (None,))[0]))
+            gs = _scan_from(eng, path, sc, d, plans.get(d, (None,))[0])
         elif kind == "core":
             if walked is not None:
                 walked.extend(d / c for c in plans[d][1][1])
-            out += plans[d][1][0]
+            gs = plans[d][1][0]
         else:
             if walked is not None:
                 walked.extend(d / c for c in ms)
             with ex.meta_memo():
-                out += _unit_of(eng, path, sc, None, [d / c for c in ms])
-    out.sort(key=lambda g: g.folder)                 # (albums_in's order: by album folder; stable)
-    yield from out
+                gs = _unit_of(eng, path, sc, None, [d / c for c in ms])
+        for g in gs:
+            heapq.heappush(pending, (g.folder, n, g))
+            n += 1
+    while pending:
+        yield heapq.heappop(pending)[2]
 
 
 def _albums_whole(eng, path, skip=()) -> list[Group]:

@@ -28,6 +28,7 @@ import io
 import json
 import os
 import random
+import functools
 import re
 import socket
 import unicodedata
@@ -2050,10 +2051,17 @@ def _audio_files(d):
         return []
 
 
+@functools.lru_cache(maxsize=8192)
+def _deluxe_pattern(album_name):
+    # (one pattern per album name: a folder of thousands asks each deluxe folder of every other -
+    # re's own cache of 512 was spent, each pattern compiled again)
+    return re.compile(re.escape(album_name) + _DELUXE_DIR, re.I)
+
+
 def deluxe_named(album_name, name) -> bool:
     """NAME is "<album_name> (Deluxe Edition)" or "[Deluxe]": the name deluxe_sibling looks for
     (engine._splits asks the same, so the two never disagree)."""
-    return re.fullmatch(re.escape(album_name) + _DELUXE_DIR, name, re.I) is not None
+    return _deluxe_pattern(album_name).fullmatch(name) is not None
 
 
 def deluxe_sibling(album_dir):

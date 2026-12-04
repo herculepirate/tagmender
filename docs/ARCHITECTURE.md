@@ -96,7 +96,8 @@ State lives in XDG folders: `~/.config/tagmender` (profiles, rules, keys, settin
       soon as nothing read later can come before it, exactly as the whole tree is grouped
       (`_albums_whole`, compared in the tests). List first shows each album as it comes
       (`Engine.listing(on_album=...)`); folders dropped together are read with only what can
-      change their albums (`within`: the folders on the way down are listed and their cores read).
+      change their albums (`within`: the folders on the way down are listed and their cores read; each piece's
+      albums come out as soon as no piece left can hold one before them).
     - PRF-4: a look-up reads again only the folders holding its albums (`_albums_of_keys`), never
       a listing's copy, so a folder changed since is read as it now is.
 

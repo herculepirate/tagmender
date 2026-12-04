@@ -56,6 +56,24 @@ class NumberedCategories(perf.Base):
         last_cat = read.index(self.top / "4.newmusic")
         self.assertLess(first_reads, last_cat + 1)
 
+    def test_folders_dropped_together_listed_as_each_is_read(self):
+        """Several artists' folders dropped at once (within): the first one's albums come before
+        the last one is read, in the whole scan's order."""
+        cat = self.top / "1.lossylosses"
+        within = [str(cat / "Band 1.lossylosses 0"), str(cat / "Band 1.lossylosses 2")]
+        read, order = [], []
+        real = engine._Scan.listed
+
+        def listed(sc, folder):
+            read.append(Path(folder))
+            return real(sc, folder)
+        with mock.patch.object(engine._Scan, "listed", listed):
+            got = self.e.listing(cat, within=within, meta={}, on_album=lambda a: order.append(len(read)))
+        self.assertEqual([a["source_dir"] for a in got["albums"]],
+                         sorted(a["source_dir"] for a in got["albums"]))
+        self.assertEqual(len(got["albums"]), 2)
+        self.assertLess(order[0], read.index(Path(within[1])) + 1)
+
     def test_a_numbered_set_is_still_one_piece(self):
         self.assertIsNone(self.plan(self.top / "4.newmusic" / "Opus Collection"))
 

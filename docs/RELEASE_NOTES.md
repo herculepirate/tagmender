@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.9.19
+
+**Several folders dropped at once list as they are read**
+- Folders dropped together (artists' folders from a large library folder) were all read before the first album was listed. Each now lists its albums as soon as it is read, in the same order (PRF-3): three artists' folders on a network share list their first album in 8 s instead of 28 s.
+- A folder of thousands of sub-folders is read faster: the deluxe-folder name check no longer rebuilds its pattern for every pair of names.
+
 ## 0.9.18
 
 **A large collection lists at once**

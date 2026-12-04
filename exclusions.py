@@ -342,7 +342,7 @@ def read_meta(path):
     if memo.store is not None:
         # (stored as (when, meta packed); one stored longer than META_STORE_AGE is read again)
         entry = memo.store.get(key)
-        if entry is not None and time.monotonic() - entry[0] <= META_STORE_AGE:
+        if entry is not None and 0 <= time.time() - entry[0] <= META_STORE_AGE:
             meta = _unpack(entry[1])
             if meta is not None:
                 return meta                              # (a fresh dict: callers may change theirs)
@@ -381,9 +381,98 @@ def _store_meta(store, key, meta):
     entries stored longest ago beyond META_STORE_CAP."""
     with _META_STORE_LOCK:
         store.pop(key, None)
-        store[key] = (time.monotonic(), _pack(meta))
+        store[key] = (time.time(), _pack(meta))
         while len(store) > META_STORE_CAP:
             store.pop(next(iter(store)))
+
+
+_STORE_MAGIC = b"TMtags1\n"
+
+
+def store_file() -> Path:
+    """Where the app keeps the tags it remembers between runs (SPD-7)."""
+    return Path(os.environ.get("XDG_CACHE_HOME", "~/.cache")).expanduser() / "tagmender" / "remembered-tags.bin"
+
+
+def load_store(store, path=None) -> int:
+    """The tags remembered by an earlier run into STORE (SPD-7: a restart read the whole library
+    again; Picard, beets and Plex keep theirs too). Only entries still trusted (META_STORE_AGE)
+    and well formed; anything else - a missing, old or broken file - is nothing. How many."""
+    path = Path(path) if path is not None else store_file()
+    try:
+        with open(path, "rb") as fh:
+            if fh.read(len(_STORE_MAGIC)) != _STORE_MAGIC:
+                return 0
+            got = marshal.load(fh)
+    except (OSError, EOFError, ValueError, TypeError):
+        return 0
+    if not isinstance(got, dict):
+        return 0
+    now, n = time.time(), 0
+    with _META_STORE_LOCK:
+        for k, v in got.items():
+            if (isinstance(k, tuple) and len(k) == 5 and isinstance(v, tuple) and len(v) == 2
+                    and isinstance(v[0], float) and 0 <= now - v[0] <= META_STORE_AGE and isinstance(v[1], bytes)):
+                store.setdefault(k, v)
+                n += 1
+    return n
+
+
+def save_store(store, path=None) -> bool:
+    """STORE kept for the next run (load_store), written whole and then put in place, so a run
+    stopped meanwhile leaves the last one. Never raises."""
+    path = Path(path) if path is not None else store_file()
+    with _META_STORE_LOCK:
+        snap = {k: v for k, v in store.items() if isinstance(v, tuple) and isinstance(v[1], bytes)}
+    tmp = path.with_name(path.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(tmp, "wb") as fh:
+            fh.write(_STORE_MAGIC)
+            marshal.dump(snap, fh)
+        os.replace(tmp, path)
+        return True
+    except (OSError, ValueError):
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return False
+
+
+READ_THREADS = 8                        # (files whose tags are read at once: read_many)
+_READ_POOL = None
+_READ_POOL_LOCK = threading.Lock()
+
+
+def _read_pool():
+    global _READ_POOL
+    with _READ_POOL_LOCK:
+        if _READ_POOL is None:
+            from concurrent.futures import ThreadPoolExecutor
+            _READ_POOL = ThreadPoolExecutor(READ_THREADS, thread_name_prefix="tagmender-tags")
+        return _READ_POOL
+
+
+def read_many(files) -> dict:
+    """{file: read_meta(file)} of FILES, in their order, READ_THREADS read at once (SPD-8: one at a
+    time, each a network round trip or several, as Picard reads files on a thread pool). The
+    remembered tags (meta_memo) are the caller's; the time spent is its "tags" stage."""
+    files = list(dict.fromkeys(files))
+    if len(files) < 4:
+        return {f: read_meta(f) for f in files}
+
+    here = contextvars.copy_context()           # (the caller's: its remembered tags)
+
+    def one(f):
+        return here.copy().run(_one_read, f)
+    with stagetimes.stage("tags"):
+        return dict(zip(files, _read_pool().map(one, files)))
+
+
+def _one_read(f):
+    stagetimes._CUR.set(None)                    # (a timer is one thread's: the caller's stage counts)
+    return read_meta(f)
 
 
 def _read_meta(path):
@@ -434,22 +523,96 @@ def _binary_text(key, value):
     return f"[binary data ({n} bytes)]"
 
 
+def _flac_comments(p):
+    """[(key lower-cased, [values])] of a FLAC file's Vorbis comment, read from its block headers
+    and that block alone - the pictures and padding skipped, never read (SPD-4: mutagen reads
+    every picture whole, 0.3-1 MB a track, 45 MB/s for many minutes for a library over a network
+    share). None when the file is not plainly a FLAC this reader knows (mutagen reads it then)."""
+    import struct
+    with open(p, "rb", buffering=0) as fh:
+        head = fh.read(10)
+        at = 0
+        if head[:3] == b"ID3" and len(head) == 10:      # (an ID3 tag before it: skipped, as mutagen does)
+            at = 10 + ((head[6] & 0x7F) << 21 | (head[7] & 0x7F) << 14 | (head[8] & 0x7F) << 7 | (head[9] & 0x7F))
+            if head[5] & 0x10:
+                at += 10
+            fh.seek(at)
+            head = fh.read(4)
+        if head[:4] != b"fLaC":
+            return None
+        fh.seek(at + 4)
+        comment = None
+        for _ in range(1024):
+            bh = fh.read(4)
+            if len(bh) < 4:
+                return None
+            last, kind, size = bh[0] & 0x80, bh[0] & 0x7F, int.from_bytes(bh[1:4], "big")
+            if kind == 4:
+                if comment is not None:
+                    return None                          # (two comment blocks: mutagen's way)
+                comment = fh.read(size)
+                if len(comment) < size:
+                    return None
+            elif kind == 127:
+                return None
+            else:
+                fh.seek(size, 1)
+            if last:
+                break
+        else:
+            return None
+    if comment is None:
+        return []
+    try:
+        n = struct.unpack_from("<I", comment, 0)[0]
+        i = 4 + n
+        count = struct.unpack_from("<I", comment, i)[0]
+        i += 4
+        out = {}
+        for _ in range(count):
+            n = struct.unpack_from("<I", comment, i)[0]
+            i += 4
+            raw = comment[i:i + n]
+            if len(raw) < n:
+                return None
+            i += n
+            k, eq, v = raw.partition(b"=")
+            if not eq:
+                return None                              # (a broken comment: mutagen decides)
+            key = k.decode("ascii").lower()
+            if not key or any(c < " " or c > "}" or c == "=" for c in key):
+                return None
+            out.setdefault(key, []).append(v.decode("utf-8", "replace"))
+    except (struct.error, UnicodeDecodeError):
+        return None
+    return list(out.items())
+
+
 def _read_file_meta(path):
     p = Path(path)
     meta = {"filename": [p.name], "folder": [p.parent.name], "path": [str(p)],
             "format": [p.suffix.lower().lstrip(".")]}
-    try:
-        f = mutagen.File(p)
-    except Exception:
-        f = None
-    if f is None:
-        return meta
-    meta["format"].append(type(f).__name__.lower())
-    tags = getattr(f, "tags", None) or {}
-    try:
-        items = list(tags.items())
-    except Exception:
-        items = []
+    items = None
+    if meta["format"][0] == "flac":
+        try:
+            items = _flac_comments(p)
+        except OSError:
+            items = None
+    if items is not None:
+        meta["format"].append("flac")
+    else:
+        try:
+            f = mutagen.File(p)
+        except Exception:
+            f = None
+        if f is None:
+            return meta
+        meta["format"].append(type(f).__name__.lower())
+        tags = getattr(f, "tags", None) or {}
+        try:
+            items = list(tags.items())
+        except Exception:
+            items = []
     for k, v in items:
         key = str(k)
         vals = v if isinstance(v, list) else [v]

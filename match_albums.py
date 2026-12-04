@@ -2064,6 +2064,28 @@ def deluxe_named(album_name, name) -> bool:
     return _deluxe_pattern(album_name).fullmatch(name) is not None
 
 
+_DELUXE_NAMES = {}
+_DELUXE_NAMES_LOCK = threading.Lock()
+
+
+def _deluxe_names(parent) -> list:
+    """The names in folder PARENT holding "deluxe", sorted: listed once while the folder is
+    unchanged (its modification time), not once for each album in it (SPD-5: 5000 albums side by
+    side were 5000 listings of 5000 names over a network share)."""
+    key = str(parent)
+    stamp = os.stat(parent).st_mtime_ns
+    with _DELUXE_NAMES_LOCK:
+        got = _DELUXE_NAMES.get(key)
+    if got is not None and got[0] == stamp:
+        return got[1]
+    names = sorted(n for n in os.listdir(parent) if "deluxe" in n.casefold())
+    with _DELUXE_NAMES_LOCK:
+        if len(_DELUXE_NAMES) > 4096:
+            _DELUXE_NAMES.clear()
+        _DELUXE_NAMES[key] = (stamp, names)
+    return names
+
+
 def deluxe_sibling(album_dir):
     """The sibling folder holding the rest of this album, or None: "<this folder's name>
     (Deluxe Edition)", whose files have the same album artist and the same track total
@@ -2072,10 +2094,11 @@ def deluxe_sibling(album_dir):
     The Heretics: tracks 1-10 here, 11 and 12 in the deluxe folder)."""
     album_dir = Path(album_dir)
     try:
-        # (the name first: a stat for each sibling is slow in a large folder, once per album there)
-        sib = next((d for d in (album_dir.parent / n for n in sorted(
-            n for n in os.listdir(album_dir.parent) if deluxe_named(album_dir.name, n)))
-            if d != album_dir and d.is_dir()), None)
+        # (the name first: a stat for each sibling is slow in a large folder, once per album there;
+        # the folder's deluxe names read once while it is unchanged - SPD-5)
+        sib = next((d for d in (album_dir.parent / n for n in _deluxe_names(album_dir.parent)
+                                if deluxe_named(album_dir.name, n))
+                    if d != album_dir and d.is_dir()), None)
     except OSError:
         return None
     if sib is None:

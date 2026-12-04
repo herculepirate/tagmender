@@ -659,7 +659,7 @@ def noted_set_order(box, files) -> dict:
     order = ma.noted_set_discs(box, list(found))
     if not order:
         return {}
-    metas = {f: ex.read_meta(f) for fs in found.values() for f in fs}
+    metas = ex.read_many(f for fs in found.values() for f in fs)
     return order if noted_set(box, found, metas) else {}
 
 
@@ -2225,7 +2225,7 @@ def _group_unit(eng, path: Path, found: dict, sc: "_Scan", keys_out=None) -> lis
     # inside an album's folder belongs to that album (a bonus disc filed inside it, as
     # match_albums._owners has it) only when both are tagged as that same album -
     # otherwise it is an album of its own
-    metas = {f: ex.read_meta(f) for fs in found.values() for f in fs}      # (each file opened once)
+    metas = ex.read_many(f for fs in found.values() for f in fs)           # (each file opened once)
     # (a version folder, "2.0/" beside "5.0/", too: the set's folder names the release)
     sets = {}
 
@@ -8931,8 +8931,20 @@ def _once_each(groups) -> list:
 
 
 def group_key(folder, files) -> str:
-    """One album of a folder, as List first names it: its folder and its files."""
-    return "|".join([os.path.realpath(str(folder))] + sorted(os.path.realpath(str(f)) for f in files))
+    """One album of a folder, as List first names it: its folder and its files. Each folder's
+    real path is found once, a file's own only when it is a link (SPD-6: realpath of every file
+    asked each part of its path again - 7 round trips a file over a network share)."""
+    parents = {}
+
+    def real(f):
+        f = str(f)
+        if os.path.islink(f):
+            return os.path.realpath(f)
+        head, tail = os.path.split(f)
+        if head not in parents:
+            parents[head] = os.path.realpath(head)
+        return os.path.join(parents[head], tail)
+    return "|".join([os.path.realpath(str(folder))] + sorted(real(f) for f in files))
 
 
 LOOKUP_FAILED = "could not be looked up: internal error (see log)"

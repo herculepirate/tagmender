@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.9.27
+
+**Long lists: finding the albums of a whole library** (SPD-4 to SPD-8)
+- A FLAC's tags are read from its tag block alone, its pictures skipped: 6.7 KB read a track instead of 2.1 MB (measured on 360 of your files; the same tags as before on 1,353 compared).
+- The tags read are kept between runs: an unchanged file is not opened again after a restart (for a working day, as within a run).
+- The files' tags are read eight at once.
+- A large folder's deluxe-edition names are listed once, not once for each album in it; each folder's real path is found once, not each file's.
+
 ## 0.9.26
 
 **LST-1: Cancel stops finding the albums**

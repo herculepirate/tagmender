@@ -236,6 +236,7 @@ LOOK_UP = (("profile", N_("Profile's sources")), ("musicbrainz_only", N_("MusicB
 # unchanged file is not opened again to find the albums. Handed to the engine explicitly (its
 # work runs on worker threads, where a context variable starts empty).
 META_STORE: dict = {}
+ex.load_store(META_STORE)                       # (SPD-7: what an earlier run read)
 
 
 def _takes_cancel(fn) -> bool:
@@ -1614,8 +1615,11 @@ class Overview(QWidget):
 
         def work(w):
             import engine
-            return listing(engine.Engine(prof), path, within=within or None, meta=META_STORE, on_album=w.partial.emit,
-                           cancel=lambda: w.cancelled)
+            try:
+                return listing(engine.Engine(prof), path, within=within or None, meta=META_STORE,
+                               on_album=w.partial.emit, cancel=lambda: w.cancelled)
+            finally:
+                ex.save_store(META_STORE)                    # (SPD-7: kept for the next run)
 
         def failed(msg):
             self.end_listing_rows()
@@ -2282,6 +2286,7 @@ class Overview(QWidget):
             finally:
                 for b in more.close():                      # (added, never started: looked up after)
                     untaken.extend(b[3].close())
+                ex.save_store(META_STORE)                    # (SPD-7: kept for the next run)
         self.looking = {k: (name, mode) for name, ks in groups.items() for k in ks}
         # LKQ-1: an album queued with these sources (dropped while a folder was read, say) and
         # looked up now is no longer queued - else, its result in, its row said Waiting… and the

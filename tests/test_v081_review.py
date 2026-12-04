@@ -152,7 +152,7 @@ class MetaStoreBounds(unittest.TestCase):
         def read(path):
             return {"album": [next(albums)]}
         store = {}
-        with mock.patch.object(ex, "_read_meta", read), mock.patch.object(ex.time, "monotonic", lambda: now[0]):
+        with mock.patch.object(ex, "_read_meta", read), mock.patch.object(ex.time, "time", lambda: now[0]):
             with ex.meta_memo(store, True):
                 self.assertEqual(ex.read_meta(f)["album"], ["Before"])
             now[0] += ex.META_STORE_AGE - 1                 # (same size, mtime and ctime: kept)

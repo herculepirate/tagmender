@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.9.23
+
+**An album unticked while it waits is not applied; moe. is filed in moe**
+- An album you untick after pressing Apply, while its row says "Waiting…", is now passed over: nothing of it is written and its row stays as it was (APL-3). Until now Apply went through every album it was given.
+- An artist whose name ends with a full stop ("moe.") is filed in the library's existing folder ("moe"), not a new "moe_" beside it: "moe_" is how a Windows-compatible folder name ends with a full stop, and it now counts as that same name (NAM-7).
+- Discogs' "Moe." no longer replaces MusicBrainz's "moe." (the band's own styling): an artist's name that differs only in capitals keeps the spelling it has, whichever database is preferred (Discogs only aside), so the artist is spelt and filed one way (NAM-16). Titles are unchanged. The same change is in Discogs Enrichment.
+
 ## 0.9.22
 
 **A live show no database lists keeps its own tags**

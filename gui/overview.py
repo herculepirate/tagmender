@@ -42,7 +42,7 @@ def run_report(plan, res):
 
 
 # what an album that changed nothing ended as: a job of only these has nothing to undo
-NOTHING_DONE = {"conflict", "failed", "cancelled", "unchanged"}
+NOTHING_DONE = {"conflict", "failed", "cancelled", "unchanged", "left_out"}
 
 
 def planned_files(albums) -> list:
@@ -3383,6 +3383,7 @@ class Overview(QWidget):
             def run(p):
                 o = next(at)
                 return executor.Executor(p, cancel=lambda: w.cancelled,
+                                         left_out=lambda i: PlanModel.left_out(order[o + i]),     # (APL-3)
                                          progress=lambda i, _n, what: w.partial.emit(("start", o + i, total, what)),
                                          file_progress=lambda i, j, n, f: w.partial.emit(("file", o + i, j, n, f)),
                                          album_done=lambda i, r: w.partial.emit(("album", o + i, r))).run()
@@ -3425,6 +3426,9 @@ class Overview(QWidget):
 
     def mark_applied(self, a, r):
         """Album A as Apply left it (r: the executor's result for it)."""
+        if r.get("status") == "left_out":                 # (APL-3: unticked while it waited: as it was)
+            self.states.pop(id(a), None)
+            return
         a["status"] = r.get("status") or a.get("status")
         if r.get("status") in ("failed", "conflict"):
             a["conflicts"] = [r.get("detail") or ""]
@@ -3538,6 +3542,7 @@ class Overview(QWidget):
             def run(p):
                 o = next(at)
                 return executor.Executor(p, cancel=lambda: w.cancelled,
+                                         left_out=lambda i: PlanModel.left_out(order[o + i]),     # (APL-3)
                                          progress=lambda i, _n, what: w.progress.emit(o + i, total, what),
                                          file_progress=lambda i, j, n, f: w.partial.emit(("file", o + i, j, n, f)),
                                          album_done=lambda i, r: w.partial.emit(("album", o + i, r))).run()
@@ -3813,7 +3818,7 @@ class Overview(QWidget):
         by = {a["album"]: a for a in res["albums"]}
         for a in self.plan["albums"]:
             r = by_index.get(id(a)) if by_index else by.get(a["source_dir"])
-            if r:
+            if r and r.get("status") != "left_out":       # (APL-3: unticked while it waited: as it was)
                 a["status"] = {"done": "done"}.get(r["status"], r["status"])
                 if r["status"] in ("failed", "conflict"):
                     a["conflicts"] = [r["detail"]]

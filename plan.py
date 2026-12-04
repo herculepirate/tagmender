@@ -1970,6 +1970,9 @@ def _loose_key(name: str, windows: bool = False) -> str:
     # (a Latin letter's diacritics left out, nothing else: "Kodō" and "Kodo", "Motörhead" and
     # "Motorhead" share; "ø", "ß", "æ" - letters of their own - and any other script's marks stay)
     k = unicodedata.normalize("NFC", _latin_marks_off(name)).translate(_QUOTES)
+    # (a closing "_" is the full stop Windows-compatible names cannot end a folder with: "moe."
+    # is filed as "moe_", the library's "moe" or "moe." is that folder; "R.E.M_" is "R.E.M.")
+    k = re.sub(r"(?<=\S)_$", ".", k)
     k = re.sub(r"\s*(?:&|\+|\b[Aa][Nn][Dd]\b)\s*", " & ", k)
     k = re.sub(r"(?<![^\W\d_])([^\W\d_]{2,})\.(?=\s|$)", r"\1", k)   # ("Mr." -> "Mr"; "A." stays)
     k = " ".join(re.sub(r"[,.]", " ", k).split())

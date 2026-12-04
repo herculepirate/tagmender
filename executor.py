@@ -1188,8 +1188,12 @@ def _put_back(data_from: Path, path: Path, owner_of=None):
 # executing
 # --------------------------------------------------------------------------
 class Executor:
-    def __init__(self, plan: dict, log=None, cancel=None, progress=None, file_progress=None, album_done=None):
+    def __init__(self, plan: dict, log=None, cancel=None, progress=None, file_progress=None, album_done=None,
+                 left_out=None):
         self.plan = plan
+        # (left_out(album index): True when you unticked that album after Apply began and before its
+        # turn - APL-3: it is passed over, nothing of it written)
+        self.left_out = left_out or (lambda _i: False)
         self.job = plan["job"]
         self.jd = job_dir(self.job)
         self.journal = Journal(self.jd)
@@ -1253,6 +1257,20 @@ class Executor:
                 self.journal.write(ev="cancelled", album=i)
                 counts["cancelled"] = counts.get("cancelled", 0) + len(albums) - i
                 break
+            try:
+                passed = bool(self.left_out(i))
+            except Exception:
+                passed = False
+            if passed:                                 # APL-3: unticked while it waited
+                self.journal.write(ev="left_out", album=i)
+                counts["left_out"] = counts.get("left_out", 0) + 1
+                self.results.append({"album": a["source_dir"], "index": i, "status": "left_out",
+                                     "label": "Left out", "detail": "unticked before its turn: nothing written"})
+                try:
+                    self.album_done(i, dict(self.results[-1]))
+                except Exception:
+                    self.log.exception("album_done for %s", a.get("source_dir"))
+                continue
             self.progress(i, len(albums), a["source_dir"])
             of = (a.get("split") or {}).get("of")
             try:

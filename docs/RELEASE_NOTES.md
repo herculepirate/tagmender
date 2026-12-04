@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.9.18
+
+**A large collection lists at once**
+- A folder whose sub-folders are numbered categories ("1.lossylosses", "2.extreme", "3.ambient" ...), each full of artists and albums, was read whole before its first album was listed - minutes of an empty list for a large collection. Its categories are now read in turn and each album listed as soon as its folder is read (PRF-3): a folder of 284 albums lists its first at once, all of them in 5 s instead of 24 s. Numbered disc folders of one set are still read together (DSC-10).
+
 ## 0.9.17
 
 **Every tag of an album whose pressing is not proven**

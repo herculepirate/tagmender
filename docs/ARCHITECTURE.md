@@ -89,7 +89,10 @@ State lives in XDG folders: `~/.config/tagmender` (profiles, rules, keys, settin
       side, an album and its deluxe folder. A folder is one piece with everything below it only
       when its name says box, volumes, twofer or disc range, when its core is one tagged album
       (an album below tagged alike would join it), or when it has no tracks and two or more
-      numbered sub-folders (a set by its release, DSC-10, not bounded). Each album comes out as
+      numbered sub-folders (a set by its release, DSC-10, not bounded) - unless audio lies deeper than
+      its sub-folders (a folder of numbered categories, "1.lossylosses/Artist/Album": no set of it
+      can hold that, so its sub-folders are read in turn; `_audio_below_kids` stops at the first -
+      never for a folder whose name says box, as DSC-20 sets hold parts deeper). Each album comes out as
       soon as nothing read later can come before it, exactly as the whole tree is grouped
       (`_albums_whole`, compared in the tests). List first shows each album as it comes
       (`Engine.listing(on_album=...)`); folders dropped together are read with only what can

@@ -1734,6 +1734,8 @@ class _Scan:
 #     set by its release needs every audio folder of P - not bounded: P is one piece).
 #   - 2 to 40 sub-folders each holding a rip log, with no tracks in P (DSC-14: a set by its discs'
 #     IDs, whatever the folders' names - "COCY 9329 unknown pleasures": P is one piece).
+#   - neither when audio lies deeper than P's sub-folders (a folder of numbered categories,
+#     "1.lossylosses/Artist/Album"): no set of P can hold it, and P's sub-folders are read in turn.
 # Every other sub-folder is a piece of its own, read the same way in turn; its albums are the
 # whole scan's, and come out as soon as no piece read later can hold an album before them.
 _CORE = "\0core"
@@ -1927,6 +1929,25 @@ def _one_release_units(eng, sc, d: Path, names) -> list:
 _CAT_SERIES = re.compile(r"([A-Za-z]{2,6})[ -]?\d{3,6}(?:\b|_)")
 
 
+def _audio_below_kids(d: Path, kids, sc: _Scan) -> bool:
+    """PRF-3: an audio file inside a sub-folder of one of D's sub-folders KIDS (two levels below D
+    or deeper), as the scan reads them (sc.read: its skipped folders left out). The walk stops at
+    the first one found - a folder of categories or artists is told at its first album."""
+    for c in kids:
+        top = os.path.join(d, c)
+        for dirpath, dirs, names in os.walk(top):
+            audio = sc.read(dirpath, dirs, names)
+            if audio and dirpath != top:
+                return True
+    return False
+
+
+def _no_set_of_kids(d: Path, kids, sc: _Scan) -> bool:
+    """PRF-3: no set of D's sub-folders can be formed - D's name says no box (DSC-20's noted set
+    may hold parts one level deeper) and audio lies deeper than its sub-folders (DSC-10, DSC-14)."""
+    return not says_box(d.name) and _audio_below_kids(d, kids, sc)
+
+
 def _rip_logged_kids(d: Path, kids) -> bool:
     """PRF-3 / DSC-14: 2 to SET_DISCID_MAX_DISCS sub-folders of D, all named by one catalogue
     series first ("COCY 9329 unknown pleasures" .. "COCY 9332 substance"), each holding a rip log
@@ -1957,9 +1978,13 @@ def _plan_folder(eng, path, sc, d: Path, got):
     kids = [c for c in dirs if not os.path.islink(os.path.join(d, c))]   # (a linked folder: never walked)
     if not kids or _name_blocks(d):
         return None
-    if not audio and sum(1 for c in kids if _LEAD_NUMBER.match(c)) >= 2:
+    # (PRF-3: a set by its release or its disc IDs needs every audio folder below D to be one of
+    # its sub-folders - release_set_shape, disc_id_set_shape - so audio deeper down, "1.lossy/
+    # Artist/Album" beside "2.extreme/...", rules both out: D's sub-folders are read in turn. Not
+    # when D's name says box: DSC-20's set its notes list may hold parts deeper, "Bonus/...")
+    if not audio and sum(1 for c in kids if _LEAD_NUMBER.match(c)) >= 2 and not _no_set_of_kids(d, kids, sc):
         return None                                  # (DSC-10 may join them: not bounded)
-    if not audio and _rip_logged_kids(d, kids):
+    if not audio and _rip_logged_kids(d, kids) and not _no_set_of_kids(d, kids, sc):
         return None                                  # (DSC-14 may join them by their disc IDs)
     up = {c: c for c in kids}
     up[_CORE] = _CORE

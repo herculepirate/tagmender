@@ -2288,6 +2288,17 @@ _DISC_HEAD = re.compile(r"[\(\[]?\s*(?:cd|disc|disk|dvd|lp|side|vol(?:ume)?|part
 
 
 # (a compilation's folder: "VA - Now 50" names no artist)
+def _others_credited(album_artist, track_artists) -> bool:
+    """VAR-2: the files' tracks are other artists' than the album artist - at least three of them,
+    on two thirds of the files or more, none naming the album artist ("Motörhead feat. X" is the
+    album artist's track): a compilation or tribute whose album artist is the artist it honours."""
+    who = mc.fold(album_artist)
+    if not who or len(track_artists) < 3:
+        return False
+    others = [a for a in track_artists if a and who not in mc.fold(a)]
+    return len(set(map(mc.fold, others))) >= 3 and len(others) * 3 >= len(track_artists) * 2
+
+
 _VARIOUS_HEAD = re.compile(r"v\.?\s*a\.?|various(?:\s+artists?)?", re.I)
 
 
@@ -2697,9 +2708,14 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False):
         "artist": set_artist(infos, album_folder) or top("artist") or artist_folder, "title": title,
         # QRY-5: the title the folder name gives, when it is not the album tag's (searched too)
         "folder_title": _folder_title_of(album_folder, title, set_artist(infos, album_folder) or top("artist") or artist_folder),
-        # VAR-1: the files' own track artists, in order, when the album artist is "Various"
+        # VAR-1: the files' own track artists, in order, when the album artist is "Various" - or
+        # VAR-2: when they are other artists than the album artist (a tribute or compilation tagged
+        # with the artist it honours: "All The Aces - Greek Motörbastards - A Tribute To Motörhead",
+        # album artist "Motörhead", its tracks by 1000 Mods, Stone Cold Dead, Kemerov ...)
         "track_artists": (list(dict.fromkeys(i.get("track_artist") for _p, i in infos if i.get("track_artist")))
-                          if _VARIOUS_HEAD.fullmatch((top("artist") or "").strip()) else []),
+                          if _VARIOUS_HEAD.fullmatch((top("artist") or "").strip())
+                          or _others_credited(top("artist") or "", [i.get("track_artist") or "" for _p, i in infos])
+                          else []),
         "year": year or None, "discs": n_discs,
         "dropped_formats": dropped_formats, "dropped_tracks": dropped_tracks,
         "tracks": [{"disc": i["disc_eff"], "disc_tag": i["disc"] or 0, "num": i["num"], "title": i["title"],
@@ -6597,6 +6613,13 @@ def discogs_search(http, album, cfg, dm):
     picked += [r for r in must[:3] if r not in picked]       # (a 2016 SACD among the 1971 LPs)
     picked += [r for r in coded[:RET_CODED_MAX] if all(p["id"] != r["id"] for p in picked)]   # (RET-1)
     picked += [r for r in results if r["id"] in by_track and all(p["id"] != r["id"] for p in picked)]   # (QRY-8)
+    # QRY-10: a result titled exactly as your album, whoever it is credited to, is always compared -
+    # a compilation is filed under "Various" whatever your files' album artist says, so the title
+    # ranking's artist part sank it below the artist's own albums of a shorter title (All The
+    # Aces - Greek Motörbastards - A Tribute To Motörhead, tagged "Motörhead": its five cassettes
+    # of "All The Aces" were compared, the tribute CD never)
+    whole = [r for r in results if mc.title_sim(album["title"], dm.split_discogs_title(r.get("title", ""))[1]) >= 0.95]
+    picked += [r for r in whole[:3] if all(p["id"] != r["id"] for p in picked)]
     for r in picked:
         if pre(r) < 0.5 and not album["barcodes"] and not album.get("catno_search") and r["id"] not in by_track:
             continue

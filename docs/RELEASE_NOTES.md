@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.9.21
+
+**A tribute album tagged with the artist it honours is found**
+- A compilation or tribute whose files name the honoured artist as album artist, its tracks by other artists, is matched by its track artists as a "Various" album is (VAR-2), and a Discogs release titled exactly as your album is always compared, whoever it is credited to (QRY-10). Motörhead - All The Aces - Greek Motörbastards - A Tribute To Motörhead was Unresolved against Motörhead's own "All The Aces"; it is the Greek tribute CD.
+
 ## 0.9.20
 
 **An album found while MusicBrainz is busy is tagged, not held**

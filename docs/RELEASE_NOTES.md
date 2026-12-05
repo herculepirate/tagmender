@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.9.36
+
+**Fixes from a review of 0.9.33-0.9.35**
+- MBW-2 writes a MusicBrainz release ID only when the release the album's tags come from is itself the album's original in your copy's format, with as many tracks as your files - never one release's tags with another's ID. It asks MusicBrainz nothing more for it (0.9.35 made up to 9 more requests an album), and applies only with Discogs preferred.
+- A busy MusicBrainz while a release group's pressings are fetched together no longer fails the album's search: they are asked for one by one, as before (SPD-14).
+- A catalogue-number search ends the searches only on a release of your album's artist - not on another artist's album of the same title (SPD-16).
+- A library reached through a link is compared by its real path when a changed album's folder is read again (SPD-17).
+
 ## 0.9.35
 
 **Albums tagged without a proven pressing open in Picard as albums** (MBW-2)

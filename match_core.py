@@ -5464,7 +5464,7 @@ def _full_fit_first(scored, cfg):
         code = str(s.get("code") or "")
         return bool(code) and code not in WEAK_BARCODES and not s.get("conflict") and \
             not (code == "catalogue number (OCR)" and not s.get("catno_on_copy"))
-    # DSC-21: ... unless your copy's own number is on the longer release and on none of those
+    # DSC-12: ... unless your copy's own number is on the longer release and on none of those
     # (Enigma - The Fall Of A Rebel Angel: "The Album" tagged 0602557093407, disc 1's own number of
     # the deluxe 2CD, Discogs 9338958, beside the 12-track standard CDs): its slots stand
     keep = not any(own_code(f) for f in full)
@@ -8439,6 +8439,33 @@ def mb_release_tracks(release: dict) -> int:
     return sum(int(m.get("track-count") or 0) for m in (release or {}).get("media") or ())
 
 
+def _original_of_listing(doc, kind: str, n_files: int):
+    """(the original in what your copy was made from, the releases that fit, their date key) of
+    a release group's listing DOC (a browse of its releases with their media) - ORG-1's choice:
+    the earliest official (or status-less) release with N_FILES tracks (0: any) in that format,
+    else the earliest of them; (None, [], key) when none fits."""
+    def when(r):
+        d = str(r.get("date") or "")
+        return ((d + "-99-99")[:10] if d else "9999-99-99", r["id"])
+    fit = [r for r in (doc or {}).get("releases") or ()
+           if r.get("id") and (not n_files or mb_release_tracks(r) == n_files)
+           and str(r.get("status") or "Official") in ("Official", "")]
+    if not fit:
+        return None, [], when
+    for words in MB_KIND_FORMATS.get(kind or "", ()):
+        mine = sorted((r for r in fit if mb_format_is(r, words)), key=when)
+        if mine:
+            return mine[0], fit, when
+    return sorted(fit, key=when)[0], fit, when
+
+
+def original_in_listing(doc, kind: str, n_files: int) -> str:
+    """MBW-2: the ID of the original in what your copy was made from in a release group's
+    listing DOC (_original_of_listing), "" when none fits."""
+    base, _fit, _when = _original_of_listing(doc, kind, n_files)
+    return str((base or {}).get("id") or "")
+
+
 def original_mb_release(http, mb_release_id: str, kind: str, n_files: int) -> dict:
     """ORG-1, MusicBrainz preferred: the album's original release in what your copy was made from
     - of the release group of MB_RELEASE_ID, the earliest official release (or one with no status)
@@ -8455,22 +8482,9 @@ def original_mb_release(http, mb_release_id: str, kind: str, n_files: int) -> di
     if not group:
         return {}
     doc = http.get_json(f"{_MB_WS}/release?release-group={group}&inc=media&limit=100&fmt=json", "mb") or {}
-    fit = [r for r in doc.get("releases") or ()
-           if r.get("id") and (not n_files or mb_release_tracks(r) == n_files)
-           and str(r.get("status") or "Official") in ("Official", "")]
-    if not fit:
+    base, fit, when = _original_of_listing(doc, kind, n_files)
+    if not base:
         return {}
-
-    def when(r):
-        d = str(r.get("date") or "")
-        return ((d + "-99-99")[:10] if d else "9999-99-99", r["id"])
-    base = None
-    for words in MB_KIND_FORMATS.get(kind or "", ()):
-        mine = sorted((r for r in fit if mb_format_is(r, words)), key=when)
-        if mine:
-            base = mine[0]
-            break
-    base = base or sorted(fit, key=when)[0]
     full = http.get_json(f"{_MB_WS}/release/{base['id']}?inc=url-rels&fmt=json", "mb") or {}
     discogs = ""
     for r in full.get("relations") or ():

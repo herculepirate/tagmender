@@ -2208,6 +2208,7 @@ def _albums_of_keys(eng, path, keys, skip=()) -> list[Group]:
     keys = {k for k in keys if k}
     folders = sorted({k.split("|", 1)[0] for k in keys})
     root = os.path.abspath(Path(path).expanduser())
+    real_root = os.path.realpath(root)             # (keys hold real paths: group_key)
     if keys and not Path(root).is_file():
         groups = list(_albums_iter(eng, path, skip, within=folders))
         have = {group_key(g.folder, g.files) for g in groups}
@@ -2220,7 +2221,7 @@ def _albums_of_keys(eng, path, keys, skip=()) -> list[Group]:
         # sibling folders joined or parted: DSC-10) - never PATH itself
         near = sorted({os.path.dirname(f) for k in keys - have for f in [k.split("|", 1)[0]]
                        if os.path.isdir(f)} - set(folders))
-        near = [d for d in near if d.startswith(root + os.sep)]
+        near = [d for d in near if os.path.realpath(d).startswith(real_root + os.sep)]
         if near:
             for g in _albums_iter(eng, path, skip, within=near):
                 if group_key(g.folder, g.files) not in have:
@@ -5243,7 +5244,6 @@ class Engine:
         dgid = best.get("discogs_id") or (best["id"] if best["source"] == "discogs" else "")
         tags_mb = tags_dg = None
         mb_down = None
-        mbw_pick = False
         if album_wide and not mbid and dgid and self.use_mb:
             # MBW-1 (PRF-1 (C)'s mirror): an unproven album Discogs found, with no MusicBrainz release
             # of your pressing: the album's MusicBrainz release in what your copy was made from gives
@@ -5251,7 +5251,6 @@ class Engine:
             # release of the group has the same ones - never its pressing's (_album_only drops them)
             try:
                 mbid = self._album_mb_pick(out, album, len(files), dgid)
-                mbw_pick = bool(mbid)
             except ma.ProviderUnavailable as exc:
                 self._note_mb_down(exc)
                 mbid = ""
@@ -5649,22 +5648,25 @@ class Engine:
                     merged[k] = v
             targets.append({k: (v if isinstance(v, list) else [v]) for k, v in merged.items()})
             prov.update(where)
-        if album_wide and mbid and tags_mb and not mb_original and self._preferred() != "musicbrainz":
-            # MBW-2: an unproven album's MusicBrainz release ID is its group's original in what your
-            # copy was made from (ORG-1's; MBW-1's pick is one already), written by _album_only,
-            # the album marked unproven (Partial): with recording IDs and no release ID, Picard
-            # loads every file as a standalone recording, and saving it there writes
-            # "[standalone recordings]" as its album (user, 2026-12-05: moe. - This is Not, We Are)
-            # (the original not found - MusicBrainz busy, OUT-1 - is no reason to write the release
-            # scored, which may be one pressing: no release ID then, as before)
-            original = mbid if mbw_pick else ""
-            if not mbw_pick:
+        if album_wide and mbid and tags_mb and not mb_original and self._preferred() == "discogs":
+            # MBW-2: an unproven album, Discogs preferred, whose tags are from MusicBrainz release MBID
+            # is written with MBID's release ID when MBID is its group's original in what your copy
+            # was made from (ORG-1's choice, in the group's listing mb_search read: no request more)
+            # - one release's tags and ID, never two; any other release, or the listing not read
+            # (MusicBrainz busy), no release ID, as before. The album stays marked unproven
+            # (Partial). With recording IDs and no release ID, Picard loads every file as a
+            # standalone recording, and saving it there writes "[standalone recordings]" as its
+            # album (user, 2026-12-05: moe. - This is Not, We Are)
+            group = next((str(x) for t in targets for x in t.get("musicbrainz_releasegroupid") or () if x), "")
+            original = ""
+            if group:
                 try:
-                    original = str((mc.original_mb_release(self.http, mbid, _copy_made_from(album), len(files))
-                                    or {}).get("id") or "")
+                    listing = self.http.get_json(f"https://musicbrainz.org/ws/2/release?release-group={group}"
+                                                 "&inc=media+labels&limit=100&fmt=json", "mb") or {}
+                    original = mc.original_in_listing(listing, _copy_made_from(album), len(files))
                 except Exception as exc:
-                    self.log.info("the MusicBrainz original of %s: %s", mbid, exc)
-            if original:
+                    self.log.info("the MusicBrainz original of group %s: %s", group, exc)
+            if original and original == mbid:
                 for t in targets:
                     t["~mbw_original"] = [original]
         if mb_original and tags_mb:

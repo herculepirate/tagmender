@@ -357,10 +357,8 @@ class TAG3_Engine(te.Base):
         self.assertEqual(p.tier, "album_only", (p.why, p.notes))
         self.assertEqual(set(p.restore), set(files))
         ch = self.changes(e, p)
-        # (MBW-2, 2026-12-05: the album's MusicBrainz original - here Y, its group's only release -
-        # is written as its release ID, so Picard loads it as an album; never as the pressing)
-        self.assertEqual({tuple(t.get("~mbw_original") or ()) for t in p.targets}, {(y,)})
-        self.assertEqual(ch.get("musicbrainz_albumid", "kept"), "kept", "the original's ID: as it is")
+        # (no database preferred: MBW-2, Discogs preferred only, writes no original's ID)
+        self.assertIsNone(ch.get("musicbrainz_albumid", "kept"), "TagMender's own ID of the losing pressing goes")
         self.assertEqual(ch.get("label"), ["PDU"], "the label as it was before TagMender's job")
         self.assertIsNone(ch.get("releasecountry", "kept"))
 

@@ -5966,8 +5966,10 @@ def browse_group_details(http, rg, listing, ids):
     url = f"https://musicbrainz.org/ws/2/release?release-group={rg}&inc={MB_DETAIL_INC}&limit=100&fmt=json"
     try:
         return _browse_pages(http, url, need)
-    except (sqlite3.Error, TypeError, ValueError, AttributeError):
-        return 0                       # (only a shortcut: the lookups are asked as before)
+    except (sqlite3.Error, TypeError, ValueError, AttributeError, ProviderUnavailable):
+        # (only a shortcut: a page MusicBrainz did not give - busy, cut short - leaves the
+        # lookups to be asked one by one, as before)
+        return 0
 
 
 def _browse_pages(http, url, need):
@@ -5992,6 +5994,14 @@ def _browse_pages(http, url, need):
         if not rels or not need or offset >= int(data.get("release-count") or 0):
             break
     return kept
+
+
+def _mb_hit_artist_agrees(album, r) -> bool:
+    """SPD-16: a search hit credited to your album's artist (a bare catalogue number's hit by
+    another artist with your title - "Greatest Hits" - ends no search)."""
+    credit = "".join(f"{(c or {}).get('name') or ''}{(c or {}).get('joinphrase') or ''}"
+                     for c in r.get("artist-credit") or ())
+    return bool(credit) and mc.artist_sim(album.get("artist") or "", credit) >= 0.85
 
 
 def mb_search(http, album, cfg):
@@ -6074,7 +6084,7 @@ def mb_search(http, album, cfg):
         # follow would only find what is already there (Picard asks once)
         if query not in skip_wide and (query in narrow or query in wide or query.startswith(("barcode:", "asin:"))) \
                 and any(_mb_hit_tracks(r) == n_files and mc.title_sim(album["title"], r.get("title") or "") > 0.85
-                        for r in (data or {}).get("releases") or ()):
+                        and _mb_hit_artist_agrees(album, r) for r in (data or {}).get("releases") or ()):
             break
     if catnos and not coded_found:
         # QRY-6: your catalogue numbers found nothing as written: their other spellings, with the

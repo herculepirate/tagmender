@@ -321,11 +321,11 @@ class Review_JapanesePressingAgainstASureMusicBrainzPick(unittest.TestCase):
                   tracks=[{"disc": 1, "title": f"T{i}", "secs": s + (6 if i < 3 else 0)} for i, s in enumerate(LENS)])
         eu = cand(source="discogs", id="3002", country="Europe", barcodes={UK_BARCODE}, catnos={"lnt1001"})
         dg = run(a, jp, eu)
-        self.assertNotEqual(dg["status"], "auto")
+        # (LEN-4: 3 of 5 lengths 6 s off, every title agreeing - Discogs's pick, held or not)
         self.assertEqual(str(dg["best"]["cand"]["id"]), "3001")
         out = mc.combine(mb, dg)
         self.assertEqual(out["status"], "review", out.get("why"))
-        self.assertTrue(any("against your folder name" in w for w in out["why"]), out["why"])
+        self.assertTrue(any("folder name" in w for w in out["why"]), out["why"])
 
     def test_TOC2_no_dispute_when_the_folder_says_nothing_against_musicbrainz(self):
         # control: no country in the folder name - MusicBrainz's sure pick stands
@@ -358,7 +358,8 @@ class Review_FolderFitDisputeIsNarrow(unittest.TestCase):
             else:
                 dg = run(a, cand(source="discogs", id="3001", country="Japan", barcodes={JP_BARCODE}),
                          cand(source="discogs", id="3003", country="Japan", barcodes={ean("498800000400")}))
-            self.assertNotEqual(dg["status"], "auto")
+            if kind != "lengths off":          # (LEN-4: 6 s off, every title agreeing - not held)
+                self.assertNotEqual(dg["status"], "auto")
             out.append(mc.combine(mb, dg))
         return out
 

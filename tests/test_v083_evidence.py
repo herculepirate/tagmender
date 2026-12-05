@@ -36,7 +36,7 @@ class TaggerCatalogueNumber(unittest.TestCase):
         self.assertEqual(r["best"]["code"], "catalogue number")       # (TagMender's own, or no IDs)
 
     def test_it_excuses_no_lengths_silences_no_folder_year_backs_no_bootleg(self):
-        for a, c in ((album(tracks=tracks(230.0, 335.0, 440.0), tags_by_tagger=True, **self.T),
+        for a, c in ((album(tracks=tracks(260.0, 365.0, 470.0), tags_by_tagger=True, **self.T),   # (60 s off: LEN-4)
                       cand(id="b", catnos={"cm1234"})),
                      (album(pressing_year=2005, tags_by_tagger=True, **self.T),
                       cand(id="b", year=1998, catnos={"cm1234"})),

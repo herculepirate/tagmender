@@ -1991,7 +1991,8 @@ class PressingEvidence(unittest.TestCase):
 
     def test_lengths_excused_when_a_code_or_vinyl_points_to_the_release(self):
         odd = [{"disc": 1, "title": f"T{i}", "secs": s} for i, s in enumerate((230, 340, 380))]
-        r = self.pick(album(), cand(tracks=odd))
+        # (untitled files: the lengths are all there is - LEN-4 needs every title agreeing)
+        r = self.pick(album(tracks=[dict(t, title="") for t in album()["tracks"]]), cand(tracks=odd))
         self.assertEqual(r["status"], "review")
         r = self.pick(album(catnos={"nb12342"}), cand(tracks=odd, catnos={"nb12342"}))
         self.assertEqual(r["status"], "auto", r["why"])
@@ -2645,8 +2646,9 @@ class RealWorldCases(unittest.TestCase):
         wrong = [200, 305, 410, 150, 260 + 40, 340 + 55, 220 + 30, 190]       # 5 of 8 agree
         c = cand(catnos={"abc123"}, tracks=[{"disc": 1, "title": "t", "secs": float(s)} for s in wrong])
         self.assertEqual(mc.classify([mc.score_candidate(a, c, CFG)], CFG)["status"], "auto")
-        # ...but the same length errors WITHOUT a matching code still need review
-        a2 = album(tracks=a["tracks"])
+        # ...but the same length errors WITHOUT a matching code, on untitled files, still need
+        # review (titled files whose every title agrees: LEN-4)
+        a2 = album(tracks=[dict(t, title="") for t in a["tracks"]])
         c2 = cand(tracks=c["tracks"])
         self.assertEqual(mc.classify([mc.score_candidate(a2, c2, CFG)], CFG)["status"], "review")
         # ...and (the rule above) when the catalogue number points to the release, even lengths
@@ -2968,8 +2970,9 @@ class RealWorldCases(unittest.TestCase):
         self.assertEqual([round(x) for x in sleeps if x >= 40], [40] * 6)   # 5 between attempts, 1 before the next
         self.assertGreaterEqual(opens[-1][1] - tried[-1][1], 40.0)      # and before the next request
 
-    def test_mb_delay_recovers_after_five_successes_but_never_below_its_base(self):
-        # (SPD-1: after 5 answers in a row, not 20 - a run crawled at 3 s a request for hours)
+    def test_mb_delay_eases_with_every_answer_but_never_below_its_base(self):
+        # (SPD-13: a little each answer, not after 5 in a row - with a fifth of requests 503 whatever
+        # the pace, 5 in a row seldom came and a run sat at 3 s a request for hours)
         import urllib.error
 
         def busy_first(url, n):
@@ -2982,16 +2985,25 @@ class RealWorldCases(unittest.TestCase):
         raised = cfg["mb_delay"]
         self.assertGreater(raised, 1.1)
         ok = lambda u, n: "{}"
-        self._http_run(ok, reqs[1:4], http=http)                   # 4 answers since the 503 (its retry was the first)
-        self.assertEqual(cfg["mb_delay"], raised)
-        self._http_run(ok, reqs[4:5], http=http)
-        self.assertLess(cfg["mb_delay"], raised)
+        self._http_run(ok, reqs[1:2], http=http)
+        self.assertLess(cfg["mb_delay"], raised)                   # one answer eases it already
         self._http_run(ok, reqs[20:], http=http)
         self.assertEqual(cfg["mb_delay"], 1.1)                     # back to its base, not under it
         low = dict(CFG, mb_delay=0.2)                              # (a configured value under 1 s)
         h2, _s, _o, _r = self._http_run(ok, reqs[:45], low)
         self.assertEqual(h2._mb_base, 1.0)
         self.assertEqual(low["mb_delay"], 0.2)                     # decay never lowers it past the base
+
+    def test_mb_503s_slow_the_pace_to_two_seconds_at_most(self):
+        # SPD-13: MusicBrainz shedding load answers 503 as often at 3 s as at 2: never slower than 2 s
+        import urllib.error
+
+        def always_busy(url, n):
+            raise urllib.error.HTTPError(url, 503, "busy", {}, None)
+        cfg = dict(CFG, mb_delay=1.1)
+        self._http_run(always_busy, [(f"https://musicbrainz.org/{i}", "mb") for i in range(3)], cfg)
+        self.assertEqual(cfg["mb_delay"], ma.MB_SLOWEST)
+        self.assertEqual(ma.MB_SLOWEST, 2.0)
 
     def test_credit_listing_composers_still_matches_performers(self):
         self.assertGreaterEqual(

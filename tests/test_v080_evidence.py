@@ -286,7 +286,8 @@ def tracks(*secs):
 class WeakEvidence(unittest.TestCase):
     def test_a_weak_barcode_never_excuses_wrong_track_lengths(self):
         eu = cand(id="eu", country="XE", barcodes={EU_BARCODE})
-        for secs in ((230.0, 335.0, 440.0), (260.0, 365.0, 470.0)):      # 30 s and 60 s off
+        # (60 s off on a 3:20 track: outrageous - LEN-4 lets 30 s off through on every title agreeing)
+        for secs in ((260.0, 365.0, 470.0), (140.0, 245.0, 350.0)):      # 60 s longer and shorter
             for a, ocr in ((album(tracks=tracks(*secs), note_barcodes=[EU_BARCODE]), NOTES),
                            (album(tracks=tracks(*secs), barcodes={EU_BARCODE}, tag_barcodes={EU_BARCODE},
                                   tag_release_mb={"eu"}, tags_by_tagger=True), "")):

@@ -1189,8 +1189,8 @@ class TrackMap(Base):
             for k in ("musicbrainz_recordingid", "isrc", "mixer", "producer"):
                 self.assertNotIn(k, t)
         self.assertIn("matched by titles; no recording IDs", " ".join(p.why))
-        # the running time far off: not the album
-        http = FakeHttp(mb=[mb_release("mb-a", lens=[10000, 20000, 38000, 48000, 50000])])
+        # a track's length outrageously off (LEN-4: more than half a minute and a quarter): not the album
+        http = FakeHttp(mb=[mb_release("mb-a", lens=[10000, 20000, 80000, 90000, 50000])])
         eng, p, _d = self.run_partial(http, review(MB_BEST), d=d)
         self.rejected(eng, p, "too few of the MusicBrainz release's track lengths agree")
 
@@ -1421,14 +1421,22 @@ class TrackMapGuards(Base):
         # (titles agree; one of the 4 mapped tracks has a length: too few to show anything)
         self.assertIn("track lengths agree", self.established(files, [10000, 0, 0, 0], titles=["T0", "T1", "T2", "T3"]))
 
-    def test_titles_mode_needs_five_tracks_and_half_the_lengths(self):
-        # every title, the running time the same, but 4 tracks only
+    def test_len4_lengths_hold_titled_tracks_only_when_outrageous(self):
+        # LEN-4: every title agreeing in order, no length far off: the lengths hold nothing,
+        # 4 tracks or 1 length in 5 agreeing alike
         files = [("T0", 10), ("T1", 20), ("T2", 30), ("T3", 40)]
-        self.assertIn("track lengths agree", self.established(files, [10000, 20000, 34000, 36000]))
-        # 5 tracks, the running time the same, but 1 length in 5 agrees
+        self.assertEqual(self.established(files, [10000, 20000, 34000, 36000]), "")
         files = [("T0", 10), ("T1", 20), ("T2", 30), ("T3", 40), ("T4", 50)]
-        self.assertIn("track lengths agree", self.established(files, [10000, 24000, 26000, 44000, 46000]))
+        self.assertEqual(self.established(files, [10000, 24000, 26000, 44000, 46000]), "")
         self.assertEqual(self.established(files, [10000, 20000, 34000, 36000, 50000]), "")
+        # under 80% agreeing, one track another recording (40 s listed 1:40) or the whole running
+        # time more than a tenth off: held
+        self.assertIn("track lengths agree", self.established(files, [10000, 20000, 34000, 100000, 46000]), "one")
+        self.assertIn("track lengths agree", self.established(files, [12000, 24000, 36000, 48000, 60000]), "total")
+        # titles that name nothing ("Track 1") prove nothing: the lengths decide
+        generic = [(f"Track {k + 1}", s) for k, (_t, s) in enumerate(files)]
+        self.assertIn("track lengths agree", self.established(
+            generic, [10000, 24000, 26000, 44000, 46000], titles=[f"Track {k + 1}" for k in range(5)]), "generic")
 
 
 class AlbumOnlyFields(Base):

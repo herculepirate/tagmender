@@ -7485,6 +7485,16 @@ class Engine:
                 # title yours in order
                 return dict(sc, mode="titles", notes=list(sc.get("notes") or []) + [
                     "the release lists too few track lengths to compare; every track's title agrees (FBK-6)"]), ""
+            if not weak and content and len(pairs) >= 3 and len(pairs) == nf <= nc and not self.cfg.get("lengths_required") \
+                    and _numbers_of(album.get("title")) == _numbers_of(cand.get("title")) \
+                    and _edition_of(album.get("title")) == _edition_of(cand.get("title")) \
+                    and 2 * sum(1 for i, _j in pairs if not _generic_title(files[i].get("title"))) > len(pairs) \
+                    and all(files[i].get("title") and mc.track_titles_agree(files[i]["title"], ct[j].get("title"))
+                            for i, j in pairs) \
+                    and not mc.lengths_wild((files[i]["secs"], ct[j].get("secs")) for i, j in pairs):
+                # LEN-4: every track's title agreeing in order, no length outrageous: lengths hold nothing
+                return dict(sc, mode="titles", notes=list(sc.get("notes") or []) + [
+                    "track lengths differ, but every track title agrees in order and none is far off (LEN-4)"]), ""
             return dict(sc, gate="tracks"), weak or f"too few of the {kind} release's track lengths agree"
         if weak:
             # FBK-1: the tracks prove the album the artist or title alone does not
@@ -10210,8 +10220,7 @@ def _lcs(a, b, eq) -> list:
     return out
 
 
-_GENERIC_TITLE = re.compile(r"(?i)^\s*(?:track|untitled|intro|outro|interlude|bonus(?: track)?|hidden(?: track)?|"
-                            r"movement|part|side|piece|no\.?|song)?\s*[\divxlc.\-:]*\s*$")
+_GENERIC_TITLE = mc.GENERIC_TITLE
 
 
 def _generic_title(title) -> bool:

@@ -93,6 +93,11 @@ def result_version():
 AUDIO_EXT = {".flac", ".mp3", ".m4a", ".mp4", ".ogg", ".opus", ".oga", ".wv",
              ".ape", ".wav", ".aif", ".aiff", ".dsf", ".dff", ".wma", ".mpc"}
 from version import VERSION as _VERSION  # noqa: E402
+# SPD-13: MusicBrainz's 503 slows the pace by a fifth each time, to MB_SLOWEST seconds a request at
+# most (its 503s came as often at 3 s as at 2: load shed on its side, not a pace too fast), and each
+# answer brings it back by MB_EASE toward mb_delay: settling where about one answer in seven is a 503
+MB_SLOWEST = 2.0
+MB_EASE = 0.97
 USER_AGENT = f"TagMender/{_VERSION} ( https://github.com/herculepirate/tagmender )"   # MusicBrainz asks for app/version ( contact )
 DEFAULT_PLUGIN_DIR = str(companions.discogs_dir())   # the built-in Discogs plugin (or $TAGMENDER_DISCOGS_PLUGIN)
 
@@ -5139,7 +5144,6 @@ class Http:
         self.max_age = None
         self.run_failures, self.run_ok, self.run_errors = Counter(), set(), {}
         self._mb_base = max(1.0, float(cfg.get("mb_delay") or 1.0))  # mb_delay recovers toward this
-        self._mb_ok = 0                                   # MusicBrainz answers in a row since the last 503
 
     def _health(self, host, error=None):
         """Record a live call's outcome: error=None for an answer, else what went wrong
@@ -5483,15 +5487,13 @@ class Http:
                 _PACE_LOG.note(limit, "ok", time.time() - asked)
                 if host not in self.ANSWER_CHECKED:
                     down.pop(host, None)
-                if host == "mb":                           # a calm spell: the 503 slow-down wears off
-                    # (SPD-1: after 5 answers in a row, not 20 - MusicBrainz's 503 is a moment's load
-                    # shedding; at /1.1 per 20 answers a run crawled at 3 s a request for hours)
-                    self._mb_ok = getattr(self, "_mb_ok", 0) + 1
-                    if self._mb_ok >= 5:
-                        self._mb_ok = 0
-                        base = getattr(self, "_mb_base", 1.0)
-                        if self.cfg["mb_delay"] > base:
-                            self.cfg["mb_delay"] = max(base, self.cfg["mb_delay"] / 1.25)
+                if host == "mb":                           # every answer wears the 503 slow-down off
+                    # (SPD-13: a little each answer, not after 5 in a row - with MusicBrainz shedding
+                    # a fifth of requests whatever the pace, 5 in a row seldom came and a run sat at
+                    # its slowest for hours: 20 requests a minute, a fifth of them still 503)
+                    base = getattr(self, "_mb_base", 1.0)
+                    if self.cfg["mb_delay"] > base:
+                        self.cfg["mb_delay"] = max(base, self.cfg["mb_delay"] * MB_EASE)
                 self._health(host)
                 self.db.execute("INSERT OR REPLACE INTO http_cache (url, body, ts) VALUES (?,?,?)",
                                 (key, body, time.time()))
@@ -5512,9 +5514,9 @@ class Http:
                     if host == "mb" and e.code == 503:
                         # MusicBrainz answers 503 when requests come too fast:
                         # slow down for the rest of the run, and retry soon.
-                        self.cfg["mb_delay"] = min(3.0, self.cfg["mb_delay"] * 1.2)
+                        self.cfg["mb_delay"] = min(max(MB_SLOWEST, getattr(self, "_mb_base", 1.0)),
+                                                   self.cfg["mb_delay"] * 1.2)
                         delay = self.cfg["mb_delay"]
-                        self._mb_ok = 0
                         pause = retry_after(e.headers) or 3 * (attempt + 1)
                     else:
                         pause = retry_after(e.headers) or 15 * (attempt + 1)

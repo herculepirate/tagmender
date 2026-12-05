@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.9.32
+
+**Track lengths no longer hold an album back unless they are far off** (LEN-4)
+- When every track title of your files is the release's, in order, and the artist and album title agree, track lengths that differ (a remaster's, a vinyl rip's, lengths typed wrong into the database) no longer hold the album for review or leave it tagged as its recordings only. Only lengths that are outrageous still do: a track off by more than half a minute and a quarter of its length (a live take, a radio edit), or the whole album's running time off by more than a tenth.
+- Titles that name nothing ("Track 01", "Intro"), an album title agreeing only in part (another edition) and the Extra careful setting still leave it to the lengths.
+
+**MusicBrainz no longer crawls at 3 s a request** (SPD-13)
+- MusicBrainz's "busy" answers slow TagMender down to 2 s a request at most, not 3, and each answer speeds it up again a little. Your log showed a fifth of requests busy whether TagMender asked every 2 or every 3 seconds, so the slower pace only made look-ups slower.
+
 ## 0.9.31
 
 **A copy missing tracks keeps its album** (PAR-1, PAR-2)

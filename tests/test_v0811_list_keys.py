@@ -94,7 +94,8 @@ class ListKeys(Base):
         albums[0]["status"] = "done"
         self.ov.model.refresh_rows()
         self.ov.clear_done()
-        self.assertEqual(self.ov.plan["albums"], albums[1:])
+        # (CLR-2: an Up to date album goes too)
+        self.assertEqual(self.ov.plan["albums"], [a for a in albums[1:] if a.get("status") != "unchanged"])
 
     def test_clear_done_with_all_done_and_no_plan_empties_the_list(self):
         self.all_applied()

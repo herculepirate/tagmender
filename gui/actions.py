@@ -59,7 +59,7 @@ COMMANDS = {
     "paste": (N_("&Paste"), QKeySequence.StandardKey.Paste, None, N_("Paste")),
     "select_all": (N_("Select A&ll"), QKeySequence.StandardKey.SelectAll, None, N_("Select all")),
     "clear_done": (N_("Clear Done Al&bums"), None, "circle-check",
-                   N_("Take every album marked Done out of the list; nothing on disk changes")),
+                   N_("Take every album Applied or Up to date out of the list; nothing on disk changes")),
     "remove_from_list": (N_("Remo&ve from List"), None, None,
                          N_("Take the selected albums out of the list (or press Delete); nothing on disk changes")),
     "copy_path": (N_("Copy Album Pat&h"), "Ctrl+Shift+C", None, N_("Copy the selected album's folder")),

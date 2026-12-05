@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.9.30
+
+**Clear Done takes Up to date albums out too** (CLR-2)
+- Clear Done (the toolbar button, Edit > Clear Done Albums) now takes out every album Up to date (nothing to write) as well as every album Applied. While a look-up or Apply runs, only those it no longer has in hand (CLR-1).
+
 ## 0.9.29
 
 **What MusicBrainz's requests did, in the log** (SPD-12)

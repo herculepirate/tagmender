@@ -43,6 +43,8 @@ def run_report(plan, res):
 
 # what an album that changed nothing ended as: a job of only these has nothing to undo
 NOTHING_DONE = {"conflict", "failed", "cancelled", "unchanged", "left_out"}
+# CLR-2: what Clear Done takes out of the list - Applied, and Up to date (nothing to write)
+CLEARED_AS_DONE = {"done", "unchanged"}
 
 
 def planned_files(albums) -> list:
@@ -663,7 +665,7 @@ class Overview(QWidget):
                     self.model.ticked):
             sig.connect(self.forget_applicable)
         for sig in (self.model.modelReset, self.model.rowsInserted, self.model.dataChanged):
-            sig.connect(lambda *_: self.clear_done_btn.setEnabled(any(a.get("status") == "done"
+            sig.connect(lambda *_: self.clear_done_btn.setEnabled(any(a.get("status") in CLEARED_AS_DONE
                                                                       for a in self.model.albums)))
         # (Your files made again in a turn of their own: a preview of thousands of albums shows
         # its list first)
@@ -1097,8 +1099,9 @@ class Overview(QWidget):
         self._take_out(self.chosen_to_remove())
 
     def clear_done(self):
-        """Take every album marked Done out of the list (their folders and files are not touched)."""
-        self._take_out([a for a in self.model.albums if a.get("status") == "done"])
+        """Take every album Applied or Up to date out of the list (CLR-2; their folders and files
+        are not touched)."""
+        self._take_out([a for a in self.model.albums if a.get("status") in CLEARED_AS_DONE])
 
     def _take_out(self, chosen):
         if not chosen:
@@ -1119,7 +1122,7 @@ class Overview(QWidget):
         if self.running:
             # CLR-1: while work runs, only albums it has done with (Done) come out: nothing it
             # still has in hand (Apply follows its albums themselves, the look-up its keys)
-            chosen = [a for a in chosen if a.get("status") == "done" and not self.album_busy(a)
+            chosen = [a for a in chosen if a.get("status") in CLEARED_AS_DONE and not self.album_busy(a)
                       and not any(a is b for b in self.applied_albums() if self.states.get(id(b)))]
             if not chosen:
                 return

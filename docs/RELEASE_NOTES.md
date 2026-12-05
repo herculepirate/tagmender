@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.9.33
+
+**Two CDs in one folder without disc numbers are tagged disc by disc** (DSC-21)
+- A folder holding both discs of an album, its files numbered from 1 on each disc and none with a disc number (Musica Nuda 2: "001.Ct.flac" Come Together from CD1 beside "001.WJw.flac" Why Judy Why from CD2), was held because which file is on which disc was not known. Now each file goes to the release's track of its own number whose title is its own - by its title tag, or, with no title, by its file name read as the title's initials ("WJw", "Ncsg" for "I Never Can Say Goodbye"). The last file of a number left over goes by its number, unless its title is on the other disc. The album is then decided as any other, and tagged with each file's disc.
+
 ## 0.9.32
 
 **Track lengths no longer hold an album back unless they are far off** (LEN-4)

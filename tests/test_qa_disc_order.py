@@ -107,14 +107,25 @@ class RepeatedNumbersAreNeverMatchedAlone(unittest.TestCase):
                 (2, "Without Honour", 229))]
         return files, rel
 
-    def test_review_with_the_reason(self):
+    def untitled(self):
+        # (DSC-21 places titled files on their discs by their titles: untitled and unnamed, nothing does)
         files, rel = self.tracks()
+        return [dict(f, title="") for f in files], rel
+
+    def test_titled_files_are_placed_by_their_titles(self):
+        files, rel = self.tracks()
+        r = mc.classify([mc.score_candidate(album(files), cand(rel), CFG)], CFG)
+        self.assertEqual(r["status"], "auto", r["why"])
+        self.assertEqual([t["title"] for t in r["best"]["cand"]["tracks"]], [f["title"] for f in files])
+
+    def test_review_with_the_reason(self):
+        files, rel = self.untitled()
         r = mc.classify([mc.score_candidate(album(files), cand(rel), CFG)], CFG)
         self.assertNotEqual(r["status"], "auto")
         self.assertTrue(any("share their track numbers" in w for w in r["why"]), r["why"])
 
     def test_a_catalogue_number_does_not_excuse_it(self):
-        files, rel = self.tracks()
+        files, rel = self.untitled()
         r = mc.classify([mc.score_candidate(album(files, catnos={"abc123"}), cand(rel, catnos={"abc123"}), CFG)],
                         CFG)
         self.assertNotEqual(r["status"], "auto")

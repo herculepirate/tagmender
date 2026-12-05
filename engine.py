@@ -7077,8 +7077,13 @@ class Engine:
                 sc, miss = self._established(album, ma.mb_candidate(rel), "MusicBrainz") if rel else (None, "")
                 if not rel:
                     notes.append("the MusicBrainz release could not be read")
-                elif miss:                                # (the same pressing: not this album on one side)
-                    return no("; ".join(notes + [miss]))
+                elif miss and not _twin_unchecked(album, ma.mb_candidate(rel), self.cfg):
+                    return no("; ".join(notes + [miss]))          # (the same pressing: not this album on one side)
+                elif miss:
+                    # PAR-2: its tracks only (no lengths to compare, a count of its own): no
+                    # word against the album the other database established - that side left out
+                    notes.append(f"the linked MusicBrainz release is left out: {miss} (PAR-2)")
+                    sc = None
             if rel and sc:
                 mb = self._partial_mb(rel, sc, album, n, notes, anchor.get("same"))
         mb_only = es["merge_mode"] == "mb_only"
@@ -7091,8 +7096,13 @@ class Engine:
                     else (None, "")
                 if not det:
                     notes.append("the Discogs release could not be read")
-                elif miss:
+                elif miss and (not mb or not _twin_unchecked(album, ma.discogs_candidate(det, self.dm), self.cfg)):
                     return no("; ".join(notes + [miss]))
+                elif miss:
+                    # PAR-2: as above - Discogs Japan's 27929607 lists no lengths, and one track
+                    # missing from the files refused the MusicBrainz release that fitted them
+                    notes.append(f"the linked Discogs release is left out: {miss} (PAR-2)")
+                    sc = None
             if det and sc:
                 dg = self._partial_discogs(det, sc, album, n, notes, need_album=not mb, out=out)
         # the album's release group and master, and the master MusicBrainz links that group to
@@ -7431,7 +7441,12 @@ class Engine:
             pairs = [(i, i) for i in range(nf)]
             frac = sc.get("dur_frac")
         else:
-            pairs = mc.track_map(album, sc.get("cand") or cand, c) if nf and nc and abs(nf - nc) <= 3 else []
+            # PAR-1: a copy lacking more than 3 of the release's tracks is still the album when
+            # every file is titled and is one of its tracks in order (below: every title agreeing),
+            # 4 files at least and half the release (Mr. Big - Live From The Living Room: 6 of 10)
+            lacking = nf < nc and nf >= max(4, (nc + 1) // 2) and all(f.get("title") for f in files)
+            pairs = mc.track_map(album, sc.get("cand") or cand, c) if nf and nc and (abs(nf - nc) <= 3 or lacking) \
+                else []
             if not pairs or len(pairs) < min(nf, nc):
                 # (a track of the shorter list in no pair, or in more than one way of lining
                 # the files up with the tracks)
@@ -8928,6 +8943,22 @@ def _once_each(groups) -> list:
             mine.append(q)
         out.append(mine)
     return out
+
+
+def _twin_unchecked(album, cand, cfg) -> bool:
+    """PAR-2: the release the other database links to the one established cannot speak against
+    the files: it lists no track lengths, and every file is titled and is one of its tracks in
+    order, by title (its artist and title the album's). One listing lengths that disagree, or
+    other tracks, still refuses the album (BTBAM - The Silent Circus)."""
+    files, ct = album.get("tracks") or [], cand.get("tracks") or []
+    if not files or not ct or any((t.get("secs") or 0) > 0 for t in ct) or not all(f.get("title") for f in files):
+        return False
+    if mc.artist_sim(album.get("artist") or "", cand.get("artist") or "") < cfg["auto_min_artist"] or \
+            mc.title_sim(album.get("title") or "", cand.get("title") or "") < cfg["auto_min_title"]:
+        return False
+    pairs = mc.track_map(album, cand, cfg)
+    return len(pairs) == len(files) and all(mc.track_titles_agree(files[i]["title"], ct[j].get("title"))
+                                            for i, j in pairs)
 
 
 def group_key(folder, files) -> str:

@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.9.31
+
+**A copy missing tracks keeps its album** (PAR-1, PAR-2)
+- An album whose files lack more than 3 of the release's tracks is still that album (Partial) when every file is titled and is one of its tracks in order, with 4 files at least and half the release at least. Before, it was tagged as its recordings only (Mr. Big - Live From The Living Room: 6 of the CD's 10).
+- When one database's release fits your files, the release the other database links to it no longer refuses the album when it simply lists no track lengths: it is left out, with a note. A linked release listing other tracks or other lengths still refuses it (Mr. Big - Next Time Around: its Japanese Discogs entries list no lengths, and one track missing from the files refused the MusicBrainz release that fitted).
+
 ## 0.9.30
 
 **Clear Done takes Up to date albums out too** (CLR-2)

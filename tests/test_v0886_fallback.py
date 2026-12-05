@@ -312,7 +312,10 @@ class FBK4_Recordings(Base):
         ch = [f["changes"] for f in plan["albums"][0]["files"]]
         self.assertEqual([c.get("tagmender") for c in ch], [["Partial"], ["Partial"], None])
         self.assertEqual(ch[2], {})                                   # (not identified: left as it is)
-        self.assertEqual(ch[0]["musicbrainz_recordingid"], ["r0"])
+        # (REC-10, 2026-12-05: no recording ID without a release ID - Picard would file the file
+        # as a standalone recording)
+        self.assertNotIn("musicbrainz_recordingid", ch[0])
+        self.assertEqual(ch[0]["title"], ["Rec 0"])
 
     def test_FBK4_acoustid_not_answering_stops_and_is_retried(self):
         out = {"status": "nomatch", "why": ["no candidates"], "best": None, "alts": [], "margin": None}

@@ -985,7 +985,8 @@ def _own_job_files(job):
             wrote = {r["field"]: (tuple(str(x) for x in r.get("before") or ()),
                                   tuple(str(x) for x in r.get("after") or ()))
                      for r in rows if r["field"] in REPLAN_FIELDS or pressing_field(r["field"])
-                     or credit_field(r["field"]) or r["field"] in ("tagmender", "tagmender_reason")}
+                     or credit_field(r["field"]) or r["field"] in ("tagmender", "tagmender_reason",
+                                                                    "musicbrainz_recordingid")}
             # REP-1: the file named a release before this job: an ID row whose value before is not
             # empty (whose, _own_index decides). Never inferred from a missing row: a job writes
             # none for an ID it left alone, held or not (a preserved empty field, a source left out)
@@ -1206,6 +1207,21 @@ def tagmender_credit_writes(paths) -> dict:
         if own:
             out[str(p)] = own
     return out
+
+
+def tagmender_left(path, field) -> tuple | None:
+    """REC-10: the value TagMender's own jobs left in FIELD of the file at PATH (as the job history
+    has it: _own_index), or None when no job of TagMender's wrote that field there."""
+    _own_index()
+    with _OWN_LOCK:
+        wrote = _OWN_INDEX[2] if len(_OWN_INDEX) > 2 else {}
+    hit = wrote.get(str(path)) or wrote.get(os.path.realpath(str(path)))
+    got = (hit[2] if hit else {}).get(field)
+    # (a job that kept the file's own value - below the replace threshold, preserved, locked -
+    # wrote nothing: its history row has the same value before and after, and the value is yours)
+    if not got or _same_values(got[0], got[1]):
+        return None
+    return tuple(got[1])
 
 
 def tagmender_pressing_writes(paths, title=False) -> dict:

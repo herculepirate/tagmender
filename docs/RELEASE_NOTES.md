@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.9.37
+
+**No file is left with a MusicBrainz recording ID and no release ID** (REC-10)
+- Picard moves such a file out of its album into "[standalone recordings]", and saving it there writes that as its album. TagMender no longer writes a recording ID without a release ID, whatever the route (an album it could not identify, one whose pressing is unproven, a release ID taken back), and on the next look-up it takes off the recording IDs its own earlier jobs left without one - also below the replace threshold. A recording ID you or another tagger wrote stays, as does one TagMender only kept; the AcoustID ID stays.
+
 ## 0.9.36
 
 **Fixes from a review of 0.9.33-0.9.35**

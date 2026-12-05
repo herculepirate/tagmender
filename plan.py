@@ -3080,6 +3080,35 @@ class Planner:
                                      "action": f"written under both names ({names_}), as the MusicBrainz "
                                                "tag mapping writes it"
                                                + (", leading zero dropped" if after_ != list(before[tot_]) else "")})
+            # REC-10: no file left with a MusicBrainz recording ID and no release ID - checked on
+            # what the file holds once written (after every step above: a release ID taken back
+            # too) - Picard moves such a file out of its album into its "[standalone recordings]",
+            # and saving it there writes that as its album (user, 2026-12-05). The recording ID
+            # this plan would write is not written; one TagMender's own job left there earlier is
+            # taken off (not under your field policy's preserve or lock); one you or another
+            # tagger wrote stays. The AcoustID ID stays.
+            import match_albums as _ma
+            rec_, alb_ = "musicbrainz_recordingid", "musicbrainz_albumid"
+
+            def _will(k_):
+                return _vals(changes[k_]) if k_ in changes else _vals(before.get(k_))
+            if _will(rec_) and not _will(alb_):
+                if rec_ in changes:
+                    del changes[rec_]
+                    rows = [r for r in rows if r.get("field") != rec_]
+                had_ = _vals(before.get(rec_))
+                left_ = None
+                if had_ and p.policy(rec_) not in ("preserve", "lock"):
+                    try:
+                        left_ = _ma.tagmender_left(f, rec_)
+                    except Exception:
+                        left_ = None
+                if left_ and _ma._same_values(had_, left_):
+                    changes[rec_] = None
+                    rows = [r for r in rows if r.get("field") != rec_]
+                    rows.append({"field": rec_, "before": had_, "after": [],
+                                 "action": "removed (TagMender's own recording ID without a release ID: "
+                                           "Picard would file it as a standalone recording, REC-10)"})
             as_is = tagio.fragmented(f)
             named = changes               # (named as its album's other files are, whatever it holds)
             if as_is:                     # (moved or copied with its album as it is, never written to)

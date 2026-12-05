@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.9.38
+
+**One TagMender mark per file** (MRK-1)
+- Marking an album Resolved, Partial or Unresolved removes the mark in any other letter case first. Before, an MP3 or M4A that an earlier Discogs Enrichment plugin had marked kept its lower-case "tagmender" beside TagMender's TAGMENDER, and the two could disagree (Resolved and Partial at once). The plugin (0.17.33) no longer writes the lower-case mark.
+
 ## 0.9.37
 
 **No file is left with a MusicBrainz recording ID and no release ID** (REC-10)

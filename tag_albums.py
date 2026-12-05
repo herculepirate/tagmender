@@ -206,9 +206,15 @@ def _write_tagmender(path, real, status, reason):
     if f is None:
         raise ValueError("not an audio file mutagen can write")
     reason = reasons.encode(reason) if status == "Unresolved" else ""
+    # (MRK-1: the mark in any other letter case goes - an earlier Picard plugin's lower-case
+    # TXXX:tagmender or ----:com.apple.iTunes:tagmender beside it would disagree with it)
+    marks = {TAGMENDER_TAG.lower(), TAGMENDER_REASON.lower()}
     if isinstance(f, MP4):
         if f.tags is None:
             f.add_tags()
+        for key in [k for k in f.tags.keys() if k.lower().startswith("----:com.apple.itunes:")
+                    and k[22:].lower() in marks]:
+            del f.tags[key]
         f.tags[f"----:com.apple.iTunes:{TAGMENDER_TAG}"] = [MP4FreeForm(status.encode())]
         key = f"----:com.apple.iTunes:{TAGMENDER_REASON}"
         if reason:
@@ -217,8 +223,8 @@ def _write_tagmender(path, real, status, reason):
             del f.tags[key]
     elif (f.tags is not None and isinstance(f.tags, ID3)) or real.suffix.lower() == ".mp3":
         def edit(t):
-            t.delall(f"TXXX:{TAGMENDER_TAG}")
-            t.delall(f"TXXX:{TAGMENDER_REASON}")
+            for key in [k for k in t.keys() if k.startswith("TXXX:") and k[5:].lower() in marks]:
+                del t[key]
             t.add(TXXX(encoding=3, desc=TAGMENDER_TAG, text=[status]))
             if reason:
                 t.add(TXXX(encoding=3, desc=TAGMENDER_REASON, text=[reason]))

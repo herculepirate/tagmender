@@ -100,7 +100,8 @@ class ChangedSinceListed(te.Base):
         key = e.listing(str(self.lib))["albums"][0]["key"]
         e.albums_in = lambda p, skip=(): self.fail("the stand-in was asked")
         got = engine._albums_of_keys(e, str(self.lib), {key.replace("01.flac", "09.flac")})
-        self.assertEqual(len(got), 2)
+        # (SPD-17: the changed album's folder read as it is now, the library's other album not)
+        self.assertEqual(len(got), 1)
 
 
 class TwoAlbumsOfOneFolder(te.Base):

@@ -5219,7 +5219,10 @@ class Http:
     # Seconds between requests to a host with its own limit (iTunes: about 20 a minute)
     # (mb and discogs have their own settings, mb_delay and discogs_delay; any other host: 1 s)
     HOST_DELAYS = {"itunes": 3.0, "itunes-upc": 3.0, "gnudb": 2.0, "deezer": 0.2, "deezer-upc": 0.2,
-                   "acoustid": 0.4, "wikipedia": 0.5, "ctdb": 1.0, "bandcamp": 1.0}
+                   "acoustid": 0.4, "wikipedia": 0.5, "ctdb": 1.0, "bandcamp": 1.0,
+                   # SPD-15: LRCLIB (no limit of its own) asked once a track: 1 s each was a 27-track
+                   # album's 27 s, more than its whole matching
+                   "lrclib": 0.25}
     # Hosts that are one service under two names: their requests are spaced as one
     SAME_LIMIT = {"itunes-upc": "itunes", "deezer-upc": "deezer"}
     # Hosts that can answer with a refusal (gnudb: an address it does not accept): a reply
@@ -5916,6 +5919,81 @@ def title_words(title, most=4) -> list:
     return sorted(ws, key=len, reverse=True)[:most] if len(ws) >= 2 else []
 
 
+# SPD-14: the releases of one release group fetched together - MusicBrainz's browse of a group's
+# releases with their tracklists gives each release exactly as its own lookup does (the same JSON,
+# URL relationships too), up to MB_BROWSE_TRACKS tracks a page; each is kept in the cache under its
+# lookup's address, so the lookups that follow are answered there. Done only when it takes fewer
+# requests than the lookups it replaces (Picard asks once for the album it loads; TagMender
+# compares the tracklists of many pressings, and asked for each on its own)
+MB_DETAIL_INC = "recordings+artist-credits+labels+url-rels"
+MB_BROWSE_TRACKS = 500
+MB_BROWSE_PAGES = 4
+
+
+def mb_detail_url(rid):
+    return f"https://musicbrainz.org/ws/2/release/{rid}?inc={MB_DETAIL_INC}&fmt=json"
+
+
+def _fresh_in_cache(http, url):
+    try:
+        row = http.db.execute("SELECT ts FROM http_cache WHERE url=?", (url,)).fetchone()
+    except Exception:
+        return False
+    max_age = getattr(http, "max_age", None)
+    return bool(row) and not (max_age and time.time() - float(row[0] or 0) > max_age)
+
+
+def browse_group_details(http, rg, listing, ids):
+    """SPD-14: the lookups of IDS (releases of group RG, as LISTING - its browse with media -
+    lists them) answered by browsing the group's releases with their tracklists, when that takes
+    fewer requests than asking for each not yet in the cache. Returns how many were kept."""
+    if not rg or not hasattr(http, "db"):
+        return 0
+    listed = (listing or {}).get("releases") or []
+    in_group = {v.get("id") for v in listed}
+    need = {i for i in ids if i in in_group and not _fresh_in_cache(http, mb_detail_url(i))}
+    count = int((listing or {}).get("release-count") or len(listed))
+    if len(need) < 2 or count > len(listed):
+        return 0                       # (more versions than one listing shows: pages unknown)
+    pages, tracks = 1, 0
+    for v in listed:
+        n = sum(int(m.get("track-count") or 0) for m in v.get("media") or ())
+        if tracks and tracks + n > MB_BROWSE_TRACKS:
+            pages, tracks = pages + 1, 0
+        tracks += n
+    if pages >= len(need) or pages > MB_BROWSE_PAGES:
+        return 0
+    url = f"https://musicbrainz.org/ws/2/release?release-group={rg}&inc={MB_DETAIL_INC}&limit=100&fmt=json"
+    try:
+        return _browse_pages(http, url, need)
+    except (sqlite3.Error, TypeError, ValueError, AttributeError):
+        return 0                       # (only a shortcut: the lookups are asked as before)
+
+
+def _browse_pages(http, url, need):
+    offset = kept = 0
+    for _ in range(MB_BROWSE_PAGES):
+        page = url + (f"&offset={offset}" if offset else "")
+        data = http.get_json(page, "mb") or {}
+        rels = data.get("releases") or []
+        now = time.time()
+        http.db.execute("DELETE FROM http_cache WHERE url=?", (page,))   # (kept release by release)
+        for r in rels:
+            key = mb_detail_url(r.get("id"))
+            # (a release only with its tracklists, as its lookup has them)
+            whole = bool(r.get("media")) and all(isinstance(m.get("tracks"), list) for m in r["media"])
+            if r.get("id") and whole and not _fresh_in_cache(http, key):
+                http.db.execute("INSERT OR REPLACE INTO http_cache (url, body, ts) VALUES (?,?,?)",
+                                (key, json.dumps(r, ensure_ascii=False), now))
+                kept += 1
+        http.db.commit()
+        need -= {r.get("id") for r in rels}
+        offset += len(rels)
+        if not rels or not need or offset >= int(data.get("release-count") or 0):
+            break
+    return kept
+
+
 def mb_search(http, album, cfg):
     # Inside a quoted Lucene phrase only " and \ are special.
     title = mc.search_title(album["title"]).replace("\\", " ").replace('"', " ")
@@ -5990,6 +6068,13 @@ def mb_search(http, album, cfg):
         # of other releases do not end the search before the title is asked)
         if len(hits) >= 5 and any(_mb_hit_tracks(r) == n_files and mc.title_sim(album["title"], r.get("title") or "")
                                   > 0.6 for r in hits):
+            break
+        # SPD-16: your barcode or catalogue number found a release of your title and track count:
+        # its group's other pressings come with the group's listing, so the title searches that
+        # follow would only find what is already there (Picard asks once)
+        if query not in skip_wide and (query in narrow or query in wide or query.startswith(("barcode:", "asin:"))) \
+                and any(_mb_hit_tracks(r) == n_files and mc.title_sim(album["title"], r.get("title") or "") > 0.85
+                        for r in (data or {}).get("releases") or ()):
             break
     if catnos and not coded_found:
         # QRY-6: your catalogue numbers found nothing as written: their other spellings, with the
@@ -6109,10 +6194,14 @@ def mb_search(http, album, cfg):
             info["first-release-date"] = first
         groups.update({k: info for k, g in groups.items() if g["id"] == rg})
         groups.update({v["id"]: info for v in (data or {}).get("releases", []) if v.get("id")})
+    if rg:                                               # SPD-14: a group's pressings in one go
+        ids = [r["id"] for r in chosen]
+        browse_group_details(http, rg, data, ids)
+        if rg2_info:
+            browse_group_details(http, rg2_info.get("id"), data2, ids)
     out = []
     for r in chosen:
-        det = http.get_json(f"https://musicbrainz.org/ws/2/release/{r['id']}"
-                            f"?inc=recordings+artist-credits+labels+url-rels&fmt=json", "mb")
+        det = http.get_json(mb_detail_url(r["id"]), "mb")
         if det:
             if not det.get("release-group") and groups.get(det["id"]):
                 det = dict(det, **{"release-group": groups[det["id"]]})

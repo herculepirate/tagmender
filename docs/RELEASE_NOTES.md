@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.9.34
+
+**A look-up no longer reads your whole library after an Apply** (SPD-17)
+- Applying albums while a look-up ran renamed and moved their files; the look-up, no longer finding them as listed, read every album in your library root to look for them - 2,834 artists over a network share, about 3½ hours, with the look-up and the Apply waiting behind it and nothing on screen. It could never find them that way. Now only the folders of the albums being looked up are read (and the folder above one that changed); an album applied meanwhile is simply done.
+
+**Fewer MusicBrainz requests per album** (SPD-14, SPD-16)
+- The pressings of an album (its release group) are fetched together, up to 500 tracks a request, instead of one request each - when that takes fewer requests. MusicBrainz turns away about half of all requests when it is busy (its limit is shared by everyone), so each request saved is a wait saved.
+- When your barcode or catalogue number finds a release with your album's title and track count, the title searches after it are no longer made: the album's other pressings come with its release group.
+
+**Lyrics look-ups four times quicker** (SPD-15)
+- LRCLIB is asked every quarter second instead of every second: a 27-track album spent 27 s on lyrics, more than on its whole matching.
+
 ## 0.9.33
 
 **Two CDs in one folder without disc numbers are tagged disc by disc** (DSC-21)

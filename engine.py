@@ -2204,13 +2204,30 @@ def _albums_of_keys(eng, path, keys, skip=()) -> list[Group]:
     """PRF-4: the albums of a scan of PATH that a look-up of KEYS (group_key()s, as List first
     listed them) needs: those of the folders holding them only (albums_iter within), each read
     again now - nothing is taken from the listing, so a folder changed since is read as it is.
-    The whole scan when a key is not among them (an album gone or changed since it was listed)."""
+    A key not among them: only the folder above a changed album's, never the whole scan (SPD-17)."""
     keys = {k for k in keys if k}
     folders = sorted({k.split("|", 1)[0] for k in keys})
-    if keys and not Path(os.path.abspath(Path(path).expanduser())).is_file():
+    root = os.path.abspath(Path(path).expanduser())
+    if keys and not Path(root).is_file():
         groups = list(_albums_iter(eng, path, skip, within=folders))
-        if keys <= {group_key(g.folder, g.files) for g in groups}:
-            return groups
+        have = {group_key(g.folder, g.files) for g in groups}
+        # SPD-17: a key not among them is an album changed since it was listed - its folder,
+        # read above, holds what it is now (proposals) - or gone: applied beside the look-up
+        # (APL-1), its files renamed and moved, its folder no more. Neither is found by reading
+        # the whole of PATH (a key names its folder and files): that read the whole library
+        # root, 2,834 artists over a network share, hours with every look-up worker waiting
+        # behind it. Only the folder above a changed album's, still there, is read again (its
+        # sibling folders joined or parted: DSC-10) - never PATH itself
+        near = sorted({os.path.dirname(f) for k in keys - have for f in [k.split("|", 1)[0]]
+                       if os.path.isdir(f)} - set(folders))
+        near = [d for d in near if d.startswith(root + os.sep)]
+        if near:
+            for g in _albums_iter(eng, path, skip, within=near):
+                if group_key(g.folder, g.files) not in have:
+                    have.add(group_key(g.folder, g.files))
+                    groups.append(g)
+        return groups
+    # (no keys: a look-up of all PATH holds - its whole scan)
     # (the engine's own whole scan, never eng.albums_in: in plan_each that is the look-up's
     # stand-in, which reads through this function - a key not found asked it again and again,
     # "maximum recursion depth exceeded" one album at a time, a deadlock with several at once)

@@ -424,7 +424,10 @@ class LookUpReadsItsFolders(Base):
         track(Path(a["source_dir"]) / "03 Track 3.flac", album="An Innocent Man", albumartist="A Band",
               artist="A Band", title="Track 3", tracknumber=3)
         got = engine._albums_of_keys(self.e, self.lib, {a["key"]})
-        self.assertEqual([sig(g) for g in got], [sig(g) for g in self.e.albums_in(self.lib)])   # (the whole scan)
+        # (SPD-17: its folder read as it is now - never the whole scan of the library)
+        whole = [sig(g) for g in self.e.albums_in(self.lib)]
+        self.assertTrue(all(sig(g) in whole for g in got))
+        self.assertLess(len(got), len(whole))
         self.assertEqual(len(next(g for g in got if str(g.folder) == a["source_dir"]).files), 3)
 
     def test_proposals_see_the_same_albums_as_with_the_whole_scan(self):

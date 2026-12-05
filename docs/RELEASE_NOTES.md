@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.9.29
+
+**What MusicBrainz's requests did, in the log** (SPD-12)
+- Once a minute while MusicBrainz (or Discogs, or another site) is being asked, the log says how many requests started, how they were answered (ok, not found, busy 503/429, failed), the gap between starts and the slowest answer - so a slow look-up shows whether the database or TagMender's pacing held it back.
+
 ## 0.9.28
 
 **MusicBrainz at its full rate** (SPD-9 to SPD-11)

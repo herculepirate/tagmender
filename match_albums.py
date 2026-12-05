@@ -5029,6 +5029,40 @@ def retry_after(headers, now=None):
     return min(float(RETRY_AFTER_MAX), secs)
 
 
+class _PaceLog:
+    """SPD-12: what a host's requests did, written to the log once a minute while it is asked:
+    requests started, their answers (ok, not found, 503/429, network errors), the gap between
+    starts and the slowest answer - so a slow look-up shows whether the database or the pacing
+    held it back. Never a URL, never a token."""
+    EVERY = 60.0
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.by = {}
+
+    def note(self, host, what, secs=0.0, gap=0.0):
+        line = None
+        with self.lock:
+            now = time.time()
+            c = self.by.setdefault(host, {"since": now, "started": 0, "ok": 0, "not found": 0, "busy": 0,
+                                          "failed": 0, "slowest": 0.0, "gap": 0.0})
+            c[what] = c.get(what, 0) + 1
+            c["slowest"] = max(c["slowest"], secs)
+            c["gap"] = max(c["gap"], gap)
+            if now - c["since"] >= self.EVERY:
+                took = max(1.0, now - c["since"])
+                line = (f"pace {host}: {took:.0f} s: {c['started']} started ({c['started'] / took * 60:.0f}/min), "
+                        f"{c['ok']} ok, {c['not found']} not found, {c['busy']} busy (503/429), {c['failed']} failed; "
+                        f"gap between starts {c['gap']:.2f} s, slowest answer {c['slowest']:.1f} s")
+                del self.by[host]
+        if line:
+            import logging
+            logging.getLogger("tagmender.http").info(line)
+
+
+_PACE_LOG = _PaceLog()
+
+
 def _pace_file(limit) -> Path:
     return Path(os.environ.get("XDG_CACHE_HOME", "~/.cache")).expanduser() / "tagmender" / f"pace-{limit}"
 
@@ -5437,13 +5471,16 @@ class Http:
             if attempt:
                 self._check_stop(host)                   # (a clone whose look-up was given up)
             wait = self._reserve(limit, delay)
+            _PACE_LOG.note(limit, "started", gap=delay)
             if wait > 0:
                 with stagetimes.stage(stagetimes.provider_of(host) + " queue"):
                     self._pause(wait)
                 self._check_stop(host)
             try:
+                asked = time.time()
                 with open_kept(urllib.request.Request(url, headers=headers), timeout) as r:
                     body = r.read().decode("utf-8")
+                _PACE_LOG.note(limit, "ok", time.time() - asked)
                 if host not in self.ANSWER_CHECKED:
                     down.pop(host, None)
                 if host == "mb":                           # a calm spell: the 503 slow-down wears off
@@ -5461,6 +5498,7 @@ class Http:
                 self.db.commit()
                 return body
             except urllib.error.HTTPError as e:
+                _PACE_LOG.note(limit, "not found" if e.code == 404 else "busy" if e.code in (429, 503) else "failed")
                 if e.code == 404:
                     self._health(host)                     # an answer: there is no such thing
                     if host == "mb":
@@ -5499,6 +5537,7 @@ class Http:
                     self.host_failed(host)
                 raise
             except (urllib.error.URLError, TimeoutError) as e:
+                _PACE_LOG.note(limit, "failed")
                 last_err = f"{type(e).__name__}: {getattr(e, 'reason', '') or e}"
                 if attempt == attempts - 1:
                     break                                   # giving up: no sleep first

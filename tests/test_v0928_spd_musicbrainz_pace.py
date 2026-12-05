@@ -95,5 +95,22 @@ class SharedWithOtherProcesses(unittest.TestCase):
         self.assertLess(http(1.0)._reserve("discogs", 1.0), 0.1)
 
 
+class PaceLogged(unittest.TestCase):
+    """SPD-12: what MusicBrainz's requests did, in the log once a minute."""
+    def test_a_minute_summed_up(self):
+        p = ma._PaceLog()
+        with self.assertLogs("tagmender.http", "INFO") as got:
+            p.note("mb", "started", gap=1.2)
+            p.note("mb", "busy")
+            p.note("mb", "ok", 0.7)
+            p.by["mb"]["since"] -= 61
+            p.note("mb", "not found", 0.3)
+        line = got.output[-1]
+        for words in ("pace mb:", "1 started", "1 ok", "1 not found", "1 busy (503/429)",
+                      "gap between starts 1.20 s", "slowest answer 0.7 s"):
+            self.assertIn(words, line)
+        self.assertNotIn("http", line.split("pace", 1)[1])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

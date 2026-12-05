@@ -246,9 +246,10 @@ class TAG3_Engine(te.Base):
         e, p = self.ident(d, te.FakeHttp(mb=[_mb(OLD_MB)], dg=[_dg(904, barcode=PICK_BARCODE)]))
         self.assertEqual((p.status, p.tier, p.release_id), ("identified", "album_only", ""), p.why)
         for t in p.targets:
-            for k in ("discogs_release_id", "catalognumber", "label", "releasecountry", "barcode",
-                      "musicbrainz_albumid", "isrc"):
+            for k in ("discogs_release_id", "catalognumber", "label", "releasecountry", "barcode", "isrc"):
                 self.assertNotIn(k, t, k)
+            # (MBW-2, 2026-12-05: the MusicBrainz ID is the album's original's, never the pressing's)
+            self.assertEqual(t.get("musicbrainz_albumid"), t.get("~mbw_original"))
             self.assertNotIn("1991", "".join(t.get("date") or []), "the new pressing's date leaks not")
             self.assertFalse([k for k in t if k.startswith("~") and k not in engine.ALBUM_ONLY_HIDDEN])
         a = pl.build([p], e.profile)["albums"][0]
@@ -356,7 +357,10 @@ class TAG3_Engine(te.Base):
         self.assertEqual(p.tier, "album_only", (p.why, p.notes))
         self.assertEqual(set(p.restore), set(files))
         ch = self.changes(e, p)
-        self.assertIsNone(ch.get("musicbrainz_albumid", "kept"), "TagMender's own ID of the losing pressing goes")
+        # (MBW-2, 2026-12-05: the album's MusicBrainz original - here Y, its group's only release -
+        # is written as its release ID, so Picard loads it as an album; never as the pressing)
+        self.assertEqual({tuple(t.get("~mbw_original") or ()) for t in p.targets}, {(y,)})
+        self.assertEqual(ch.get("musicbrainz_albumid", "kept"), "kept", "the original's ID: as it is")
         self.assertEqual(ch.get("label"), ["PDU"], "the label as it was before TagMender's job")
         self.assertIsNone(ch.get("releasecountry", "kept"))
 

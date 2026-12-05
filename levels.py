@@ -173,6 +173,9 @@ def restrict(target: dict, profile, tier: str = "") -> dict:
         # (ORG-1: MusicBrainz preferred, the album's original release - engine._album_only marks it
         # "~mb_original" - is written as its musicbrainz_albumid, the album marked Partial)
         original = level(profile) != "basic" and bool(target.get("~mb_original"))
+        # (MBW-2: Discogs preferred, the MusicBrainz release ID of the album's original - engine
+        # marks it "~mbw_original" - so Picard loads the files as an album, not standalone recordings)
+        mbw = level(profile) != "basic" and bool(target.get("~mbw_original"))
         # (PRF-1: your copy's own barcode - engine marks it "~copy_barcode" - at any level above Basic)
         own_code = level(profile) != "basic" and bool(target.get("~copy_barcode"))
         # (PRF-4: what the pressings your copy's code is on all share - engine names them in
@@ -180,7 +183,8 @@ def restrict(target: dict, profile, tier: str = "") -> dict:
         shared = set(target.get("~shared_pressing") or ()) & set(SHARED_PRESSING_FIELDS) \
             if level(profile) != "basic" else set()
         target = {k: v for k, v in target.items() if k.startswith("~") or partial_field(k, profile)
-                  or (original and k in ORIGINAL_FIELDS) or (own_code and k == "barcode") or k in shared}
+                  or (original and k in ORIGINAL_FIELDS) or (mbw and k == "musicbrainz_albumid")
+                  or (own_code and k == "barcode") or k in shared}
         if target.get("~remove"):
             target["~remove"] = [x for x in target["~remove"] if partial_field(str(x), profile)]
     lf = profile.get("level_fields") or {}

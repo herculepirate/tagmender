@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.9.35
+
+**Albums tagged without a proven pressing open in Picard as albums** (MBW-2)
+- An album whose pressing your copy does not prove, Discogs preferred, was written with MusicBrainz recording IDs but no release ID. Picard loads such files one by one as "[standalone recordings]", and saving them there writes that as their album (moe. - This is Not, We Are; Live From Telefunken Soundstage). The MusicBrainz release ID of the album's original in your copy's format is now written too - as for an unproven album with MusicBrainz preferred - the album still marked unproven (DISCOGS_PRESSING=unproven, TAGMENDER=Partial), its pressing's barcode, catalogue number and date still left out.
+
+**A busy MusicBrainz no longer leaves an album "Recordings only"** (OUT-2)
+- When MusicBrainz or Discogs is busy while the tags of an album known but not its pressing are fetched, the album is held and looked up again later. Before, it fell to the web's tags or to its recordings only (Minco Eggersman - Unifony).
+
 ## 0.9.34
 
 **A look-up no longer reads your whole library after an Apply** (SPD-17)

@@ -4469,6 +4469,16 @@ class Engine:
                     ao.why = list(ao.why) + [words]
                     ao.notes = list(getattr(ao, "notes", None) or []) + [words]
                 return ao
+            except ma.ProviderUnavailable as exc:
+                # OUT-2: a database busy or down while the album's tags are fetched holds the album,
+                # looked up again later - never left to the weaker tiers below (Minco Eggersman -
+                # Unifony: MusicBrainz busy on its release, written as "Recordings only")
+                self.log.warning("album-only tags for %s: %s", g.folder, exc)
+                host = {"mb": "musicbrainz"}.get(exc.host, exc.host)
+                errors[host] = exc.kind
+                code = exc.kind if exc.kind == "rate_limited" else f"{host}_unavailable"
+                return planmod.Proposal(**base, status="unresolved", reason_codes=[code],
+                                        reason=f"identified, but the album's release could not be fetched: {exc}")
             except Exception as exc:
                 self.log.warning("album-only tags for %s: %s", g.folder, exc)
         alone = getattr(self, "_disc_alone", False)       # (one disc of a set: _per_disc)
@@ -5233,6 +5243,7 @@ class Engine:
         dgid = best.get("discogs_id") or (best["id"] if best["source"] == "discogs" else "")
         tags_mb = tags_dg = None
         mb_down = None
+        mbw_pick = False
         if album_wide and not mbid and dgid and self.use_mb:
             # MBW-1 (PRF-1 (C)'s mirror): an unproven album Discogs found, with no MusicBrainz release
             # of your pressing: the album's MusicBrainz release in what your copy was made from gives
@@ -5240,6 +5251,7 @@ class Engine:
             # release of the group has the same ones - never its pressing's (_album_only drops them)
             try:
                 mbid = self._album_mb_pick(out, album, len(files), dgid)
+                mbw_pick = bool(mbid)
             except ma.ProviderUnavailable as exc:
                 self._note_mb_down(exc)
                 mbid = ""
@@ -5637,6 +5649,24 @@ class Engine:
                     merged[k] = v
             targets.append({k: (v if isinstance(v, list) else [v]) for k, v in merged.items()})
             prov.update(where)
+        if album_wide and mbid and tags_mb and not mb_original and self._preferred() != "musicbrainz":
+            # MBW-2: an unproven album's MusicBrainz release ID is its group's original in what your
+            # copy was made from (ORG-1's; MBW-1's pick is one already), written by _album_only,
+            # the album marked unproven (Partial): with recording IDs and no release ID, Picard
+            # loads every file as a standalone recording, and saving it there writes
+            # "[standalone recordings]" as its album (user, 2026-12-05: moe. - This is Not, We Are)
+            # (the original not found - MusicBrainz busy, OUT-1 - is no reason to write the release
+            # scored, which may be one pressing: no release ID then, as before)
+            original = mbid if mbw_pick else ""
+            if not mbw_pick:
+                try:
+                    original = str((mc.original_mb_release(self.http, mbid, _copy_made_from(album), len(files))
+                                    or {}).get("id") or "")
+                except Exception as exc:
+                    self.log.info("the MusicBrainz original of %s: %s", mbid, exc)
+            if original:
+                for t in targets:
+                    t["~mbw_original"] = [original]
         if mb_original and tags_mb:
             # ORG-1: the release group's original - this release, once moved to it - is written as
             # the album's release (_album_only), and the credits of the group's other releases join
@@ -6029,9 +6059,12 @@ class Engine:
                 t["musicbrainz_albumid"] = list(t["~mb_original"])
                 targets.append(_with_copy_barcode(t, barcode))
                 continue
+            mbw = t.get("~mbw_original")
             t = mc.album_only_tags(t, tied, same_recordings, other_kind=bool(info.get("other_kind")),
                                    code_tie=bool(info.get("code_tie")),
                                    media_held=bool(info.get("media")))               # (MED-2)
+            if mbw:
+                t["musicbrainz_albumid"] = list(mbw)          # (MBW-2: the original's, Picard's album)
             # the year every tied pressing shares, else the album's first release: never the
             # day of one pressing
             # (and not the year of a pressing your scans contradict)
@@ -6098,7 +6131,8 @@ class Engine:
                 t["discogs_pressing"] = ["unproven"]
             targets.append(_with_copy_barcode({k: v for k, v in t.items()
                                                if (k in ALBUM_ONLY_HIDDEN if k.startswith("~")
-                                                   else levels.album_field(k) or k in shared)},
+                                                   else levels.album_field(k) or k in shared
+                                                   or (mbw and k == "musicbrainz_albumid"))},
                                               barcode))
         isrc_note = []
         p.targets = _drop_isrcs(targets, p.source_dir, isrc_note)
@@ -6117,6 +6151,9 @@ class Engine:
         p.why = list(p.why) + [f"pressing unknown ({doubt}): album tags only; "
                                "release IDs, catalogue number, barcode and every field of one pressing left empty"] \
             + isrc_note
+        if any(t.get("~mbw_original") for t in p.targets):
+            p.why.append("MusicBrainz release ID: the album's original in your copy's format, not your pressing "
+                         "(so Picard loads it as an album, not standalone recordings: MBW-2)")
         return p
 
     def _own_guess_withdrawn(self, p, out, album=None):
@@ -10426,7 +10463,7 @@ outage_notes = ma.outage_notes      # {host: note} for hosts whose every call fa
 _ORIGINAL_PRESSING = {"barcode", "catalognumber", "label", "releasecountry", "asin", "date", "media",
                       "script", "releasestatus", "musicbrainz_discid", "discogs_release_id", "discogs_uri",
                       "discogs_released", "discogs_year", "discogs_notes", "discogs_catalognumber"}
-ALBUM_ONLY_HIDDEN = {"~remove", "~mb_original", "~copy_media", "~copy_barcode", "~shared_pressing", "~multiartist", "~absolutetracknumber", "~totalalbumtracks", "~albumartists",
+ALBUM_ONLY_HIDDEN = {"~remove", "~mb_original", "~mbw_original", "~copy_media", "~copy_barcode", "~shared_pressing", "~multiartist", "~absolutetracknumber", "~totalalbumtracks", "~albumartists",
                      "~albumartist_credit",
                      "~albumartistcomment", "~artists", "~artistcomment", "~artists_sort", "~artists_comments",
                      "~artists_countries", "~recordingtitle", "~recordingcomment", "~length", "~video", "~datatrack",

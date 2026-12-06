@@ -80,12 +80,44 @@ class IDX1(IDXBase):
         (gid,) = self.build([("Six Pieces", [SIX])])
         eng = self.engine(t10.DiscHttp(mb=[self.mb(gid)]))
         p = eng.proposals(self.lib)[0]
-        self.assertEqual((p.status, p.release_id), ("identified", gid))
+        # (a file too many: another edition's, perhaps - the album, not its pressing: album level)
+        self.assertEqual((p.status, p.tier, p.release_id), ("identified", "album_only", ""))
+        self.assertTrue(p.guessed_pick)
+        self.assertFalse(any(t.get("musicbrainz_albumid") for t in p.targets))
         self.assertEqual(len(p.files), 7)
         last = dict(zip(p.files, p.targets))[next(f for f in p.files if f.endswith("Track 07.flac"))]
         self.assertEqual(last["tracknumber"], ["7"])
         self.assertEqual(last["album"], ["Six Pieces"])
         self.assertNotIn("musicbrainz_recordingid", last)
+
+    def tagged(self, folder, lens, album, artist, **extra):
+        for i, s in enumerate(lens):
+            flac(folder, f"{i + 1:02d}.flac", s, freq=300 + 20 * i, album=album, artist=artist, albumartist=artist,
+                 title=f"T{i}", track=str(i + 1), **extra)
+        return folder
+
+    def test_IDX1_never_takes_lengths_against_the_files_names(self):
+        # (another album's tags, the same six lengths: never identified as the indexed release)
+        self.tagged(self.lib / "Other Artist" / "Hidden Album", SIX, "Hidden Album", "Other Artist")
+        (gid,) = self.build([("Six Pieces", [SIX])])
+        p = self.engine(t10.DiscHttp(mb=[self.mb(gid)])).proposals(self.lib)[0]
+        self.assertNotEqual(p.release_id, gid)
+        self.assertFalse(any("IDX-1" in n for n in p.notes or ()))
+
+    def test_IDX1_never_over_a_release_the_files_name_the_index_lacks(self):
+        self.tagged(self.lib / "Stuff" / "rip", SIX, "", "", musicbrainz_albumid="ffffffff-0000-4000-8000-00000000abcd")
+        (gid,) = self.build([("Six Pieces", [SIX])])
+        p = self.engine(t10.DiscHttp(mb=[self.mb(gid)])).proposals(self.lib)[0]
+        self.assertNotEqual(p.release_id, gid)
+
+    def test_IDX1_a_pick_below_auto_is_never_proven(self):
+        import plan as pl
+        self.untagged(self.lib / "Stuff" / "unknown rip", SIX)
+        (gid,) = self.build([("Six Pieces", [SIX])])
+        p = self.engine(t10.DiscHttp(mb=[self.mb(gid)])).proposals(self.lib)[0]
+        if float(p.confidence or 0) < 90:
+            self.assertTrue(p.guessed_pick)
+            self.assertFalse(pl._proven(p))
 
     def test_IDX1_a_few_lengths_prove_nothing(self):
         # (three tracks: a bonus folder's - never identified by lengths alone)

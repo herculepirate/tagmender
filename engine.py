@@ -3441,12 +3441,22 @@ class Engine:
         n = len(h["audio_positions"])
         if not (h["covers"] or (n >= 3 and len(h["missing"]) <= max(1, n // INDEX_SET_MISSING))):
             return None
-        alts = [x["gid"] for x in hyps[1:] if x["covers"] == h["covers"] and len(x["missing"]) == len(h["missing"])][:5]
-        if prop.status == "identified" and len(parts) > 1 and n < len(discs):
-            return None
-        gid = next((x for x in [h["gid"]] + alts if x in named), h["gid"])
+        alike = [x["gid"] for x in hyps[1:] if x["covers"] == h["covers"] and len(x["missing"]) == len(h["missing"])]
+        alts = alike[:5]
+        # (the pressing the files name, wherever it ranks among those alike)
+        gid = next((x for x in [h["gid"]] + alike if x in named), h["gid"])
         if prop.status == "identified" and prop.tier == "album_only" and gid not in named:
             return None                                  # (album known; the files name no pressing of these)
+        if named and gid not in named and any(release_index.release_id_for_gid(conn, x) is None for x in named):
+            return None                                  # (the files name a release the index lacks: theirs)
+        if prop.status == "identified" and len(parts) > 1 and \
+                all(_disc_standalone(conn, ls) for ls in lengths):
+            return None                                  # (discs of their own releases, a twofer also holds)
+        if self._names_disagree(g, h):
+            self.log.info("%s: its lengths are '%s' (%s) but its tags and names say another album: not taken (IDX-1)",
+                          g.folder, h.get("title"), h["gid"])
+            return None
+        aligned = bool(h.get("aligned"))
         extras = {str(discs[i][1][al["extra"]]): ("first" if al["extra"] == 0 else "last")
                   for i, al in (h.get("aligned") or {}).items() if "extra" in al}
         by_dir = len({d for d, _fs in discs if d is not None}) == len(discs) and len(discs) > 1
@@ -3473,13 +3483,23 @@ class Engine:
             return None
         if extras:
             _ride_extras(got, extras)
+        floor = planmod._threshold(self.profile, "organize_min_confidence")
         if alts and gid == h["gid"]:
             got.notes = list(got.notes or []) + [
-                f"{len(alts) + 1} pressings hold these discs alike and nothing of your copy names one: written as "
+                f"{len(alike) + 1} pressings hold these discs alike and nothing of your copy names one: written as "
                 f"the closest, MusicBrainz release {gid}; the others: {', '.join(alts)}"]
             got.guessed_pick = True
-            floor = planmod._threshold(self.profile, "organize_min_confidence")
             got.confidence = min(float(got.confidence or 0), max(0.0, float(floor) - 0.1))
+        if float(got.confidence or 0) < float(planmod._threshold(self.profile, "auto_min_confidence")):
+            got.guessed_pick = True                      # (below auto: the closest, never a proof)
+        if aligned:
+            # (a file too many or a track missing: another edition's tracks, perhaps - the album is
+            # known, its pressing is not: album level, no pressing's IDs, never filed on it)
+            got.targets = [{k: v for k, v in t.items() if k not in mc.PRESSING_FIELDS} for t in got.targets or ()]
+            got.tier, got.release_id, got.guessed_pick = "album_only", "", True
+            got.confidence = min(float(got.confidence or 0), max(0.0, float(floor) - 0.1))
+            got.notes = list(got.notes or []) + [
+                "a disc matched with a file too many or a track missing: the album, not its pressing (IDX-1)"]
         note = (f"identified by its content: every disc's track lengths are those of '{h.get('title')}' in the "
                 f"release index, whatever its tags and names say (IDX-1)")
         got.notes = list(got.notes or []) + [note]
@@ -3488,6 +3508,30 @@ class Engine:
         got.content_proven = True                        # (DSC-12a asks no more of it: _disc_not_box)
         self.log.info("%s: %s", g.folder, note)
         return got
+
+    @staticmethod
+    def _names_disagree(g: Group, h) -> bool:
+        """IDX-1: the files' album and artist tags - their folder's name when they have none - say
+        another album than release H: the title unlike (< 0.6) and the artist other (a "Hidden
+        Album" by "Other Artist" of the same lengths). Nothing said: no disagreement."""
+        metas = [ex.read_meta(f) for f in list(g.files)[:3]]
+        album = next((_first(m, "album") for m in metas if _first(m, "album")), "")
+        artist = next((_first(m, "albumartist") or _first(m, "artist") for m in metas
+                       if _first(m, "albumartist") or _first(m, "artist")), "")
+        if not album:
+            # (no tags: the folder's name only where it names an album, "Artist - Title (1999)" -
+            # "Stuff", "unknown rip", "CD1" say nothing)
+            m = re.match(r"^\s*(?!(?:19|20)\d\d\s)(.+?)\s+-\s+(.+)$", Path(g.folder).name)
+            if not m:
+                return False
+            artist, album = artist or m.group(1), _bare_name(m.group(2))
+        title, who = str(h.get("title") or ""), str(h.get("artist") or "")
+        if not album or not title:
+            return False
+        if mc.title_sim(album, title) >= 0.6 or _title_fold(title) in _title_fold(album):
+            return False
+        return bool(artist and who) and mc.artist_sim(artist, who) < 0.6 and \
+            _title_fold(who) not in _title_fold(artist) and not _artist_folder(Path(g.folder).parent, who)
 
     # ---- DSC-10: sibling folders of one set, joined by its release ----------------------
     def _set_member(self, g: Group) -> list:

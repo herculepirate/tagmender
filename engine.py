@@ -1281,12 +1281,12 @@ def index_ties(parent) -> dict:
     for h in index_kid_sets(parent):
         if not _tying(h):
             continue
-        if h.get("artist") and _artist_folder(parent, str(h["artist"])):
-            continue                                     # (an artist's folder holds albums, not one set)
-        if not named_set and not _names_release(parent.name, str(h.get("title") or "")) and \
+        artist_folder = bool(h.get("artist")) and _artist_folder(parent, str(h["artist"]))
+        if (artist_folder or not (named_set or _names_release(parent.name, str(h.get("title") or "")))) and \
                 _kids_standalone(conn, h):
-            # (albums each a release of its own - "Original Album Series" holds them too - in a
-            # folder not named as that set, an inbox, a "Downloads": the albums they are)
+            # (albums each a release of its own - an "Original Album Series" holds them too - in an
+            # artist's folder or a folder not named as that set, an inbox: the albums they are. A
+            # box's discs that are no release of their own stay tied wherever they are)
             continue
         held = set(h["kids"])
         for k in held:

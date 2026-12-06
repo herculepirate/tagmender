@@ -176,6 +176,15 @@ Two queues: **identity** (index + MB link + cached fetch: milliseconds-seconds, 
 at once) and **pressing** (OCR of scans, low priority, in the OCR helper process outside Picard's
 interpreter). First tags appear marked unproven, the pressing replaces them when proven.
 
+### 3.6b Partial box sets, completed over time (owner, 2026-12-06)
+Discs 2 and 4 of a 5-disc box are tagged as discs 2/5 and 4/5 of that box (album = the box) and
+filed as one album into the box's own folder (Disc 02, Disc 04). Each disc found later - alone or
+with others, dropped anywhere - is identified as its disc of the same box and filed into that
+same folder, beside the others: no second folder, no "~xxxx" copy. Proof: every present disc is
+that release's by content (lengths aligned, disc ID, codes) and is not an album of its own; the
+number of discs missing does not matter. Measured by a two-phase benchmark case: file a subset,
+then drop the rest one by one and together, and check one folder, consistent tags, nothing held.
+
 ### 3.7b Speed, end to end (owner, 2026-12-06: tags are slow to arrive beyond the database waits)
 Targets, measured on every release (benchmark timing + a live run in TagMender and in Picard):
 album identified < 1 s from local data; first tags < 5 s; final tags (pressing proven) < 30 s;

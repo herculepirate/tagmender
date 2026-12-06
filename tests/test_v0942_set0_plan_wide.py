@@ -151,6 +151,24 @@ class PlanWide(unittest.TestCase):
                           (prop(d3, f3, status="unresolved"), entry(f3))])
         self.assertIn(0, got)
 
+    def test_SET0_numbered_disc_folders_with_one_missing(self):
+        # ("01" .. "35" with "25" missing: still one set's discs, a disc proven its own album or not)
+        d1, f1 = self.folder("Stuff", "01")
+        d3, f3 = self.folder("Stuff", "03")
+        got = self.split([(prop(d1, f1, rid="mb-own", album="Own"), entry(f1, "Own")),
+                          (prop(d3, f3, status="unresolved"), entry(f3))])
+        self.assertEqual(set(got), {0, 1})
+
+    def test_SET0_a_joined_set_never_leaves_an_unidentified_sibling(self):
+        top, _ = self.folder("2007 - The Box", n=0)
+        _d1, f1 = self.folder("2007 - The Box", "Alpha")
+        _d2, f2 = self.folder("2007 - The Box", "Beta")
+        d3, f3 = self.folder("2007 - The Box", "Gamma")
+        joined = prop(top, f1 + f2, rid="mb-pair", total=2)
+        joined.set_members = [object(), object()]
+        got = self.split([(joined, entry(f1 + f2, "Pair")), (prop(d3, f3, status="unresolved"), entry(f3))])
+        self.assertIn(0, got)
+
     def test_SET0_nothing_filed_nothing_split(self):
         d1, f1 = self.folder("Stuff", "CD1")
         d2, f2 = self.folder("Stuff", "CD2")

@@ -2022,10 +2022,20 @@ def _where_filed(entry) -> tuple[set, bool]:
             continue
         if fe.get("op") in ("copy", "move") and dst and str(dst) != src:
             d = Path(str(dst)).parent
-            roots.add(fnm.fold(str(d.parent if _DISC_NAME.match(d.name) else d)))
+            while d.parent != d and (_DISC_NAME.match(d.name) or _is_version_name(d.name)):
+                d = d.parent                             # (its disc and version folders are the album's)
+            roots.add(fnm.fold(str(d)))
         else:
             stays = True
     return roots, stays
+
+
+def _is_version_name(name) -> bool:
+    try:
+        import match_core as _mc
+        return bool(_mc.version_layout(name) or _mc.parse_version(name))
+    except Exception:                                    # noqa: BLE001
+        return False
 
 
 def _first_album_tag(prop) -> str:
@@ -2084,20 +2094,24 @@ def _sets_split(albums, proposals) -> dict:
         if a != b:
             up[a] = b
     proven = {i for i in range(n) if _proven(proposals[i])}
+    # (proven a disc of a release of more: placed by that release - MED-22c's layer, DSC-12's disc -
+    # whatever a disc folder beside it the plan could not identify is)
+    placed = {i for i in proven if _set_total(proposals[i]) >= 2}
 
-    def by_names(i, j):
-        # (one folder, names and tags are a prior: two albums each proven its own release are what
-        # they are - a set's bonus disc of another release, "The Stranger" tagged on both)
-        if not (i in proven and j in proven and _release_ids(proposals[i]) != _release_ids(proposals[j])):
+    def by_names(i, j, named=False):
+        # (one folder, names and tags are a prior: two albums each proven are what they are - a
+        # set's bonus disc of another release, "The Stranger" tagged on both; two rips of one record)
+        # (NAMED: the folders name the set themselves, "X (Disc 3)": no disc of another release is so)
+        if not (i in proven and j in proven) and (named or (i not in placed and j not in placed)):
             join(i, j)
-    def tie(ids):
+    def tie(ids, named=False):
         # (through one not proven, if any: two proven apart stay apart, each tied to the rest)
         if len(ids) < 2:
             return
         anchor = next((i for i in ids if i not in proven), ids[0])
         for k in ids:
             if k != anchor:
-                by_names(anchor, k)
+                by_names(anchor, k, named)
     live = [i for i in range(n) if not albums[i].get("split") and proposals[i].files]
     where = {i: _where_filed(albums[i]) for i in live}
     if not any(w[0] for w in where.values()):
@@ -2114,6 +2128,9 @@ def _sets_split(albums, proposals) -> dict:
         if len(kids) < 2:
             continue
         tie([kids[k][0] for k in kids if _engine.is_disc_dir(k)])     # (a parent's disc folders: one set's)
+        numbered = [k for k in kids if re.fullmatch(r"\d{1,3}", k.name)]
+        if len(numbered) >= 2 and len(numbered) == len(kids):
+            tie([kids[k][0] for k in numbered], named=True)          # ("01" .. "35", one missing: discs)
         titles = {}
         for k, ids in kids.items():
             t = _first_album_tag(proposals[ids[0]])
@@ -2137,7 +2154,7 @@ def _sets_split(albums, proposals) -> dict:
             if got:
                 stems.setdefault(fnm.fold(got[0]), []).append(ids[0])
         for ids in stems.values():
-            tie(ids)
+            tie(ids, named=True)
         # (an album identified as a release of more discs than it brings, whose other discs are a
         # folder beside it by their lengths - the release's, in the index: one set)
         for k, ids in kids.items():
@@ -2168,7 +2185,8 @@ def _sets_split(albums, proposals) -> dict:
     for g in groups.values():
         roots = set().union(*(where[i][0] for i in g))
         if len(g) < 2:
-            if len(roots) > 1:                          # (one album filed into two album folders)
+            if len(roots) > 1 and g[0] not in proven and proposals[g[0]].status == "identified":   # (one album filed into two album folders: DSC-11's,
+                # _one_home's and MED-22c's own checks have a proven one)
                 out[g[0]] = (f"one album, which the naming would file into {len(roots)} album folders: "
                              "never split")
             continue
@@ -2177,17 +2195,23 @@ def _sets_split(albums, proposals) -> dict:
                 out[i] = (f"one set with {len(g) - 1} other album(s) of this plan beside it (by its folders' "
                           "discs, names or tags): filed together or not at all")
     # (some discs only of a release of more, filed out while music inside its own folder stays)
+    # (an album joined of sibling folders - SET-1, DSC-10 - leaving a sibling the plan could not
+    # identify: one of the set's, perhaps; the set is not proven whole)
     for i in live:
-        if i in out or not where[i][0] or not _brings_fewer(proposals[i]):
+        fewer = _brings_fewer(proposals[i])
+        joined = len(getattr(proposals[i], "set_members", None) or ()) >= 2
+        if i in out or not where[i][0] or not (fewer or joined):
             continue
         src = Path(proposals[i].source_dir)
         for j in live:
             if j == i or where[j][0] or not where[j][1]:
                 continue
+            if not fewer and proposals[j].status == "identified" and tier_of(proposals[j]) != "partial":
+                continue
             sj = Path(proposals[j].source_dir)
             if src in sj.parents:                       # (a folder of its own tree left behind)
-                out[i] = (f"some discs only of a release of {_set_total(proposals[i])}, its folder holding music that "
-                          f"stays ('{sj.name}'): the set is not proven whole")
+                out[i] = (f"one release's discs, its folder holding music that stays ('{sj.name}'): the set is "
+                          "not proven whole")
                 break
     return out
 

@@ -55,6 +55,32 @@ def notify(win, setting, title, body="") -> bool:
     return True
 
 
+# OUT-3: the reason codes of an album held because a database was busy or not answering
+BUSY_CODES = frozenset({"musicbrainz_unavailable", "discogs_unavailable", "rate_limited"})
+_BUSY_KINDS = ("outage", "rate_limited", "invalid_response")
+_DATABASES = {"musicbrainz": "MusicBrainz", "mb": "MusicBrainz", "discogs": "Discogs"}
+
+
+def busy_held(album) -> list:
+    """OUT-3: an Unresolved album held only because MusicBrainz or Discogs was busy or not
+    answering when it was looked up (OUT-2: reason rate_limited or <site>_unavailable) - no
+    verdict on it: the names of the databases that did not answer ("MusicBrainz"), [] for any
+    other album. The web, or a clue site (AcoustID, CUETools), not answering is no hold: they
+    only add evidence (watcher._status_of)."""
+    a = album or {}
+    if a.get("status") != "unresolved":
+        return []
+    ident = a.get("identification") or {}
+    codes = a.get("reason_codes") or ident.get("reason_codes") or ()
+    if not any(c in BUSY_CODES for c in codes):
+        return []
+    names = [_DATABASES[k] for k, v in (ident.get("provider_errors") or {}).items()
+             if k in _DATABASES and v in _BUSY_KINDS]
+    names += [_DATABASES[c[:-len("_unavailable")]] for c in codes
+              if c in ("musicbrainz_unavailable", "discogs_unavailable")]
+    return list(dict.fromkeys(names))
+
+
 def label_for(album):
     """'Ignored' / 'Skipped' for excluded albums (never 'Unresolved'), else the status word."""
     st = album["status"]
@@ -62,6 +88,9 @@ def label_for(album):
         return STATUS[st][0], album["label"]
     sym, word = STATUS.get(st, ("·", st.title()))[:2]
     word = tr(word)
+    busy = busy_held(album) if st == "unresolved" else []
+    if busy:                                           # (OUT-3: no verdict - "Unresolved · MusicBrainz busy")
+        return sym, tr("{0} · {1} busy").format(word, " / ".join(busy))
     if st == planmod.LISTED and planmod.plain_pending(album):
         return sym, tr("{0} · Edited, not saved").format(word)       # (EDT-2: Save Tags writes it)
     # how far identification got, beside the status: an album whose pressing, or release, is not

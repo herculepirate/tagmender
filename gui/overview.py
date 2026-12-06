@@ -1070,6 +1070,9 @@ class Overview(QWidget):
     def apply_selected(self, chosen=None):
         """Apply only the selected albums: the others are left out of this Apply (not of the list)."""
         chosen = [a for a in (self.selected_albums() if chosen is None else chosen) if can_apply(a)]
+        if len(chosen) > 1:                                 # (OUT-3: one a busy database held: only by its own
+            from .common import busy_held                   # tick, or chosen alone)
+            chosen = [a for a in chosen if a.get(PlanModel.BUSY_OK) or not busy_held(a)]
         if not chosen:
             return
         ids = {id(a) for a in chosen}
@@ -1579,6 +1582,7 @@ class Overview(QWidget):
         self.forced = dict(forced or {})
         self.within = list(within or [])                     # (several folders dropped: only these)
         self.looked = {}                                     # (a new folder: nothing looked up yet)
+        self._busy_tried = set()                             # (OUT-3: nor asked again for a busy database)
         self.queue = {}                                      # (nor waiting to be)
         self.roots = {}
         self._early, self._provisional = {}, {}
@@ -2131,10 +2135,14 @@ class Overview(QWidget):
         chosen = albums if albums is not None else self.selected_albums()
         if not chosen or not self.path:
             return
+        if not queued:                                      # (OUT-3: asked by you: its retry is fresh again)
+            self.__dict__.setdefault("_busy_tried", set()).difference_update(self.album_key(a) for a in chosen)
         if self.running:
             if self.looking:                                # (another look-up: this one waits for it)
                 self.enqueue(mode, chosen, again)
             return
+        if not queued:
+            self._lookup_cancelled = False                  # (OUT-3: a Cancel before is not this look-up's)
         if self.plan is not None and self.plan.get("albums") is not self.model.albums:
             self.model.set_plan(self.plan)                  # (the rows are the plan's own: replaced in place)
         groups = {}                                         # profile name -> album keys, in the list's order
@@ -2544,6 +2552,108 @@ class Overview(QWidget):
             rec[k] = (plan, [c for a in found if self.album_key(a) == k for c in a.get("claims") or ()])
         return False
 
+    def busy_rows(self) -> list:
+        """OUT-3: the list's albums held because a database was busy (no verdict on them), once each."""
+        from .common import busy_held
+        seen, out = set(), []
+        for a in self.model.albums:
+            k = self.album_key(a)
+            if k not in seen and busy_held(a):
+                seen.add(k)
+                out.append(a)
+        return out
+
+    BUSY_RETRY_MS = 30000              # (OUT-3: a busy database given a moment before it is asked again)
+
+    def note_busy_modes(self, albums, mode):
+        """OUT-3: the sources each album a busy database held was looked up with - asked again with
+        the same ones, never with whatever the Sources box shows by then."""
+        from .common import busy_held
+        modes = self.__dict__.setdefault("_busy_mode", {})
+        for a in albums:
+            if busy_held(a):
+                modes[self.album_key(a)] = mode or "profile"
+
+    def work_ended_busy(self):
+        """OUT-3: work ended (a look-up and its queue, a Preview, an Apply): after Cancel, the
+        albums a busy database held are not asked again unasked; else those not asked again yet
+        are, after BUSY_RETRY_MS."""
+        if self.cancel_taken():
+            return
+        tried = self.__dict__.setdefault("_busy_tried", set())
+        n = sum(1 for a in self.busy_rows() if self.album_key(a) not in tried)
+        if not n or getattr(self, "_busy_timer", False):
+            return
+        self._busy_timer = True
+        QTimer.singleShot(self.BUSY_RETRY_MS, self, self.retry_busy)
+        self.win.statusBar().showMessage(tr(
+            "{0} held because a database was busy: looked up again in {1} s.").format(
+            plural(n, tr("album"), tr("albums")), self.BUSY_RETRY_MS // 1000), 10000)
+
+    def cancel_taken(self) -> bool:
+        """OUT-3: a Cancel since the work began - the albums a busy database held now are not asked
+        again unasked (it is taken: the next work's are)."""
+        if not getattr(self, "_lookup_cancelled", False):
+            return False
+        self._lookup_cancelled = False
+        self.__dict__.setdefault("_busy_tried", set()).update(self.album_key(a) for a in self.busy_rows())
+        return True
+
+    def busy_retry_blocked(self) -> bool:
+        """OUT-3: not now - other work runs that a look-up cannot join (an Apply, Refile, adding
+        folders, Save Tags), a cancelled look-up winds down, or a question is open (an Apply being
+        confirmed)."""
+        if self.running and (not self.looking or getattr(self.worker, "cancelled", False)):
+            return True
+        from PySide6.QtWidgets import QApplication
+        return QApplication.activeModalWidget() is not None
+
+    def retry_busy(self) -> bool:
+        """OUT-3: the albums a busy or silent database held (no verdict) looked up again by
+        themselves - each once, until you look it up again -, each with the sources it was looked
+        up with, as any look-up: their rows say Looking up…, Cancel stops it, Apply waits for
+        nothing but the album being looked up. Not while an Apply runs (its end asks again). True
+        when it started."""
+        self._busy_timer = False
+        try:
+            if getattr(self, "_lookup_cancelled", False):  # (a Cancel meanwhile: its end decides)
+                return False
+            if self.busy_retry_blocked():                  # (asked again a little later, nothing marked)
+                self._busy_timer = True
+                QTimer.singleShot(max(self.BUSY_RETRY_MS, 2000), self, self.retry_busy)
+                return False
+            tried = self.__dict__.setdefault("_busy_tried", set())
+            albums = [a for a in self.busy_rows() if self.album_key(a) not in tried]
+            if not albums:
+                return False
+            tried.update(self.album_key(a) for a in albums)
+            modes = getattr(self, "_busy_mode", {})
+            by_mode = {}
+            for a in albums:
+                by_mode.setdefault(modes.get(self.album_key(a), "profile"), []).append(a)
+            for mode, group in by_mode.items():            # (a second group waits for the first)
+                self.look_up(mode, self.with_versions(group), again=True, queued=True)
+            if self.running:
+                self.win.statusBar().showMessage(tr(
+                    "Looking up {0} again: a database was busy when they were looked up; nothing is written "
+                    "until you apply.").format(plural(len(albums), tr("album"), tr("albums"))), 10000)
+            return self.running
+        except Exception:                                  # (never into Qt: a retry is a convenience)
+            import logging
+            logging.getLogger("tagmender").exception("OUT-3 retry")
+            return False
+
+    def may_look_up_busy(self, a) -> bool:
+        """OUT-3: album A, held for a busy database, can be looked up again now (or queued)."""
+        from .common import busy_held
+        return bool(a and busy_held(a) and not (getattr(self, "running", False) and not getattr(self, "looking", None)))
+
+    def look_up_busy(self, a):
+        """OUT-3: the bar's Look Up Again on an album a busy database held: looked up now (queued
+        behind a look-up that runs)."""
+        if self.may_look_up_busy(a):
+            self.look_up(self.sources.currentData() or "profile", self.with_versions([a]), again=True)
+
     def run_queue(self) -> bool:
         """The look-ups queued while the last one ran: the albums with the same sources at once.
         False when nothing more runs."""
@@ -2637,6 +2747,7 @@ class Overview(QWidget):
             return                                        # (CLR-1: taken out meanwhile - Clear Done)
         for a in found:
             self.planned_with[self.album_key(a)] = name
+        self.note_busy_modes(found, (getattr(self, "_running_lookup", None) or {}).get("mode"))
         self.remember_looked(found, stamp)
         if self.plan is None:
             self.plan = dict(self.headers[name], albums=self.model.albums)
@@ -2646,11 +2757,14 @@ class Overview(QWidget):
         rows = [r for r, a in enumerate(self.model.albums) if self.album_key(a) in keys]
         out = {self.album_key(self.model.albums[r]) for r in rows if self.model.albums[r].get(PlanModel.LEAVE_OUT)}
         wait = {self.album_key(self.model.albums[r]) for r in rows if self.model.albums[r].get(PlanModel.AWAIT)}
+        yours = {self.album_key(self.model.albums[r]) for r in rows if self.model.albums[r].get(PlanModel.BUSY_OK)}
         for a in found:
             if self.album_key(a) in out:
                 a[PlanModel.LEAVE_OUT] = True
             if self.album_key(a) in wait:
                 a[PlanModel.AWAIT] = True
+            if self.album_key(a) in yours:                 # (OUT-3: your tick on it, kept)
+                a[PlanModel.BUSY_OK] = True
         mine = was is not None and any(was is self.model.albums[r] for r in rows)
         at = self.model.replace_rows(rows, found)
         self.sync_ticks()                                   # (APL-2: a highlighted row replaced: ticked as it is)
@@ -2714,6 +2828,7 @@ class Overview(QWidget):
             return
         if self.run_queue():                               # (the next one says what it does)
             return
+        self.work_ended_busy()                             # (OUT-3: those a busy database held, soon)
         self.measure_copies()
         notify(self.win, "finished", tr("Preview finished"), counts_by_label((self.plan or {}).get("albums") or []))
         if self.proxy.rowCount() and not self.table.selectionModel().hasSelection():
@@ -3050,6 +3165,7 @@ class Overview(QWidget):
             return e.plan(path, progress=w.progress.emit, cancel=lambda: w.cancelled, meta=META_STORE)
         self.busy(True)
         self._work_kind = "preview"
+        self._busy_tried, self._busy_mode, self._lookup_cancelled = set(), {}, False   # (OUT-3: a new list)
         self.summary.setText(tr("Identifying with {0}… nothing is changed while previewing.").format(self.looked_with))
         stamp = None if forced else self.lookup_stamp(prof, mode)    # (a release you chose: not the same)
 
@@ -3063,7 +3179,9 @@ class Overview(QWidget):
             self.planned_with = {self.album_key(a): name for a in plan.get("albums") or []}
             self.plan_library = library
             self.remember_looked(plan.get("albums") or [], stamp)
+            self.note_busy_modes(plan.get("albums") or [], mode)
             self.planned(plan)
+            self.work_ended_busy()                         # (OUT-3: those a busy database held, soon)
         self.worker = start(self, work, done, self.progress, self.oops)
 
     def planned(self, plan):
@@ -3880,9 +3998,13 @@ class Overview(QWidget):
         if rep is not None:
             self.win.show_run_report(rep)                  # (what was done, what is left for you)
         if self.queue:                                     # (stopped for this Apply: on with the look-up)
+            self.cancel_taken()                            # (OUT-3: a Cancel of the Apply is not the look-up's)
             self.run_queue()
+        elif not self.running:                             # (OUT-3: an Apply that cut a look-up short)
+            self.work_ended_busy()
 
     def cancel(self):
+        self._lookup_cancelled = True                      # (OUT-3: nor are busy-held albums asked again)
         if getattr(self, "apply_worker", None) is not None:
             self.apply_worker.cancelled = True              # (APL-1: the Apply beside it stops too)
         if self.worker:

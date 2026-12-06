@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.9.39
+
+**An album held because a database was busy says so, and is looked up again by itself** (OUT-3)
+- When MusicBrainz or Discogs is busy (or down) while an album's release is fetched, TagMender holds the album rather than guess (OUT-2). Its row said "Unresolved: no release is proven" and offered "Use … and File It…", as if the album had been judged - Miles Davis - Sketches of Spain, matched at 100 while MusicBrainz refused requests, read as a failed match. Its row now says "Unresolved · MusicBrainz busy", its bar explains that nothing was decided and offers Look Up Again, and "Use … and File It…" is not offered for it.
+- Its box starts unticked: Apply no longer gives it your profile's Unresolved action (the mark, or the move to your unresolved folder) unless you tick it.
+- When a look-up or a Preview ends (and the look-ups queued behind it), the albums a busy database held are looked up again by themselves 30 seconds later, once each, with the sources each was looked up with, as any look-up: their rows say Looking up…, Cancel stops it, and Apply waits for nothing but the album being looked up. After a Cancel they are not asked again unasked.
+- Only MusicBrainz or Discogs not answering holds an album this way; the web sources or a clue site (AcoustID, CUETools) not answering does not - they only add evidence.
+- The Discogs Enrichment plugin (0.17.34) does the same in Picard: when MusicBrainz or Discogs did not answer, it leaves each file's TagMender mark as it is instead of writing Partial over it (a Discogs answer of busy, down or none counts; "not found" or a refused token does not).
+
 ## 0.9.38
 
 **One TagMender mark per file** (MRK-1)

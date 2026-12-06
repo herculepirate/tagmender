@@ -5,7 +5,7 @@ import os
 
 from PySide6.QtCore import QAbstractItemModel, QAbstractProxyModel, QAbstractTableModel, QModelIndex, Qt, Signal
 
-from .common import album_words, label_for, planmod, plural, reasons, suggested_pressing
+from .common import album_words, busy_held, label_for, planmod, plural, reasons, suggested_pressing
 from .i18n import N_, tr
 from .style import status_color, status_icon
 
@@ -182,9 +182,15 @@ def offered(a) -> bool:
 
 def best_candidate(a) -> dict:
     """MOV-6: an Unresolved album's closest release the sources found (its identification's first
-    candidate with a release link: {"ref", "title", "score", ...}); {} when there is none."""
-    if (a or {}).get("status") != "unresolved":
+    candidate with a release link: {"ref", "title", "score", ...}); {} when there is none - and for
+    one held only because a database was busy (OUT-3): it is looked up again, not filed by hand."""
+    if (a or {}).get("status") != "unresolved" or busy_held(a):
         return {}
+    return closest_found(a)
+
+
+def closest_found(a) -> dict:
+    """The first candidate with a release link of album A's identification, {} when none."""
     for c in ((a.get("identification") or {}).get("candidates") or []):
         if isinstance(c, dict) and c.get("ref"):
             return c
@@ -220,10 +226,27 @@ UNRESOLVED_ACTION_WORDS = {"mark": N_("Apply marks it Unresolved where it is"),
                            "leave": N_("Apply leaves it as it is")}
 
 
+def busy_reason(a) -> str:
+    """OUT-3: why an album held because a database was busy is Unresolved - no verdict on it -,
+    and what is done about it; "" for any other album."""
+    busy = busy_held(a)
+    if not busy:
+        return ""
+    c = closest_found(a)
+    found = tr(" The closest found so far is {0} (score {1:.0f}).").format(
+        candidate_words(c), float(c.get("score") or 0)) if c else ""
+    return tr("Held, not decided: {0} did not answer (busy) while this album was looked up.").format(
+        " / ".join(busy)) + found + " " + \
+        tr("It is looked up again by itself when this look-up ends; Look Up Again asks now. Unticked, Apply "
+           "leaves it as it is.")
+
+
 def unresolved_reason(a, action="") -> str:
     """Why an Unresolved album is not tagged from a release, and how to have it filed."""
     if (a or {}).get("status") != "unresolved":
         return ""
+    if busy_held(a):
+        return busy_reason(a)
     c = best_candidate(a)
     did = tr(UNRESOLVED_ACTION_WORDS[action]) + ". " if action in UNRESOLVED_ACTION_WORDS else ""
     if not c:
@@ -271,6 +294,9 @@ def offer_of(a, page=None):
         copy = (a.get("below_floor") or {}).get("op") == "copy"
         return (words, tr("Copy into Library Anyway") if copy else tr("Move into Library Anyway"),
                 bool(page is not None and page.may_file_anyway(a)), "file")
+    if busy_held(a):                                  # (OUT-3: asked again, not filed by hand)
+        return (busy_reason(a), tr("Look Up Again"),
+                bool(page is not None and hasattr(page, "may_look_up_busy") and page.may_look_up_busy(a)), "again")
     if release_offered(a):
         action = page.unresolved_action(a) if page is not None and hasattr(page, "unresolved_action") else ""
         return (unresolved_reason(a, action), use_candidate_words(a),
@@ -350,6 +376,7 @@ class PlanModel(QAbstractTableModel):
     file_asked = Signal(list)          # (MOV-6: offered albums you ticked - to be filed as you ask)
     box_set = Signal(list)             # (albums whose box you clicked: APL-2, the tick is then yours)
     ASKED = "_asked_file"              # (ticked, its filing asked for: shown ticked while planned again)
+    BUSY_OK = "_busy_ticked"           # (OUT-3: an album held while a database was busy, ticked by you)
 
     def __init__(self):
         super().__init__()
@@ -406,6 +433,8 @@ class PlanModel(QAbstractTableModel):
         album with nothing to apply where it is but its filing offered: until you tick it (MOV-6)."""
         if offered(a):                     # (MOV-6: its tick is the ask to file it, changes or not)
             return not a.get(cls.ASKED)
+        if a.get("status") == "unresolved" and not a.get(cls.BUSY_OK) and busy_held(a):
+            return True                    # (OUT-3: no verdict - its unresolved action only if you tick it)
         return bool(a.get(cls.LEAVE_OUT)) or planmod.held(a)
 
     @classmethod
@@ -429,8 +458,11 @@ class PlanModel(QAbstractTableModel):
                 if out:
                     a[self.LEAVE_OUT] = True
                     a.pop("held_ok", None)
+                    a.pop(self.BUSY_OK, None)
                 else:
                     a.pop(self.LEAVE_OUT, None)
+                    if busy_held(a):
+                        a[self.BUSY_OK] = True
                     a.pop(self.AWAIT, None)
                     if a.get("held"):          # (WEB-1: ticked - you chose to apply it)
                         a["held_ok"] = True

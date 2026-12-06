@@ -2625,6 +2625,9 @@ class PreviewPanes(QWidget):
         album = self.scope[0] if self.scope else None
         if album is None or self.owner is None or not hasattr(self.owner, "file_anyway_for"):
             return
+        if getattr(self, "_offer_kind", "") == "again":     # (OUT-3: a busy database: asked again)
+            self.owner.look_up_busy(album)
+            return
         if getattr(self, "_offer_kind", "") == "use":
             self.owner.use_candidate(album)
         else:

@@ -1277,6 +1277,9 @@ class Inspector(QDockWidget):
         ov = getattr(self.win, "pages", {}).get("Overview")
         if ov is None or self.album is None:
             return
+        if getattr(self, "_offer_kind", "") == "again":     # (OUT-3: a busy database: asked again)
+            ov.look_up_busy(self.album)
+            return
         if getattr(self, "_offer_kind", "") == "use":
             ov.use_candidate(self.album)
         else:

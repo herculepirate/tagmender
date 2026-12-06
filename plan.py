@@ -2013,6 +2013,185 @@ def _split_together(albums):
                 a["conflicts"].append(f"the versions in {of} are split together or not at all: {why}")
 
 
+def _where_filed(entry) -> tuple[set, bool]:
+    """(the album folders an album's audio files are filed into, whether some stay where they are)."""
+    roots, stays = set(), False
+    for fe in entry.get("files") or ():
+        src, dst = str(fe.get("src") or ""), fe.get("dst")
+        if Path(src).suffix.lower() not in AUDIO_EXT:
+            continue
+        if fe.get("op") in ("copy", "move") and dst and str(dst) != src:
+            d = Path(str(dst)).parent
+            roots.add(fnm.fold(str(d.parent if _DISC_NAME.match(d.name) else d)))
+        else:
+            stays = True
+    return roots, stays
+
+
+def _first_album_tag(prop) -> str:
+    """The album tag the album's own files carry (folded; "" when none)."""
+    for f in list(prop.files or ())[:2]:
+        if Path(str(f)).suffix.lower() not in AUDIO_EXT:
+            continue
+        try:
+            v = str((ex.read_meta(Path(f)).get("album") or [""])[0]).strip()
+        except Exception:                                # noqa: BLE001 - unreadable: no evidence
+            v = ""
+        if v:
+            return fnm.fold(v)
+    return ""
+
+
+def _artist_of(prop) -> str:
+    """(_sets_split) the album's artist, "" when it cannot be read."""
+    try:
+        return _album_artist(prop)[0]
+    except Exception:                                    # noqa: BLE001 - unreadable: none
+        return ""
+
+
+def _brings_fewer(prop) -> bool:
+    """SET-0: an album identified as a release of two discs or more that brings some of them only."""
+    if prop.status != "identified":
+        return False
+    total = _set_total(prop)
+    mine = {d[0] if isinstance(d, tuple) else d for d in _prop_discs(prop)}
+    return total >= 2 and len(mine) < total
+
+
+def _sets_split(albums, proposals) -> dict:
+    """SET-0, the plan-wide check (ARCHITECTURE_V2 3.5), whatever identified each album: {index of
+    an album: why} for the albums the plan would split from those they belong with. Albums belong
+    together when they come from one folder (a set planned disc by disc), when the local release
+    index holds their folders' discs in one release (engine.index_families: by the discs' track
+    lengths, aligned), when their folders are one parent's disc folders ("Disc 1", "CD2", "1" and
+    "2"), or when their files carry one album title in sibling folders: such albums are filed into
+    one album folder, or all stay where they are. And an album that brings some discs only of a
+    release of more is never filed out of a folder whose music it leaves behind.
+    The versions of one folder split apart (_split_together's) are no set."""
+    import engine as _engine
+    n = len(albums)
+    up = list(range(n))
+
+    def find(i):
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+
+    def join(i, j):
+        a, b = find(i), find(j)
+        if a != b:
+            up[a] = b
+    proven = {i for i in range(n) if _proven(proposals[i])}
+
+    def by_names(i, j):
+        # (one folder, names and tags are a prior: two albums each proven its own release are what
+        # they are - a set's bonus disc of another release, "The Stranger" tagged on both)
+        if not (i in proven and j in proven and _release_ids(proposals[i]) != _release_ids(proposals[j])):
+            join(i, j)
+    def tie(ids):
+        # (through one not proven, if any: two proven apart stay apart, each tied to the rest)
+        if len(ids) < 2:
+            return
+        anchor = next((i for i in ids if i not in proven), ids[0])
+        for k in ids:
+            if k != anchor:
+                by_names(anchor, k)
+    live = [i for i in range(n) if not albums[i].get("split") and proposals[i].files]
+    where = {i: _where_filed(albums[i]) for i in live}
+    if not any(w[0] for w in where.values()):
+        return {}                                        # (nothing filed: nothing to split)
+    by_src, by_top = {}, {}
+    for i in live:
+        by_src.setdefault(fnm.fold(str(proposals[i].source_dir)), []).append(i)
+        for t in _album_tops(proposals[i]):
+            if t.parent != t:
+                by_top.setdefault(t.parent, {}).setdefault(t, []).append(i)
+    for ks in by_src.values():                          # (one folder planned as several albums)
+        tie(ks)
+    for parent, kids in by_top.items():
+        if len(kids) < 2:
+            continue
+        tie([kids[k][0] for k in kids if _engine.is_disc_dir(k)])     # (a parent's disc folders: one set's)
+        titles = {}
+        for k, ids in kids.items():
+            t = _first_album_tag(proposals[ids[0]])
+            if t:
+                titles.setdefault(t, []).append(ids[0])
+        for ids in titles.values():                     # (sibling folders tagged as one album)
+            tie(ids)
+        try:
+            fam = _engine.index_families(parent)
+        except Exception:                                # noqa: BLE001 - no index: names only
+            fam = {}
+        for k, others in fam.items():                   # (one release's discs, by their lengths)
+            for o in others:
+                if k in kids and o in kids:
+                    join(kids[k][0], kids[o][0])
+        for ids in kids.values():
+            tie(ids)
+        stems = {}
+        for k, ids in kids.items():                     # ("Album (Disc 1)", "Album (Disc 2)": one set's)
+            got = _engine.sibling_disc(k)
+            if got:
+                stems.setdefault(fnm.fold(got[0]), []).append(ids[0])
+        for ids in stems.values():
+            tie(ids)
+        # (an album identified as a release of more discs than it brings, whose other discs are a
+        # folder beside it by their lengths - the release's, in the index: one set)
+        for k, ids in kids.items():
+            i = ids[0]
+            if not where[i][0] or not _brings_fewer(proposals[i]):
+                continue
+            gids = [x.split(":", 1)[1] for x in _release_ids(proposals[i]) if x.startswith("musicbrainz:")]
+            gids += [str((getattr(proposals[i], "suggested", None) or {}).get("id") or "")]
+            gids += [str(c.get("id") or "") for c in (getattr(proposals[i], "candidates", None) or ())[:3]
+                     if isinstance(c, dict) and c.get("source") in (None, "mb", "musicbrainz")]
+            for kk, jj in kids.items():
+                if kk != k and any(g and _engine.release_holds_folder(g, kk) for g in gids):
+                    join(i, jj[0])
+        # (a folder not its albums' artist's, some albums of it not identified: no album of it is
+        # filed on less than proof - it may be one of their set)
+        mine = [i for ids in kids.values() for i in ids]
+        artists = {a for i in mine for a in (_artist_of(proposals[i]),) if a}
+        if not any(_engine._artist_folder(parent, a) for a in artists):
+            lost = [i for i in mine if proposals[i].status != "identified" or tier_of(proposals[i]) == "partial"]
+            unproven = [i for i in mine if where[i][0] and not _proven(proposals[i])]
+            for i in lost[:1]:
+                for j in unproven:
+                    join(i, j)
+    out = {}
+    groups = {}
+    for i in live:
+        groups.setdefault(find(i), []).append(i)
+    for g in groups.values():
+        roots = set().union(*(where[i][0] for i in g))
+        if len(g) < 2:
+            if len(roots) > 1:                          # (one album filed into two album folders)
+                out[g[0]] = (f"one album, which the naming would file into {len(roots)} album folders: "
+                             "never split")
+            continue
+        if roots and (any(where[i][1] for i in g) or len(roots) > 1):
+            for i in g:
+                out[i] = (f"one set with {len(g) - 1} other album(s) of this plan beside it (by its folders' "
+                          "discs, names or tags): filed together or not at all")
+    # (some discs only of a release of more, filed out while music inside its own folder stays)
+    for i in live:
+        if i in out or not where[i][0] or not _brings_fewer(proposals[i]):
+            continue
+        src = Path(proposals[i].source_dir)
+        for j in live:
+            if j == i or where[j][0] or not where[j][1]:
+                continue
+            sj = Path(proposals[j].source_dir)
+            if src in sj.parents:                       # (a folder of its own tree left behind)
+                out[i] = (f"some discs only of a release of {_set_total(proposals[i])}, its folder holding music that "
+                          f"stays ('{sj.name}'): the set is not proven whole")
+                break
+    return out
+
+
 def _album_artist(prop) -> tuple[str, bool]:
     """(the album artist, whether the release is a single): from the release matched, else
     (an unresolved album) from the tracks' own tags."""
@@ -2263,6 +2442,10 @@ def _cue_rewrites(path: Path, renames: dict):
 class Planner:
     def __init__(self, profile, job_id=None, rules=None, overrides=None, extra_roots=(), edits=None,
                  file_anyway=None, seed_claims=None, offer_file_anyway=False):
+        # (SET-0's plan-wide check plans again from the same start: build)
+        self._init_args = dict(profile=profile, job_id=job_id, rules=rules, overrides=overrides,
+                               extra_roots=extra_roots, edits=edits, file_anyway=file_anyway,
+                               seed_claims=seed_claims, offer_file_anyway=offer_file_anyway)
         self.profile = profile
         self.edits = edits or {}   # your edits from the app: {album folder: [edit]} (apply_edits)
         # MOV-5: the albums you asked to have filed though their score is below
@@ -2698,6 +2881,10 @@ class Planner:
                     entry["files"].append({"src": str(f), "dst": str(f), "op": "none", "changes": {}, "diff": [],
                                            "fingerprint": _fp(f)})
                 return entry
+            if ua == "move" and op == "move" and (self.__dict__.get("_set_kept") or {}).get(id(prop)):
+                entry["notes"].append(self._set_kept[id(prop)] + ": marked where it is, not moved to the "
+                                      "unresolved folder (SET-0)")
+                ua = "mark"
             if ua == "move" and op == "move" and not getattr(prop, "quality_move", False) and \
                     (sib := _kept_in_set(prop, False, unresolved=True)):
                 entry["notes"].append(f"beside '{sib.lstrip(chr(0))}' of the same set: marked where it is, "
@@ -2710,6 +2897,18 @@ class Planner:
                 entry["status"] = "skipped"
                 entry["label"] = "Skipped"
                 return entry
+        elif op in ("copy", "move") and not self.asked_to_file(prop, partial=True) and \
+                (self.__dict__.get("_set_kept") or {}).get(id(prop)):
+            # SET-0, the plan-wide check (_sets_split): filed, this album would be split from the
+            # albums it belongs with - tagged where it is with them, without a tick (1b)
+            entry["notes"].append(self._set_kept[id(prop)] + ": " + (
+                "not copied" if op == "copy" else "tagged in place, not moved") + " (SET-0)")
+            entry["set_kept"] = {"sibling": "", "total": _set_total(prop) if identified else 0}
+            if op == "copy":
+                entry["status"] = "skipped"
+                entry["label"] = "Skipped"
+                return entry
+            op = "in_place"
         elif op in ("copy", "move") and identified and not self.asked_to_file(prop, partial=True) and \
                 (sib := _kept_in_set(prop, self._set_whole_here(prop))):
             # SET-0: some discs only of a release of more, in a folder that sits beside other music
@@ -5050,6 +5249,21 @@ class Planner:
                     key = (fnm.fold(str(Path(pr.source_dir).parent)), rid)
                     cover.setdefault(key, set()).update(d[0] if isinstance(d, tuple) else d for d in _prop_discs(pr))
         albums = [self.album(pr) for pr in proposals]
+        # SET-0, the one check over the whole plan (ARCHITECTURE_V2 3.5): albums that belong
+        # together - one set by their discs' content, their names or their tags - are filed into
+        # one album folder or not at all; an album some discs only of a release of more is never
+        # filed out while music beside it stays. Those that would be split are planned again,
+        # tagged where they are (never held)
+        kept = {id(proposals[i]): why for i, why in _sets_split(albums, proposals).items()}
+        before = self.__dict__.get("_set_kept") or {}
+        if kept and not set(kept) <= set(before) and self.__dict__.get("_set_passes", 0) < 3:
+            keep = {k: self.__dict__[k] for k in self._TRIAL_SHARED if k in self.__dict__}
+            job, passes, args = self.job, self.__dict__.get("_set_passes", 0) + 1, self._init_args
+            self.__dict__.clear()
+            self.__init__(**args)
+            self.__dict__.update(keep)
+            self.job, self._set_kept, self._set_passes = job, {**before, **kept}, passes
+            return self.build(proposals)
         self._layers_apart(albums)
         _split_together(albums)
         _sets_missing(albums)

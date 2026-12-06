@@ -3751,7 +3751,10 @@ class Engine:
             return None
         finally:
             self._in_set, self._alone = was
-        if prop.status != "identified" or not getattr(prop, "all_lengths", False):
+        # (the index already proved every disc by its lengths - drift of a real rip allowed: a strict
+        # per-track check of the fetched release asks no more than that it is identified; where discs
+        # are missing it still asks every present length to agree)
+        if prop.status != "identified" or (info.get("missing") and not getattr(prop, "all_lengths", False)):
             self.log.info("%s: '%s' (%s), found by the discs' lengths, not confirmed: %s", folder,
                           info.get("title"), info["gid"], prop.reason or "its track lengths do not all agree")
             return None

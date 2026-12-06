@@ -2030,6 +2030,17 @@ def _where_filed(entry) -> tuple[set, bool]:
     return roots, stays
 
 
+def _disc_folders_of_one(roots, prop) -> bool:
+    """(_sets_split) ROOTS are folders of one album folder - the naming's own disc folders ("I/CD 1",
+    "I/DVD-Video 2"): one folder holds them all, named after the album."""
+    album = fnm.fold(next((str(v) for t in prop.targets or () for v in _vals(t.get("album")) if str(v).strip()), ""))
+    if not album:
+        return False
+    tops = {str(Path(r)) if album in fnm.fold(Path(r).name) and Path(r).parent.name and
+            album not in fnm.fold(Path(r).parent.name) else str(Path(r).parent) for r in roots}
+    return len(tops) == 1 and album in fnm.fold(Path(next(iter(tops))).name)
+
+
 def _is_version_name(name) -> bool:
     try:
         import match_core as _mc
@@ -2058,6 +2069,16 @@ def _artist_of(prop) -> str:
         return _album_artist(prop)[0]
     except Exception:                                    # noqa: BLE001 - unreadable: none
         return ""
+
+
+def _first_disc_tag(prop) -> str:
+    """The disc number the album's own files carry ("" when none)."""
+    for f in list(prop.files or ())[:1]:
+        try:
+            return str((ex.read_meta(Path(f)).get("discnumber") or [""])[0]).split("/")[0].strip()
+        except Exception:                                # noqa: BLE001
+            return ""
+    return ""
 
 
 def _brings_fewer(prop) -> bool:
@@ -2096,13 +2117,16 @@ def _sets_split(albums, proposals) -> dict:
     proven = {i for i in range(n) if _proven(proposals[i])}
     # (proven a disc of a release of more: placed by that release - MED-22c's layer, DSC-12's disc -
     # whatever a disc folder beside it the plan could not identify is)
-    placed = {i for i in proven if _set_total(proposals[i]) >= 2}
+    placed = {i for i in proven if _brings_fewer(proposals[i])}
 
     def by_names(i, j, named=False):
         # (one folder, names and tags are a prior: two albums each proven are what they are - a
         # set's bonus disc of another release, "The Stranger" tagged on both; two rips of one record)
-        # (NAMED: the folders name the set themselves, "X (Disc 3)": no disc of another release is so)
-        if not (i in proven and j in proven) and (named or (i not in placed and j not in placed)):
+        # (TAGGED: their files are tagged as one album's different discs - binding even two proven
+        # albums: a box's discs each proven its own album; NAMED: the folders name the set)
+        if i in placed or j in placed:
+            return                                       # (a proven disc of its release: placed by it)
+        if named == "tagged" or (not (i in proven and j in proven)):
             join(i, j)
     def tie(ids, named=False):
         # (through one not proven, if any: two proven apart stay apart, each tied to the rest)
@@ -2137,7 +2161,8 @@ def _sets_split(albums, proposals) -> dict:
             if t:
                 titles.setdefault(t, []).append(ids[0])
         for ids in titles.values():                     # (sibling folders tagged as one album)
-            tie(ids)
+            nums = [_first_disc_tag(proposals[i]) for i in ids]
+            tie(ids, named="tagged" if all(nums) and len(set(nums)) == len(nums) else False)
         try:
             fam = _engine.index_families(parent)
         except Exception:                                # noqa: BLE001 - no index: names only
@@ -2185,8 +2210,10 @@ def _sets_split(albums, proposals) -> dict:
     for g in groups.values():
         roots = set().union(*(where[i][0] for i in g))
         if len(g) < 2:
-            if len(roots) > 1 and g[0] not in proven and proposals[g[0]].status == "identified":   # (one album filed into two album folders: DSC-11's,
-                # _one_home's and MED-22c's own checks have a proven one)
+            if len(roots) > 1 and proposals[g[0]].status == "identified" and \
+                    not getattr(proposals[g[0]], "one_release_folders", None) and \
+                    not _disc_folders_of_one(roots, proposals[g[0]]):
+                # (one album filed into two album folders; DSC-11's albums are its own check's)
                 out[g[0]] = (f"one album, which the naming would file into {len(roots)} album folders: "
                              "never split")
             continue

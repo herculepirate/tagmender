@@ -1476,6 +1476,10 @@ def _index_set_groups(eng, groups, found, path) -> list:
             n = len(h["audio_positions"])
             whole_albums = all(i in h["mapping"] for i, (_d, _fs, gi) in enumerate(discs) if gi in mine)
             near = n >= 3 and len(h["missing"]) <= max(1, n // INDEX_SET_MISSING)
+            if whole_albums and not (h["covers"] or near) and n >= 3:
+                # (a partial box - discs 2 and 4 of 5: the box's, however many are missing, when no
+                # disc of them is an album of its own; the owner's requirement, 2026-12-06)
+                near = not any(_disc_standalone(conn, lengths[i]) for i in h["mapping"])
             if not whole_albums or not (h["covers"] or near):
                 continue
             in_artist = artist_dir or bool(h.get("artist") and _artist_folder(parent, h["artist"]))
@@ -3448,11 +3452,13 @@ class Engine:
         by_dir = len({d for d, _fs in discs if d is not None}) == len(discs) and len(discs) > 1
         mapping = {discs[i][0]: int(p) for i, p in h["mapping"].items()} if by_dir else None
         files = [f for f in g.files if str(f) not in extras]
+        # (the album's discs side by side - "X (Disc 1)", "X (Disc 2)": read from the folder holding them)
+        where = Path(os.path.commonpath([str(Path(f).parent) for f in files])) if mapping else Path(g.folder)
         was = (getattr(self, "_in_set", False), getattr(self, "_alone", True))
         self._in_set, self._alone = True, True
         try:
             from types import SimpleNamespace
-            got = self._forced(Group(g.folder, files, []), f"https://musicbrainz.org/release/{gid}", discs=mapping,
+            got = self._forced(Group(where, files, []), f"https://musicbrainz.org/release/{gid}", discs=mapping,
                                claimed=SimpleNamespace(margin=None), release=("mb", gid),
                                missing_discs=h["missing"] or ())
         except Exception as exc:                         # noqa: BLE001 - as identified
@@ -3460,7 +3466,8 @@ class Engine:
             return None
         finally:
             self._in_set, self._alone = was
-        if got.status != "identified" or (h["missing"] and not getattr(got, "all_lengths", False)):
+        if got.status != "identified" or (h["missing"] and not getattr(got, "all_lengths", False)) or \
+                {str(f) for f in got.files} != {str(f) for f in files}:
             self.log.info("%s: '%s' (%s), found by its discs' lengths, not confirmed: %s", g.folder,
                           h.get("title"), gid, got.reason or "its track lengths do not all agree")
             return None
@@ -3477,7 +3484,8 @@ class Engine:
                 f"release index, whatever its tags and names say (IDX-1)")
         got.notes = list(got.notes or []) + [note]
         got.why = [note] + list(got.why or [])
-        got.via = got.via or "index"
+        got.via = "index"
+        got.content_proven = True                        # (DSC-12a asks no more of it: _disc_not_box)
         self.log.info("%s: %s", g.folder, note)
         return got
 
@@ -4825,8 +4833,9 @@ class Engine:
         prop = _own_layer(self.identify(g), g)
         if getattr(g, "layer_hold", "") and prop.status != "identified":
             prop.reason = g.layer_hold + (f" ({prop.reason})" if prop.reason else "")   # (MED-22c)
-        if not getattr(self, "_in_set", False) and not getattr(g, "siblings", None):
-            prop = self._disc_not_box(g, prop)           # DSC-12a
+        if not getattr(self, "_in_set", False) and not getattr(g, "siblings", None) and \
+                not getattr(prop, "content_proven", False):
+            prop = self._disc_not_box(g, prop)           # DSC-12a (never an album IDX-1 proved by content)
         return [prop] + list(getattr(prop, "parts", None) or [])
 
     def _alone_discs(self, parts, out) -> dict:
@@ -4847,6 +4856,8 @@ class Engine:
             if any(k in v for j, v in keys.items() if j != i) and (says_box(parent.name)
                                                                     or _names_release(parent.name, title)):
                 continue                                 # (a set's discs, named so: DSC-10, 14, 16 decide)
+            if getattr(ps[0], "content_proven", False):
+                continue                                 # (IDX-1: the index proved it that release's disc)
             out["own"][i] = [self._disc_not_box(parts[i], ps[0])]
         return out
 

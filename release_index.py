@@ -962,7 +962,8 @@ def _known_enough(compared: int, n: int) -> bool:
 
 
 def media_for_disc(conn: sqlite3.Connection, lengths_ms: list[int],
-                   tol_ms: int = DEFAULT_TOL_MS, discid: str | None = None) -> list[dict]:
+                   tol_ms: int = DEFAULT_TOL_MS, discid: str | None = None,
+                   loose: bool = False) -> list[dict]:
     """Media matching one disc of a folder.
 
     ``lengths_ms``: the disc's audio tracks in order (0 = unknown).  A medium
@@ -970,6 +971,12 @@ def media_for_disc(conn: sqlite3.Connection, lengths_ms: list[int],
     length known on both sides is within ``tol_ms`` and at least
     MIN_KNOWN_FRACTION of the tracks were compared.  A ``discid`` hit matches
     regardless of lengths and comes first.
+
+    ``loose``: when no medium of the files' track count matches, the media the
+    files ALIGN with - one track fewer (a file too many: a hidden track after
+    the last, the pregap split off before the first) or one more (a track the
+    files lack, anywhere) - each with ``aligned`` ({"extra": the file's index}
+    or {"missing": the medium's track number}); they come after every exact hit.
 
     Returns dicts ``{medium, release, position, discid_match, compared,
     mean_delta_ms, max_delta_ms, track_count}`` sorted best first (disc-ID
@@ -1046,12 +1053,94 @@ def media_for_disc(conn: sqlite3.Connection, lengths_ms: list[int],
                       "discid_match": bool(hit), "compared": cmp_,
                       "mean_delta_ms": tot / cmp_, "max_delta_ms": worst,
                       "track_count": n}
+    if loose and not any(m["compared"] for m in found.values()):
+        for m in _aligned_media(conn, q, tol_ms, set(found)):
+            found[m["medium"]] = m
     return sorted(found.values(), key=_media_key)
 
 
 def _media_key(m: dict):
     d = m["mean_delta_ms"]
-    return (not m["discid_match"], d is None, d or 0.0, m["release"], m["position"])
+    return (not m["discid_match"], bool(m.get("aligned")), d is None, d or 0.0, m["release"], m["position"])
+
+
+# A disc's files and a medium's tracks aligned rather than counted (media_for_disc(loose=True)):
+# a file the medium does not list (a hidden track after the last, the pregap of track 1 split
+# off) or a track of it the files lack (a bonus track left out, one in the middle) - one, never
+# more, and only on media of ALIGN_MIN_TRACKS tracks or more, where the others still prove it.
+ALIGN_MIN_TRACKS = 4
+ALIGN_MAX_MISSING_MS = 20 * 60_000     # (the longest track a disc's files may lack)
+
+
+def _align_missing(q: list[int], ref: list[int], tol_ms: int):
+    """REF (one track more than Q) with one of its tracks taken out, compared with Q: (ok,
+    compared, sum_delta, worst, k: REF's 0-based track the files lack) for the closest such k."""
+    n = len(q)
+
+    def near(a, b):
+        return a <= 0 or b <= 0 or abs(a - b) <= max(_track_tol(tol_ms, b, n + 1), b // 10)
+    p = 0
+    while p < n and near(q[p], ref[p]):
+        p += 1
+    s = 0
+    while s < n and near(q[n - 1 - s], ref[n - s]):
+        s += 1
+    best = None
+    for k in range(max(0, n - s), min(n, p) + 1):
+        ok, cmp_, tot, worst = _compare(q, ref[:k] + ref[k + 1:], tol_ms)
+        if ok and (best is None or tot < best[2]):
+            best = (ok, cmp_, tot, worst, k)
+    return best or (False, 0, 0, 0, -1)
+
+
+def _aligned_media(conn, q: list[int], tol_ms: int, skip: set) -> list[dict]:
+    """media_for_disc's aligned hits: media of one track fewer than the files (a file too many:
+    the first or the last) or of one more (a track the files lack, anywhere). By lengths only,
+    every length of the files known; the media in SKIP are left out."""
+    n = len(q)
+    out = []
+    if n < ALIGN_MIN_TRACKS - 1 or any(x <= 0 for x in q):
+        return out
+    if n - 1 >= ALIGN_MIN_TRACKS:
+        for idx, rest in ((n - 1, q[:-1]), (0, q[1:])):          # (a hidden track; a pregap split off)
+            for m in media_for_disc(conn, rest, tol_ms):
+                if m["medium"] in skip or m["discid_match"]:
+                    continue
+                skip.add(m["medium"])
+                out.append(dict(m, aligned={"extra": idx}, track_count=n - 1))
+    if n + 1 < ALIGN_MIN_TRACKS:
+        return out
+    total = sum(q)
+    span = max(n * tol_ms, int(TOTAL_REL_TOL * total)) + LENGTH_SIG_BUCKET_MS
+    lo, hi = max(0, (total - span) // LENGTH_SIG_BUCKET_MS), (total + ALIGN_MAX_MISSING_MS) // LENGTH_SIG_BUCKET_MS
+    tf, tl = (_track_tol(tol_ms, v, n + 1) for v in (q[0], q[-1]))
+    half = LENGTH_SIG_BUCKET_MS // 2
+    rows = []
+    # (the track missing is the last: the first agrees, and the medium's total less its last
+    # track is the files'; the first: the same from the other end; one between: both ends agree)
+    rows += conn.execute(
+        "SELECT id, release, position, lengths FROM medium WHERE track_count = ? AND length_sig BETWEEN ? AND ? "
+        "AND first_ms BETWEEN ? AND ? AND abs(length_sig * ? + ? - last_ms - ?) <= ?",
+        (n + 1, lo, hi, q[0] - tf, q[0] + tf, LENGTH_SIG_BUCKET_MS, half, total, span)).fetchall()
+    rows += conn.execute(
+        "SELECT id, release, position, lengths FROM medium WHERE track_count = ? AND length_sig BETWEEN ? AND ? "
+        "AND last_ms BETWEEN ? AND ? AND abs(length_sig * ? + ? - first_ms - ?) <= ?",
+        (n + 1, lo, hi, q[-1] - tl, q[-1] + tl, LENGTH_SIG_BUCKET_MS, half, total, span)).fetchall()
+    rows += conn.execute(
+        "SELECT id, release, position, lengths FROM medium WHERE track_count = ? AND length_sig BETWEEN ? AND ? "
+        "AND first_ms BETWEEN ? AND ? AND last_ms BETWEEN ? AND ?",
+        (n + 1, lo, hi, q[0] - tf, q[0] + tf, q[-1] - tl, q[-1] + tl)).fetchall()
+    for mid, rel, pos, blob in rows:
+        if mid in skip:
+            continue
+        skip.add(mid)
+        ok, cmp_, tot, worst, k = _align_missing(q, unpack_lengths(blob), tol_ms)
+        if not ok or not _known_enough(cmp_, n):
+            continue
+        out.append({"medium": mid, "release": rel, "position": pos, "discid_match": False, "compared": cmp_,
+                    "mean_delta_ms": tot / cmp_, "max_delta_ms": worst, "track_count": n + 1,
+                    "aligned": {"missing": k + 1}})
+    return out
 
 
 def _best_chain(entries):
@@ -1272,8 +1361,59 @@ def _assign(options: dict) -> dict:
     return {i: p for p, i in owner.items()}
 
 
+ALIGN_PENALTY_MS = 1_500          # (an aligned disc ranks after any disc matched track for track)
+CONTEXT_RELEASES = 12             # (the releases a loose look-up compares the discs left with)
+
+
+def _align_any(q: list[int], ref: list[int], tol_ms: int):
+    """Q against REF track for track, or aligned (a file too many first or last, a track of REF
+    missing): (mean delta, aligned or None), or None. Every length known on both sides."""
+    if not q or not ref or any(x <= 0 for x in q) or any(x <= 0 for x in ref):
+        return None
+    if len(q) == len(ref):
+        ok, cmp_, tot, _w = _compare(q, ref, tol_ms)
+        return (tot / cmp_, None) if ok and cmp_ else None
+    if len(q) == len(ref) + 1:
+        got = []
+        for idx, rest in ((len(q) - 1, q[:-1]), (0, q[1:])):
+            ok, cmp_, tot, _w = _compare(rest, ref, tol_ms)
+            if ok and cmp_:
+                got.append((tot / cmp_, {"extra": idx}))
+        return min(got, key=lambda x: x[0]) if got else None
+    if len(q) + 1 == len(ref) and len(q) >= 2:
+        ok, cmp_, tot, _w, k = _align_missing(q, ref, tol_ms)
+        return (tot / cmp_, {"missing": k + 1}) if ok and cmp_ else None
+    return None
+
+
+def _in_context(conn, rid, keys, mapping, audio, opts, how, tol_ms) -> bool:
+    """releases_any_order(loose): the discs of KEYS no medium of release RID was found for,
+    compared with its audio media no disc fills - track for track or aligned (_align_any), as
+    small as a single's two tracks and a hidden one: the release's other discs prove it. Adds
+    each fit to OPTS ({disc: {position: delta}}) and HOW; True when one was added."""
+    filled = set(mapping.values())
+    left = [p for p in audio if p not in filled]
+    discs = [i for i in range(len(keys)) if i not in mapping and keys[i]]
+    if not left or not discs:
+        return False
+    q = ",".join("?" * len(left))
+    media = {p: unpack_lengths(b) for p, b in conn.execute(
+        f"SELECT position, lengths FROM medium WHERE release = ? AND position IN ({q})", [rid, *left])}
+    added = False
+    for i in discs:
+        for p, ref in media.items():
+            got = _align_any(list(keys[i]), ref, tol_ms)
+            if got is None:
+                continue
+            opts.setdefault(i, {})[p] = got[0] + (ALIGN_PENALTY_MS if got[1] else 0)
+            if got[1]:
+                how[(rid, i, p)] = got[1]
+            added = True
+    return added
+
+
 def releases_any_order(conn: sqlite3.Connection, discs: list[list[int]],
-                       tol_ms: int = DEFAULT_TOL_MS, min_matched: int = 2) -> list[dict]:
+                       tol_ms: int = DEFAULT_TOL_MS, min_matched: int = 2, loose: bool = False) -> list[dict]:
     """The releases holding two or more of a folder tree's discs, the discs in ANY order - an
     assignment, not a chain: a box's disc folders named by their titles sort in no order of
     the release's. ``discs``: each disc's track lengths in ms (0 = unknown).
@@ -1281,16 +1421,22 @@ def releases_any_order(conn: sqlite3.Connection, discs: list[list[int]],
     Returns dicts ``{release, gid, title, artist, release_group_gid, audio_positions,
     mapping ({disc index: position}), matched, missing (audio positions no disc fills),
     whole (every disc given matched AND every audio position filled), covers (every audio
-    position filled), score_ms}``, best first: most discs matched, then covering, then the
-    fewest missing, then the closest lengths."""
+    position filled), score_ms, aligned ({disc index: media_for_disc's "aligned"} of the discs
+    matched only aligned)}``, best first: most discs matched, then covering, then the fewest
+    missing, then the closest lengths. LOOSE: a disc no medium matches track for track is
+    matched aligned (media_for_disc(loose=True): a file too many or a track missing)."""
     per: dict = {}
     cache: dict = {}
+    how: dict = {}
     for i, disc in enumerate(discs):
         key = tuple(int(x or 0) for x in disc)
         if key not in cache:
-            cache[key] = media_for_disc(conn, list(key), tol_ms) if key else []
+            cache[key] = media_for_disc(conn, list(key), tol_ms, loose=loose) if key else []
         for m in cache[key]:
-            per.setdefault(m["release"], {}).setdefault(i, {})[m["position"]] = m["mean_delta_ms"] or 0.0
+            pen = ALIGN_PENALTY_MS if m.get("aligned") else 0
+            per.setdefault(m["release"], {}).setdefault(i, {})[m["position"]] = (m["mean_delta_ms"] or 0.0) + pen
+            if m.get("aligned"):
+                how[(m["release"], i, m["position"])] = m["aligned"]
     rels = [r for r, v in per.items() if len(v) >= min_matched]
     info: dict = {}
     pos: dict = {r: [] for r in rels}
@@ -1306,12 +1452,24 @@ def releases_any_order(conn: sqlite3.Connection, discs: list[list[int]],
             pos[rid].append(p)
     out = []
     n = len(discs)
+    keys = [tuple(int(x or 0) for x in d) for d in discs]
+    # (LOOSE, in a release's own context: the releases most of the discs found - a disc of it the
+    # look-up alone could not prove, two tracks and a hidden one - compared with its media left)
+    best = max((len(per[r]) for r in rels), default=0)
+    context = sorted((r for r in rels if loose and len(per[r]) >= max(min_matched, best - 1, (best + 1) // 2)),
+                     key=lambda r: -len(per[r]))[:CONTEXT_RELEASES]
     for rid in rels:
         audio = pos.get(rid) or []
-        opts = {i: sorted((p for p in ps if p in audio), key=lambda p, ps=ps, i=i: (round(ps[p] / 250), abs(p - 1 - i), p))
-                for i, ps in per[rid].items()}
-        opts = {i: v for i, v in opts.items() if v}
-        mapping = _assign(opts) if len(opts) >= min_matched else {}
+
+        def mapped():
+            opts = {i: sorted((p for p in ps if p in audio), key=lambda p, ps=ps, i=i: (round(ps[p] / 250), abs(p - 1 - i), p))
+                    for i, ps in per[rid].items()}
+            opts = {i: v for i, v in opts.items() if v}
+            return _assign(opts) if len(opts) >= min_matched else {}
+        mapping = mapped()
+        if rid in context and len(mapping) >= min_matched and len(mapping) < n and len(mapping) < len(audio):
+            if _in_context(conn, rid, keys, mapping, audio, per[rid], how, tol_ms):
+                mapping = mapped()
         if len(mapping) < min_matched:
             continue
         filled = set(mapping.values())
@@ -1322,7 +1480,8 @@ def releases_any_order(conn: sqlite3.Connection, discs: list[list[int]],
                     "audio_positions": audio, "mapping": dict(sorted(mapping.items())), "matched": len(mapping),
                     "missing": missing, "covers": bool(audio) and not missing,
                     "whole": bool(audio) and not missing and len(mapping) == n,
-                    "score_ms": sum(deltas) / len(deltas) if deltas else None})
+                    "score_ms": sum(deltas) / len(deltas) if deltas else None,
+                    "aligned": {i: how[(rid, i, p)] for i, p in mapping.items() if (rid, i, p) in how}})
     out.sort(key=lambda r: (-r["matched"], not r["covers"], len(r["missing"]),
                             r["score_ms"] if r["score_ms"] is not None else 1e12, r["release"]))
     return out

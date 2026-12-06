@@ -1184,9 +1184,10 @@ CREDIT_FIELDS = ("composer", "lyricist", "writer", "arranger", "conductor", "pro
 
 
 def credit_field(field) -> bool:
-    """REP-2: a credit or performer role (performer:*, producer, engineer, discogs_credit_* ...)."""
+    """REP-2: a credit or performer role (performer:*, producer, engineer, discogs_credit_*,
+    CRD-5's credit:* and publisher ...)."""
     f = str(field or "").lower()
-    return f in CREDIT_FIELDS or f.startswith(("performer:", "discogs_credit_"))
+    return f in CREDIT_FIELDS or f == "publisher" or f.startswith(("performer:", "discogs_credit_", "credit:"))
 
 
 def tagmender_credit_writes(paths) -> dict:
@@ -1613,6 +1614,9 @@ def _other_disc(a, b, info) -> bool:
     da, db = num(info[a]), num(info[b])
     if da and db and da != db:
         return True
+    sa, sb = info[a].get("set_disc"), info[b].get("set_disc")
+    if sa and sb and sa != sb:
+        return True                                   # (two discs of a set shown by their lengths)
     if a.parent == b.parent:
         return False
     if mc.version_layout(a.parent.name) and mc.version_layout(b.parent.name) and \
@@ -2439,11 +2443,14 @@ def flat_layout(album_dir, artist_folder):
     return flat
 
 
-def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False):
+def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, disc_dirs=None):
     """blind=True (validate.py): the files were tagged already, so their release IDs,
     ISRCs, label, catalogue number, barcode, country, date and year came FROM a release
     and would only confirm it. They are ignored; what is left is what an untagged copy
-    has: names, track lengths, the audio, the disc TOC, the scans and the folder name."""
+    has: names, track lengths, the audio, the disc TOC, the scans and the folder name.
+    disc_dirs ({folder: disc}): folders already shown to be a release's discs (SET-1, DSC-10:
+    by every disc's lengths) - a file in one is never a copy of a file in another ("Track
+    04" of two untagged discs, alike in length)."""
     files = []
     exclude = {str(x) for x in exclude}
     album_dir = Path(album_dir)
@@ -2455,6 +2462,10 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False):
                 if p.suffix.lower() in AUDIO_EXT and str(p) not in exclude:
                     files.append(p)
     info = {p: read_file(p) for p in files}
+    if disc_dirs:
+        for p in files:
+            if p.parent in disc_dirs:
+                info[p]["set_disc"] = disc_dirs[p.parent]
     title_written, before_by_tagger, before, own_decided = [], {}, {}, ""
     if not blind:
         # REP-1: an album TagMender tagged (and perhaps renamed) before is read as the copy was

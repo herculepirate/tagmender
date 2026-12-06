@@ -17,6 +17,10 @@ import os as _os, tempfile as _tempfile  # noqa: E402
 _os.environ["XDG_CONFIG_HOME"] = _tempfile.mkdtemp(prefix="tm-config-")
 _os.environ["XDG_STATE_HOME"] = _tempfile.mkdtemp(prefix="tm-state-")
 _os.environ["XDG_CACHE_HOME"] = _tempfile.mkdtemp(prefix="tm-cache-")   # (remembered tags, pacing)
+_os.environ["XDG_DATA_HOME"] = _tempfile.mkdtemp(prefix="tm-data-")     # (the release index: never yours)
+# (WAT-0: the watcher never moves files unless allowed; the watcher tests written for moving
+# profiles run with moves allowed - tests/test_v0940_wat0_watcher_never_moves.py checks the default)
+_os.environ.setdefault("TAGMENDER_WATCH_MAY_MOVE", "1")
 _os.environ["TAGMENDER_PACE_ALONE"] = "1"          # (SPD-11 off: a test's clock is its own)
 
 import shutil

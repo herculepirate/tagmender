@@ -843,6 +843,7 @@ class Watcher:
         version_since(db)                # (HF-8: from before any album this version looks at)
         later = []                       # HF-3: retries (and re-checks), after every new album of the pass
         for root, prof in self.roots():
+            prof = watch_profile(prof, self.log)         # WAT-0: the watcher never moves files
             if self.stop or self.stop_pass:
                 break
             if not root.is_dir():
@@ -1136,6 +1137,31 @@ def next_on_clock(interval, now=None) -> float:
         day, slot = (lt.tm_year, lt.tm_mon, lt.tm_mday + 1), 0
     at = time.mktime((*day, slot // 3600, slot // 60 % 60, slot % 60, 0, 0, -1))
     return at if at > now else now + iv                 # (a wall time that does not exist: later)
+
+
+def watch_profile(prof, log=None):
+    """WAT-0 (docs/ARCHITECTURE_V2.md 3.6): what the watcher runs a profile as - never moving
+    files by itself until the benchmark proves moves safe (TAGMENDER_WATCH_MAY_MOVE=1 lifts it).
+    A "move" profile is run as "in_place" (your files tagged where they are, nothing moved), its
+    unresolved albums marked, not moved; a "copy" profile stays a copy (the originals are never
+    touched; SET-0 still keeps a set's albums together). The profile itself is not changed."""
+    if os.environ.get("TAGMENDER_WATCH_MAY_MOVE") == "1":
+        return prof
+    data = getattr(prof, "data", None)
+    if not isinstance(data, dict):
+        return prof
+    moves = data.get("operation") == "move" or (data.get("unresolved") or {}).get("action") == "move"
+    if not moves:
+        return prof
+    import copy as _copy
+    d = _copy.deepcopy(data)
+    if d.get("operation") == "move":
+        d["operation"] = "in_place"
+    if (d.get("unresolved") or {}).get("action") == "move":
+        d["unresolved"]["action"] = "mark"
+    if log is not None:
+        log.info("watcher: profile %s runs tag-in-place (the watcher never moves files: WAT-0)", d.get("name"))
+    return type(prof)(d)
 
 
 def forget(root, undone=False) -> int:

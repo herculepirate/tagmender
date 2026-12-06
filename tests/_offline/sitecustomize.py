@@ -53,3 +53,9 @@ if not os.environ.get("TAGMENDER_TESTS_RUNNER"):
         os.environ[_k] = os.path.join(_home, _k.split("_")[1].lower())
         os.makedirs(os.environ[_k], exist_ok=True)
     os.environ["TAGMENDER_TESTS_RUNNER"] = "1"     # (its child processes keep these folders)
+
+# WAT-0: the watcher never moves files unless allowed. The suite's watcher tests were written for
+# moving profiles and run with moves allowed; tests/test_v0940_wat0_watcher_never_moves.py checks
+# the default (it clears this itself).
+import os as _wat0_os
+_wat0_os.environ.setdefault("TAGMENDER_WATCH_MAY_MOVE", "1")

@@ -1296,6 +1296,142 @@ def _proven(prop) -> bool:
         and not getattr(prop, "suggested", None) and not getattr(prop, "held", "")   # (DSC-12a: a held box disc)
 
 
+def _beside_siblings(prop) -> str:
+    """SET-0: the name of a music folder beside this album's folder - in the same parent, not this
+    album's own and not holding it - or "": the album's folder is one of a set of folders (a box's
+    albums or discs), and a disc of it alone is never taken out of them. Only names are listed;
+    each sibling is looked into two levels deep at most, for music."""
+    src = Path(prop.source_dir)
+    mine = {Path(f).parent for f in prop.files or ()} | {src}
+    parent = src.parent
+    if parent == src:
+        return ""
+    import engine as _engine
+    artist = next((str(v) for t in prop.targets or () for k in ("albumartist", "artist")
+                   for v in _vals(t.get(k)) if str(v).strip()), "")
+    if artist and _engine._artist_folder(parent, artist):
+        return ""                         # (an artist's folder holds its albums, not one set's discs)
+
+    def has_music(d: Path, depth=2) -> bool:
+        subs = []
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    if e.name.startswith("."):
+                        continue
+                    if e.is_file(follow_symlinks=False) and Path(e.name).suffix.lower() in AUDIO_EXT:
+                        return True
+                    if depth > 1 and e.is_dir(follow_symlinks=False):
+                        subs.append(Path(e.path))
+        except OSError:
+            return False
+        return any(has_music(s, depth - 1) for s in subs)
+    try:
+        with os.scandir(parent) as it:
+            kids = sorted(Path(e.path) for e in it if e.is_dir(follow_symlinks=False) and not e.name.startswith("."))
+    except OSError:
+        return ""
+    for k in kids:
+        if k in mine or k in src.parents or any(k in m.parents for m in mine):
+            continue
+        if has_music(k):
+            return k.name
+    return ""
+
+
+def _in_box_folder(prop) -> bool:
+    """SET-0: the album's folder is in a folder whose name says box beyond doubt
+    (engine.strong_box_name: "TheCompleteColumbiaAlbumCollection", "... Box Set", "19CD"; never a
+    bare "Box" or "JukeBox"): one of a box's albums."""
+    src = Path(prop.source_dir)
+    if src.parent == src:
+        return False
+    import engine as _engine
+    return _engine.strong_box_name(src.parent.name)
+
+
+def _set_like_parent(prop) -> bool:
+    """SET-0: the album's parent folder is named as a set - a box beyond doubt, an album ("2013 -
+    The Original Mono Recordings"), or the release's own title - never a downloads, genre,
+    label or "Compilations" folder: only there are the folders beside it the set's other discs."""
+    src = Path(prop.source_dir)
+    parent = src.parent
+    if parent == src:
+        return False
+    import engine as _engine
+    if _engine.strong_box_name(parent.name) or _engine._ALBUM_FOLDER_NAME.match(parent.name):
+        return True
+    title = next((str(v) for t in prop.targets or () for v in _vals(t.get("album")) if str(v).strip()), "")
+    return bool(title) and _engine._names_release(parent.name, title)
+
+
+def _album_tops(prop) -> set:
+    """SET-0: the folders an album is made of - its own folder, the album folders a set joined
+    into it (SET-1, DSC-10, DSC-11: its source folder is then their parent) and the folders
+    right below its own that its files are in - each looked at against its siblings."""
+    src = Path(prop.source_dir)
+    tops = {src}
+    for m in getattr(prop, "set_members", None) or ():
+        if getattr(m, "folder", None) is not None:
+            tops.add(Path(m.folder))
+    tops |= {Path(x) for x in getattr(prop, "one_release_folders", None) or ()}
+    for f in prop.files or ():
+        d = Path(f).parent
+        if d != src and src in d.parents:
+            tops.add(src / d.relative_to(src).parts[0])
+    return tops
+
+
+def _kept_in_set(prop, whole_here=False, unresolved=False) -> str:
+    """SET-0, the one check: the name of a folder beside this album's that it belongs with - so it
+    is never taken out alone - or "". First by content: the local release index finds one release
+    (three discs or more) that holds this album's folder together with that one (engine.index_ties;
+    names play no part; the name comes back prefixed with NUL). Without such an answer, by names:
+    some discs only of a bigger release, or any album of a box beyond doubt, in a folder named as a
+    set (_set_like_parent). An album joined of several folders (SET-1's two-disc release found
+    inside a 55-disc box) is looked at folder by folder (_album_tops): one tied to a folder
+    outside it keeps the whole album where it is."""
+    src = Path(prop.source_dir)
+    if src.parent == src:
+        return ""
+    import engine as _engine
+    tops = _album_tops(prop)
+    for t in sorted(tops):
+        if t.parent == t:
+            continue
+        tied = (_engine.index_ties(t.parent).get(t) or set()) - tops
+        if tied:
+            return "\x00" + sorted(x.name for x in tied)[0]
+    if unresolved:
+        return ""
+    if ((_lone_discs(prop) and not whole_here) or _in_box_folder(prop)) and _set_like_parent(prop):
+        return _beside_siblings(prop)
+    return ""
+
+
+def _code_fold(s) -> str:
+    """(a code compared without spaces, dashes, dots or case)"""
+    return re.sub(r"[\s\-_./]", "", str(s or "")).lower()
+
+
+def _files_name_release(prop) -> bool:
+    """SET-0: the files' own tags already carry this release's ID, barcode or catalogue number (a
+    set filed before, looked at again): no new decision takes a disc out of its set."""
+    mine = {_code_fold(getattr(prop, "release_id", ""))} - {""}
+    for t in prop.targets or ():
+        for k in ("barcode", "catalognumber", "musicbrainz_albumid"):
+            mine |= {_code_fold(x) for x in _vals(t.get(k)) if str(x).strip()}
+    for f in list(prop.files or ())[:3]:
+        try:
+            m = ex.read_meta(f)
+        except Exception:                                # noqa: BLE001 - unreadable: no evidence
+            continue
+        for k in ("musicbrainz_albumid", "discogs_release_id", "barcode", "catalognumber"):
+            if {_code_fold(x) for x in (m.get(k) or ())} & mine:
+                return True
+    return False
+
+
 _DISC_FOLDER_NUMBER = re.compile(r"^(?:cd|disc|disk)\s*[-_.]?\s*0*(\d{1,3})\s*$", re.I)    # (a bare disc folder)
 
 
@@ -2325,6 +2461,14 @@ class Planner:
                     entry["claims"] = mine                 # (MOV-4: for a row planned again alone)
             return entry
 
+    def _set_whole_here(self, prop) -> bool:
+        """SET-0: the albums of this plan from PROP's parent folder bring every disc of its release."""
+        total = _set_total(prop)
+        cover, parent = self.__dict__.get("_set_cover") or {}, fnm.fold(str(Path(prop.source_dir).parent))
+        got = set().union(*[cover.get((parent, rid), set()) for rid in _release_ids(prop)] or [set()])
+        have = {int(d) for d in got if str(d).isdigit()}
+        return total >= 2 and set(range(1, total + 1)) <= have
+
     def _album_placed(self, prop) -> dict:
         try:
             return self._album(prop)
@@ -2374,11 +2518,13 @@ class Planner:
         files is one you asked for (never another album of the same folder, nor an album the
         files you asked for were grouped with since). MOV-5b: the profile's file_below_score
         files every album whatever its score - but never a Partial one (PARTIAL: no release proven)
-        nobody asked for."""
+        nobody asked for, and (2026-12-06) only an album proven exactly (_proven: never an album
+        whose pressing is a tie-break's guess or suggestion, or "album only"): a move needs a proven
+        match."""
         if self.file_anyway is True:
             return True
-        if not partial and getattr(self, "file_below_score", False):
-            return True
+        if not partial and getattr(self, "file_below_score", False) and _proven(prop):
+            return True                    # (SET-0 / MOV-5b: unasked, only a release proven exactly)
         return bool(self.file_anyway and prop.files) and all(
             os.path.realpath(str(f)) in self.file_anyway for f in prop.files)
 
@@ -2551,6 +2697,11 @@ class Planner:
                     entry["files"].append({"src": str(f), "dst": str(f), "op": "none", "changes": {}, "diff": [],
                                            "fingerprint": _fp(f)})
                 return entry
+            if ua == "move" and op == "move" and not getattr(prop, "quality_move", False) and \
+                    (sib := _kept_in_set(prop, False, unresolved=True)):
+                entry["notes"].append(f"beside '{sib.lstrip(chr(0))}' of the same set: marked where it is, "
+                                      f"not moved to the unresolved folder (SET-0)")
+                ua = "mark"
             op = "move" if ua == "move" else "in_place"
         elif vsplit:
             op, flat = self._split_op(entry, op, partial, organize_ok, conf)
@@ -2558,6 +2709,33 @@ class Planner:
                 entry["status"] = "skipped"
                 entry["label"] = "Skipped"
                 return entry
+        elif op in ("copy", "move") and identified and not self.asked_to_file(prop, partial=True) and \
+                (sib := _kept_in_set(prop, self._set_whole_here(prop))):
+            # SET-0: some discs only of a release of more, in a folder that sits beside other music
+            # folders ("TheCompleteColumbiaAlbumCollection/17 - Quiet Nights" beside 51 others):
+            # never taken out of them alone - the set is not proven whole. Tagged where it is,
+            # applied without a tick (ARCHITECTURE_V2 1b: holds are for filing only)
+            total = _set_total(prop)
+            have = sorted({d[0] if isinstance(d, tuple) else d for d in _prop_discs(prop)},
+                          key=lambda d: (str(d).isdigit() and int(d)) or 0)
+            if sib.startswith("\x00"):
+                sib = sib[1:]
+                words = (f"one release holds it together with the folder '{sib}' beside it (by every disc's "
+                         f"track lengths): it is not taken out of that set alone (SET-0)")
+            elif _lone_discs(prop) and not _in_box_folder(prop):
+                words = (f"disc {', '.join(map(str, have))} of a {total}-disc release, beside other music "
+                         f"folders ('{sib}'): the set is not proven whole, so this disc is not taken out of it (SET-0)")
+            else:
+                words = (f"one album of the box '{Path(prop.source_dir).parent.name}', beside its other albums "
+                         f"('{sib}'): the box is not proven one release, so this album is not taken out of it (SET-0)")
+            # (1b: tagged where it is without a tick - only filing waits; the note says why)
+            entry["notes"].append(words + ": " + ("not copied" if op == "copy" else "tagged in place, not moved"))
+            entry["set_kept"] = {"sibling": sib, "total": total}
+            if op == "copy":
+                entry["status"] = "skipped"
+                entry["label"] = "Skipped"
+                return entry
+            op = "in_place"
         elif op in ("copy", "move") and self._album_tier == "recording" and len(files) > 1:
             # FBK-4: an album's files tagged as their recordings - no album is proven to file them
             # under, and filed by each file's own artist they would be scattered (a compilation)
@@ -3376,6 +3554,8 @@ class Planner:
                         if op == "copy" and not changes and not fe.get("fix_pictures"):
                             fe["op"] = "none"            # already there
             entry["files"].append(fe)
+        if identified and op in ("copy", "move") and not getattr(self, "_in_place_note", None):
+            self._one_home(entry, prop)                  # SET-0: one album, one folder
         if identified:
             self._join_files(entry, prop)
         if identified and op == "in_place" and not renaming:
@@ -4399,6 +4579,30 @@ class Planner:
             info["other"] = other
         return None
 
+    def _one_home(self, entry, prop):
+        """SET-0: one album a set joined of sibling folders (SET-1, DSC-10) is filed into one album
+        folder (its disc folders inside it) - never into two (discs tagged with album titles of their own, kept below the replace threshold:
+        "Hell Awaits (Disc 1)" and "Live From Bochum 1985"). Else it is tagged where it is, the
+        whole of it, without a tick (_DuplicateCopy's way: nothing of it claimed; ARCHITECTURE_V2 1b)."""
+        if len(getattr(prop, "set_members", None) or ()) < 2 or getattr(prop, "one_release_folders", None):
+            return                       # (an album of sibling folders a set joined only; DSC-11's own check)
+        roots = set()
+        for fe in entry["files"]:
+            if fe.get("op") in ("copy", "move") and fe.get("dst") and \
+                    Path(str(fe["dst"])).suffix.lower() in AUDIO_EXT:
+                d = Path(fe["dst"]).parent
+                roots.add(d.parent if _DISC_NAME.match(d.name) else d)
+        if len(roots) < 2:
+            return
+        mine_src = {str(f) for f in prop.files}
+        for k_ in [k_ for k_, v_ in self.claimed.items() if v_ in mine_src]:
+            del self.claimed[k_]
+        (self.__dict__.get("_joins") or {}).pop(id(prop), None)
+        where = " and ".join(sorted(f"'{r.name}'" for r in roots)[:3])
+        raise _DuplicateCopy(            # (1b: tagged where it is, without a tick)
+            f"one album, which the naming would file into {len(roots)} folders ({where}): tagged where it is, "
+            f"not split (SET-0)")
+
     def _join_files(self, entry, prop):
         """DSC-12: an album joining the album of its release you have (_join_home) says so, and the
         album's files already there that TagMender's jobs tagged are made consistent with it in the
@@ -4836,6 +5040,14 @@ class Planner:
             if pr.status == "identified" and len(pr.files) > 1:
                 self._resident.append((fnm.fold(pr.source_dir), _release_ids(pr), pr.source_dir))
                 res_discs.setdefault(fnm.fold(pr.source_dir), set()).update(_prop_discs(pr))   # (MOV-4)
+        # SET-0: each release's discs that this plan's albums bring from one parent folder - a set
+        # whose sibling folders bring all its discs is whole, and filed whole (never held)
+        cover = self.__dict__.setdefault("_set_cover", {})
+        for pr in proposals:
+            if pr.status == "identified":
+                for rid in _release_ids(pr):
+                    key = (fnm.fold(str(Path(pr.source_dir).parent)), rid)
+                    cover.setdefault(key, set()).update(d[0] if isinstance(d, tuple) else d for d in _prop_discs(pr))
         albums = [self.album(pr) for pr in proposals]
         self._layers_apart(albums)
         _split_together(albums)

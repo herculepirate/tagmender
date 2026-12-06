@@ -1698,8 +1698,26 @@ def track_titles_agree(a, b):
     # TRK-11: a cover's credit or a bonus mark in brackets on either side left out too ("Your
     # Mistake [Agnostic Front cover] [bonus track]" is MusicBrainz's "Your Mistake")
     ca, cb = _CREDIT_BRACKETS.sub("", str(fa or "")).strip(), _CREDIT_BRACKETS.sub("", str(fb or "")).strip()
-    return bool(ca and cb) and (ca, cb) != (str(fa or ""), str(fb or "")) and \
-        _ratio(fold(strip_edition(ca)), fold(strip_edition(cb))) >= 0.9
+    if bool(ca and cb) and (ca, cb) != (str(fa or ""), str(fb or "")) and \
+            _ratio(fold(strip_edition(ca)), fold(strip_edition(cb))) >= 0.9:
+        return True
+    # TRK-12: a title naming its other title in brackets ("I Wants To Stay Here (aka I Loves You
+    # Porgy)" is MusicBrainz's "I Loves You, Porgy"): either of its names agreeing is enough
+    na, nb = _aka_names(a), _aka_names(b)
+    if len(na) > 1 or len(nb) > 1:
+        return any(x and y and track_titles_agree(x, y) for x in na for y in nb)
+    return False
+
+
+def _aka_names(t) -> list:
+    """TRK-12: a title's names - "Main (aka Other)" is ["Main", "Other"]; any other, itself."""
+    m = _AKA.search(str(t or ""))
+    if not m:
+        return [t]
+    return [_AKA.sub("", str(t)).strip(), m.group(1).strip()]
+
+
+_AKA = re.compile(r"\s*[\(\[]\s*(?:aka|a\.k\.a\.?|also known as)\s*[:\-]?\s+([^\)\]]+?)\s*[\)\]]", re.I)
 
 
 _CREDIT_BRACKETS = re.compile(r"\s*[\(\[][^\)\]]*\b(?:cover|covered|originally (?:by|performed)|written by|"

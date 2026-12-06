@@ -16,11 +16,18 @@ its own).
 Each FLAC is ~100 bytes of real (unique, verbatim) audio whose STREAMINFO claims the track's
 length, so its header length - what TagMender reads, via mutagen - is the release's.
 
+PERTURBATIONS (--perturb mix, or names): what real collections do to that - rips whose lengths
+drift, vinyl rips, MP3 / M4A files with encoder delay, a track missing or one extra, tags that
+lie, and releases hidden from the index the engine sees ("not in the database", a pressing not
+there, a Discogs-only release). Each case records its perturbations; see PERTURBATIONS below.
+Cases are generated one at a time (``Gen.case``): a run can stream, resume and run in parallel.
+
 Ground truth per case in ``<case>/case.json`` (see ``make_case``); the run is scored by
 tools/run_gen_benchmark.py.
 
     python3 tools/gen_benchmark.py --index PATH --n 100 --seed 1 --out DIR
     python3 tools/gen_benchmark.py --synthetic --n 20 --out DIR      # a FakeDump index
+    python3 tools/gen_benchmark.py --index PATH --n 100 --seed 11 --perturb mix --out DIR
 """
 from __future__ import annotations
 
@@ -47,7 +54,7 @@ for p in (ROOT, ROOT / "tools"):
 import release_index as ri  # noqa: E402
 import index_http as ih  # noqa: E402
 
-GEN_VERSION = 1
+GEN_VERSION = 2                    # (2: perturbations; each case on its own (Gen))
 # (the library root every case is planned from: named as a music library is, never read as an
 # artist or an album)
 LIB_NAME = "Music"
@@ -128,6 +135,122 @@ def write_flac(path: Path, length_ms: int, tags: dict | None, uniq: str, cd: boo
     path.write_bytes(data + fr)
 
 
+# --------------------------------------------------------------------------
+# Lossy files: an MP3 (Xing frame count, no LAME gapless info) and an M4A (mdhd duration) whose
+# header length is the track's PLUS the encoder's delay, as a player without gapless data reads
+# a real rip: an MP3 ~ +25..50 ms (576 + 529 samples, padded to whole 1152-sample frames), an
+# AAC M4A ~ +48..71 ms (2112 priming samples, whole 1024-sample frames)
+# --------------------------------------------------------------------------
+
+_MP3_HDR = bytes([0xFF, 0xFB, 0x90, 0x64])      # (MPEG-1 Layer III, 128 kbit/s, 44.1 kHz, joint stereo)
+_MP3_FRAME = 417                                # (144 * 128000 / 44100 bytes)
+
+
+def _lossy_tags(tags: dict | None) -> dict:
+    """Vorbis-style TAGS as EasyID3 / EasyMP4 keys (totals folded into "n/total")."""
+    if not tags:
+        return {}
+    t = {k: v for k, v in tags.items() if v not in (None, "") and k not in ("totaldiscs", "tracktotal")}
+    if tags.get("tracktotal") and t.get("tracknumber"):
+        t["tracknumber"] = f"{t['tracknumber']}/{tags['tracktotal']}"
+    if tags.get("totaldiscs") and t.get("discnumber"):
+        t["discnumber"] = f"{t['discnumber']}/{tags['totaldiscs']}"
+    return t
+
+
+def write_mp3(path: Path, length_ms: int, tags: dict | None, uniq: str) -> None:
+    """PATH: an MP3 whose Xing header gives LENGTH_MS plus the encoder delay (mutagen reads
+    frames * 1152 / 44100); TAGS (Vorbis-style keys) as ID3v2.3."""
+    samples = int(round(length_ms * _RATE / 1000))
+    frames = max(1, -(-(samples + 576 + 529) // 1152))
+    xing = bytearray(_MP3_FRAME)
+    xing[:4] = _MP3_HDR
+    xing[36:48] = b"Xing" + struct.pack(">II", 1, frames)
+    seed = hashlib.sha256(uniq.encode("utf-8")).digest()
+    body = b""
+    for k in range(4):                                    # (a few frames to sync on, unique bytes)
+        fr = bytearray(_MP3_FRAME)
+        fr[:4] = _MP3_HDR
+        fr[40:72] = hashlib.sha256(seed + bytes([k])).digest()
+        body += bytes(fr)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes(xing) + body)
+    t = _lossy_tags(tags)
+    if t:
+        import mutagen.easyid3
+        e = mutagen.easyid3.EasyID3()
+        for k, v in t.items():
+            e[k] = str(v)
+        e.save(path, v2_version=3)
+
+
+def _box(t: bytes, payload: bytes) -> bytes:
+    return struct.pack(">I", 8 + len(payload)) + t + payload
+
+
+def _fbox(t: bytes, flags: int, payload: bytes) -> bytes:
+    return _box(t, b"\0" + flags.to_bytes(3, "big") + payload)
+
+
+def _desc(tag: int, payload: bytes) -> bytes:
+    return bytes([tag, len(payload)]) + payload
+
+
+def write_m4a(path: Path, length_ms: int, tags: dict | None, uniq: str) -> None:
+    """PATH: an AAC M4A whose mdhd duration is LENGTH_MS plus AAC priming (mutagen and
+    ffprobe read it); TAGS (Vorbis-style keys) as iTunes atoms."""
+    samples = int(round(length_ms * _RATE / 1000))
+    nfr = -(-(samples + 2112) // 1024)
+    dur = nfr * 1024
+    matrix = struct.pack(">9I", 0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000)
+    mvhd = _fbox(b"mvhd", 0, struct.pack(">IIIIIH", 0, 0, _RATE, dur, 0x10000, 0x100) + b"\0" * 10 + matrix
+                 + b"\0" * 24 + struct.pack(">I", 2))
+    tkhd = _fbox(b"tkhd", 7, struct.pack(">IIIII", 0, 0, 1, 0, dur) + b"\0" * 8
+                 + struct.pack(">hhhH", 0, 0, 0x100, 0) + matrix + struct.pack(">II", 0, 0))
+    mdhd = _fbox(b"mdhd", 0, struct.pack(">IIIIHH", 0, 0, _RATE, dur, 0x55C4, 0))
+    hdlr = _fbox(b"hdlr", 0, struct.pack(">I", 0) + b"soun" + b"\0" * 12 + b"SoundHandler\0")
+    dcd = _desc(0x04, bytes([0x40, 0x15]) + b"\0\x01\x00" + struct.pack(">II", 128000, 128000)
+                + _desc(0x05, bytes([0x12, 0x10])))       # (AAC LC, 44.1 kHz, stereo)
+    esds = _fbox(b"esds", 0, _desc(0x03, struct.pack(">HB", 1, 0) + dcd + _desc(0x06, b"\x02")))
+    mp4a = _box(b"mp4a", b"\0" * 6 + struct.pack(">H", 1) + b"\0" * 8
+                + struct.pack(">HHHHI", 2, 16, 0, 0, _RATE << 16) + esds)
+    stbl_head = (_fbox(b"stsd", 0, struct.pack(">I", 1) + mp4a) + _fbox(b"stts", 0, struct.pack(">III", 1, nfr, 1024))
+                 + _fbox(b"stsc", 0, struct.pack(">IIII", 1, 1, nfr, 1)) + _fbox(b"stsz", 0, struct.pack(">II", 1, nfr)))
+    dinf = _box(b"dinf", _fbox(b"dref", 0, struct.pack(">I", 1) + _fbox(b"url ", 1, b"")))
+    ftyp = _box(b"ftyp", b"M4A " + struct.pack(">I", 0) + b"M4A mp42isom")
+    data = hashlib.sha256(uniq.encode("utf-8")).digest() * 4
+
+    def moov(off):
+        stbl = _box(b"stbl", stbl_head + _fbox(b"stco", 0, struct.pack(">II", 1, off)))
+        mdia = _box(b"mdia", mdhd + hdlr + _box(b"minf", _fbox(b"smhd", 0, b"\0" * 4) + dinf + stbl))
+        return _box(b"moov", mvhd + _box(b"trak", tkhd + mdia))
+    head = ftyp + moov(len(ftyp) + len(moov(0)) + 8)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(head + _box(b"mdat", data))
+    t = _lossy_tags(tags)
+    if t:
+        import mutagen.easymp4
+        e = mutagen.easymp4.EasyMP4(path)
+        for k, v in t.items():
+            e[k] = str(v)
+        e.save()
+
+
+AUDIO_EXT = {"flac": ".flac", "mp3": ".mp3", "m4a": ".m4a"}
+
+
+def write_audio(stem: Path, audio: str, length_ms: int, tags: dict | None, uniq: str, cd: bool = True) -> Path:
+    """STEM + the extension of AUDIO ("flac", "mp3", "m4a"), written; its path."""
+    path = stem.with_name(stem.name + AUDIO_EXT[audio])
+    if audio == "flac":
+        write_flac(path, length_ms, tags, uniq, cd=cd)
+    elif audio == "mp3":
+        write_mp3(path, length_ms, tags, uniq)
+    else:
+        write_m4a(path, length_ms, tags, uniq)
+    return path
+
+
 _JPEG = bytes.fromhex("ffd8ffe000104a46494600010100000100010000ffdb004300080606070605080707070909080a0c140d0c0b0b0c1912130f"
                       "141d1a1f1e1d1a1c1c20242e2720222c231c1c2837292c30313434341f27393d38323c2e333432ffc0000b080001000101"
                       "011100ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403"
@@ -197,9 +320,10 @@ class Sampler:
             return False
         return bool((info.get("title") or "").strip() and (info.get("artist") or "").strip())
 
-    def pick(self, stratum, fmt=None, known=None, tries=4000, exclude=()):
-        """A release of STRATUM (fmt "cd"/"vinyl", known lengths True/False when given); the
-        constraints relaxed (known, then fmt) when none is found. (info, relaxed list)."""
+    def pick(self, stratum, fmt=None, known=None, tries=4000, exclude=(), want=None):
+        """A release of STRATUM (fmt "cd"/"vinyl", known lengths True/False when given, WANT(info)
+        true when given - never relaxed); the constraints relaxed (known, then fmt) when none is
+        found. (info, relaxed list)."""
         b = self.buckets[stratum]
         if not b:
             return None, ["empty stratum"]
@@ -214,6 +338,8 @@ class Sampler:
                 if fmt and "fmt" not in relax and _fmt_class(info) != fmt:
                     continue
                 if known is not None and "known" not in relax and _known(info) != known:
+                    continue
+                if want is not None and not want(info):
                     continue
                 return info, relax
         return None, ["none found"]
@@ -273,19 +399,145 @@ def slice_equivalents(conn, discs_lengths, gid) -> list[str]:
 
 
 # --------------------------------------------------------------------------
+# Perturbations: what real collections do to a release's files (each case records which)
+# --------------------------------------------------------------------------
+
+# drift          track lengths as real rips have them: each track 0.3-1.5 % off (either way), now and
+#                then one track 3-8 % off; a CD rip still in whole sectors
+# vinyl_rip      a vinyl release ripped from the record: per-side speed 0-1.5 % off, each track up to
+#                3 % in all, run-in / run-out silence (0.5-5 s) on each side's first and last track,
+#                not in whole sectors, no disc ID
+# mp3, m4a       lossy files: the header length carries the encoder delay (write_mp3, write_m4a)
+# missing_track  one track absent (the last - a hidden or bonus track - or one in the middle)
+# extra_track    a file the release does not list: a hidden track after the last, or the pregap
+#                (track 0) of the first disc split off
+# bad_tags       tags that lie: another album title, no artist, or a typo in album and artist
+# not_in_db      the release's whole release group (and every release of the same discs) hidden
+#                from the index the engine and the stub see: nothing can be identified; the files
+#                must be kept together, tagged from what is known, never held, never joined wrong
+# pressing_missing  the release and every release of the same discs hidden, other releases of
+#                its group still there: the right album is findable, its pressing is not
+# discogs_only   as not_in_db, for a release Discogs has (the index lists its Discogs ids): the
+#                truth is a Discogs release, which this offline stub cannot serve - scored as
+#                not_in_db ("tagged from what is known, no wrong move")
+PERTURBATIONS = ("drift", "vinyl_rip", "mp3", "m4a", "missing_track", "extra_track", "bad_tags",
+                 "not_in_db", "pressing_missing", "discogs_only")
+HIDING = ("not_in_db", "pressing_missing", "discogs_only")
+_SECONDARY = ("drift", "mp3", "m4a", "bad_tags")
+_NEG_PERTS = ("drift", "mp3", "m4a", "bad_tags", "missing_track", "extra_track")
+
+
+def choose_perturbations(rng: random.Random, kind: str) -> list[str]:
+    """The perturbations of one case ("mix"): a set gets one (12 % none), sometimes a second of
+    drift / lossy / bad tags; the negative kinds none (30 %) or one or two that keep each album
+    what it is."""
+    if kind == "set":
+        if rng.random() < 0.12:
+            return []
+        out = [rng.choice(PERTURBATIONS)]
+        if rng.random() < 0.3:
+            sec = rng.choice(_SECONDARY)
+            if sec not in out and not ({sec, *out} >= {"mp3", "m4a"}) and not (sec == "drift" and "vinyl_rip" in out):
+                out.append(sec)
+        return out
+    if rng.random() < 0.3:
+        return []
+    out = [rng.choice(_NEG_PERTS)]
+    if rng.random() < 0.3:
+        sec = rng.choice(_NEG_PERTS)
+        if sec not in out and not ({sec, *out} >= {"mp3", "m4a"}):
+            out.append(sec)
+    return out
+
+
+def typo(s: str, rng: random.Random) -> str:
+    """S with one typing slip: two letters swapped, one dropped or one doubled."""
+    idx = [i for i, ch in enumerate(s) if ch.isalpha()]
+    if len(idx) < 3:
+        return s + s[-1:] if s else s
+    i = rng.choice(idx[1:-1])
+    k = rng.randrange(3)
+    if k == 0 and i + 1 < len(s):
+        return s[:i] + s[i + 1] + s[i] + s[i + 2:]
+    if k == 1:
+        return s[:i] + s[i + 1:]
+    return s[:i] + s[i] + s[i:]
+
+
+# --------------------------------------------------------------------------
 # Case building
 # --------------------------------------------------------------------------
 
 class CaseWriter:
-    def __init__(self, case_dir: Path, rng: random.Random):
+    def __init__(self, case_dir: Path, rng: random.Random, perturb=()):
         self.dir, self.rng = case_dir, rng
         self.lib = case_dir / LIB_NAME
         self.units = []               # ground truth units
         self.free = []                # files nothing is scored on (scans, notes)
         self.n_files = 0
+        self.perturb = list(perturb)
+        self.audio = "mp3" if "mp3" in self.perturb else "m4a" if "m4a" in self.perturb else "flac"
+        self.unit_plan = {}           # (begin_unit: this unit's missing / extra track, odd track, tags)
+        self.log = []                 # (what was perturbed, for case.json)
+        self.hidden = set()           # (release MBIDs hidden from the engine's index and the stub)
 
     def rel(self, p: Path) -> str:
         return str(p.relative_to(self.dir))
+
+    def begin_unit(self, info, media):
+        """Decide, once per unit, what its perturbations do to it."""
+        rng, p = self.rng, {}
+        pos_ok = [m for m in media if (m["track_count"] or 0) >= 3]
+        if "missing_track" in self.perturb and pos_ok:
+            m = rng.choice(pos_ok)
+            tc = m["track_count"]
+            p["missing"] = (m["position"], tc if rng.random() < 0.6 else rng.randint(2, tc - 1))
+            self.log.append({"unit": info["gid"], "missing": list(p["missing"])})
+        if "extra_track" in self.perturb and media:
+            if rng.random() < 0.5:
+                p["extra"] = ("hidden", media[-1]["position"], rng.randint(20_000, 300_000))
+            else:
+                p["extra"] = ("pregap", media[0]["position"], rng.randint(2_000, 45_000))
+            self.log.append({"unit": info["gid"], "extra": list(p["extra"])})
+        if "drift" in self.perturb and rng.random() < 0.35:
+            m = rng.choice(media)
+            p["odd"] = (m["position"], rng.randint(1, max(1, m["track_count"] or 1)),
+                        rng.choice((-1, 1)) * rng.uniform(0.03, 0.08))
+        if "bad_tags" in self.perturb:
+            k = rng.choice(["other_title", "no_artist", "typo"])
+            title, artist = info.get("title") or "", info.get("artist") or ""
+            if k == "other_title":
+                other = rng.choice(["Greatest Hits", f"The Best of {artist}", "Live",
+                                    " ".join(w.capitalize() for w in rng.sample(ih._WORDS, 2))])
+                p["tags"] = {"album": other}
+            elif k == "no_artist":
+                p["tags"] = {"artist": None, "albumartist": None}
+            else:
+                wrong = typo(artist, rng)
+                p["tags"] = {"album": typo(title, rng), "artist": wrong, "albumartist": wrong}
+            self.log.append({"unit": info["gid"], "bad_tags": k, **{a: b for a, b in p["tags"].items()}})
+        self.unit_plan = p
+
+    def _lengths(self, pos: int, lens: list[int], vinyl_rip: bool) -> list[int]:
+        """The lengths the files get: the release's, drifted as rips drift."""
+        rng, out = self.rng, list(lens)
+        if "drift" in self.perturb:
+            out = [int(round(x * (1 + rng.choice((-1, 1)) * rng.uniform(0.003, 0.015)))) for x in out]
+            odd = self.unit_plan.get("odd")
+            if odd and odd[0] == pos and 1 <= odd[1] <= len(out):
+                out[odd[1] - 1] = int(round(lens[odd[1] - 1] * (1 + odd[2])))
+        if vinyl_rip and out:
+            half = max(1, (len(out) + 1) // 2)                 # (sides A and B of the record)
+            for side in (range(0, half), range(half, len(out))):
+                if not side:
+                    continue
+                speed = rng.uniform(-0.015, 0.015)
+                for i in side:
+                    f = max(-0.03, min(0.03, speed + rng.uniform(-0.008, 0.008)))
+                    out[i] = int(round(out[i] * (1 + f)))
+                out[side[0]] += rng.randint(500, 3000)       # (run-in)
+                out[side[-1]] += rng.randint(1000, 5000)     # (run-out)
+        return out
 
     def disc_files(self, info, medium, folder: Path, tags_mode: str, album_tag: str, total_discs: int,
                    year: int, name_style: str, flat_prefix: bool, lengths_override=None) -> dict:
@@ -293,10 +545,23 @@ class CaseWriter:
         gid, artist, pos = info["gid"], info.get("artist") or "", medium["position"]
         lens = medium["lengths_ms"] or [0] * medium["track_count"]
         names = ih.release_tracks(info)
+        vinyl = ih.is_vinyl(medium["format"])
+        vinyl_rip = "vinyl_rip" in self.perturb
+        real = [ln if ln > 0 else (lengths_override or {}).get((pos, i)) or self.rng.randint(90_000, 420_000)
+                for i, ln in enumerate(lens, 1)]
+        real = self._lengths(pos, real, vinyl_rip)
+        tracks = [(i, names[(pos, i)][0], ln) for i, ln in enumerate(real, 1)]
+        up = self.unit_plan
+        if up.get("missing") and up["missing"][0] == pos:
+            tracks = [t for t in tracks if t[0] != up["missing"][1]]
+        ex = up.get("extra")
+        if ex and ex[1] == pos:
+            if ex[0] == "pregap":
+                tracks.insert(0, (0, "Pregap", ex[2]))
+            else:
+                tracks.append((len(lens) + 1, "Hidden Track", ex[2]))
         out = {}
-        for i, ln in enumerate(lens, 1):
-            real = ln if ln > 0 else (lengths_override or {}).get((pos, i)) or self.rng.randint(90_000, 420_000)
-            title = names[(pos, i)][0]
+        for i, title, ln in tracks:
             if name_style == "track":
                 base = f"Track {i:02d}"
             else:
@@ -310,8 +575,12 @@ class CaseWriter:
                 if tags_mode == "correct":
                     tags.update({"discnumber": str(pos), "totaldiscs": str(total_discs),
                                  "tracktotal": str(len(lens))})
-            path = folder / (safe(base) + ".flac")
-            write_flac(path, real, tags, f"{self.dir.name}|{gid}|{pos}|{i}", cd=not ih.is_vinyl(medium["format"]))
+                for k, v in (up.get("tags") or {}).items():
+                    if k == "album" and tags_mode == "own_album":
+                        continue
+                    tags[k] = v
+            path = write_audio(folder / safe(base), self.audio, ln, tags, f"{self.dir.name}|{gid}|{pos}|{i}",
+                               cd=not (vinyl or vinyl_rip))
             out[self.rel(path)] = pos
             self.n_files += 1
         return out
@@ -333,8 +602,8 @@ class CaseWriter:
             title = f"Bonus {ih.track_title('bonus', artist, 99, i, 0)}"
             tags = ({"title": title, "artist": artist, "albumartist": artist, "album": f"{name} {year}",
                      "tracknumber": str(i)} if tagged else None)
-            p = d / f"{i:02d} - {safe(title)}.flac"
-            write_flac(p, self.rng.randint(61_000, 333_000), tags, f"{self.dir.name}|bonus|{i}")
+            p = write_audio(d / f"{i:02d} - {safe(title)}", self.audio, self.rng.randint(61_000, 333_000), tags,
+                            f"{self.dir.name}|bonus|{i}")
             files[self.rel(p)] = 1
             self.n_files += 1
         self.units.append({"name": "bonus", "role": "foreign", "gid": None, "accept_gids": [],
@@ -378,8 +647,24 @@ def box_name(rng, info, n, year, neutral):
                        f"{artist} - {title} [{year}] [FLAC]", f"{year} - {title}"])
 
 
-def make_set_case(cw: CaseWriter, conn, info, rng, relaxed, stratum):
-    """A positive case: one release, its discs laid out one of the ways people do."""
+def group_gids(conn, side, rg, limit=3000) -> list[str]:
+    """The releases of release group RG (from the search sidecar)."""
+    ids = [r[0] for r in side.execute("SELECT release FROM rg WHERE rg = ? LIMIT ?", (rg, limit))]
+    out = []
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        out += [r[0] for r in conn.execute("SELECT gid FROM release WHERE id IN (%s)" % ",".join("?" * len(part)), part)]
+    return out
+
+
+def group_of(conn, gid) -> str | None:
+    row = conn.execute("SELECT release_group_gid FROM release WHERE gid = ?", (gid,)).fetchone()
+    return row[0] if row else None
+
+
+def make_set_case(cw: CaseWriter, conn, info, rng, relaxed, stratum, side=None):
+    """A positive case: one release, its discs laid out one of the ways people do (and as
+    CW.perturb perturbs it)."""
     artist, title = info.get("artist") or "", info.get("title") or ""
     year = ih.group_year(info.get("release_group_gid"), info["gid"])
     media = _audio(info)
@@ -403,6 +688,8 @@ def make_set_case(cw: CaseWriter, conn, info, rng, relaxed, stratum):
                       ["none", "album_only", "correct"])
     if n == 1 and tags == "album_only":
         tags = "correct"
+    if "bad_tags" in cw.perturb and tags == "none":       # (tags that lie need tags)
+        tags = "album_only" if n > 1 else "correct"
     layout["tags"] = tags
     pname = box_name(rng, info, n, year, neutral)
     if pname == "__ARTIST__":
@@ -419,6 +706,7 @@ def make_set_case(cw: CaseWriter, conn, info, rng, relaxed, stratum):
             return (m.get("title") or "").strip() or f"{title} (Disc {m['position']})"
         return title
 
+    cw.begin_unit(info, media)
     order = list(media)
     rng.shuffle(order)                                    # (siblings created in a shuffled order)
     if shape == "flat":
@@ -466,11 +754,33 @@ def make_set_case(cw: CaseWriter, conn, info, rng, relaxed, stratum):
                                            len(media), year, name_style, False))
     discs_lengths = [m["lengths_ms"] for m in media]
     accept = (slice_equivalents if partial else equivalents)(conn, discs_lengths, info["gid"])
-    cw.units.append({"name": "release", "role": "release", "gid": info["gid"], "accept_gids": accept,
-                     "accept_groups": groups_of(conn, accept),
-                     "containing_gids": containing(conn, discs_lengths, accept),
-                     "files": files, "keep_together": True, "must_join": True,
-                     "check_discs": len(_audio(info)) > 1})
+    unit = {"name": "release", "role": "release", "gid": info["gid"], "group": info.get("release_group_gid"),
+            "accept_gids": accept, "accept_groups": groups_of(conn, accept),
+            "containing_gids": containing(conn, discs_lengths, accept),
+            "files": files, "keep_together": True, "must_join": True,
+            "check_discs": len(_audio(info)) > 1}
+    hide = set()
+    mode = next((x for x in cw.perturb if x in HIDING), None)
+    if mode == "pressing_missing" and side is not None:
+        hide = set(accept)
+        siblings = [g for grp in unit["accept_groups"] for g in group_gids(conn, side, grp) if g not in hide]
+        if siblings:
+            unit.update({"accept_gids": [], "pressing_unprovable": True})
+            layout["visible_siblings"] = len(siblings)
+        else:                                             # (no other pressing: nothing of it is left)
+            mode = "not_in_db"
+            layout["pressing_missing_as"] = "not_in_db"
+    if mode in ("not_in_db", "discogs_only") and side is not None:
+        hide = set(accept)
+        for grp in unit["accept_groups"]:
+            hide.update(group_gids(conn, side, grp))
+        unit.update({"accept_gids": [], "accept_groups": [], "expect_unknown": True})
+        if mode == "discogs_only":
+            unit["discogs_ids"] = list(info.get("discogs_ids") or [])
+    if hide:
+        cw.hidden.update(hide)
+        layout["hidden"] = len(hide)
+    cw.units.append(unit)
     if rng.random() < 0.15:
         cw.bonus(top, artist, year, tagged=tags != "none")
         layout["bonus"] = True
@@ -489,9 +799,11 @@ def album_folder_name(rng, info, year) -> str:
 
 def _standalone_unit(cw, conn, rng, info, folder, tags, year, accept=None):
     m = _audio(info)[0]
+    cw.begin_unit(info, [m])
     files = cw.disc_files(info, m, folder, tags, info.get("title") or "", 1, year, "title", False)
     accept = accept or equivalents(conn, [m["lengths_ms"]], info["gid"])
     cw.units.append({"name": f"album:{info['title']}", "role": "album", "gid": info["gid"],
+                     "group": info.get("release_group_gid"),
                      "accept_gids": accept, "accept_groups": groups_of(conn, accept),
                      "containing_gids": containing(conn, [m["lengths_ms"]], accept),
                      "files": files, "keep_together": True, "must_join": True, "check_discs": False})
@@ -540,6 +852,8 @@ def make_artist_case(cw: CaseWriter, conn, side, sampler, rng):
         if len(picked) < 2:
             continue
         tags = rng.choice(["none", "correct", "correct"])
+        if "bad_tags" in cw.perturb:                      # (tags that lie need tags)
+            tags = "correct"
         top = cw.lib / safe(artist)
         names = set()
         for o in picked:
@@ -579,6 +893,8 @@ def make_compilation_case(cw: CaseWriter, conn, sampler, rng):
         if len(parts) != len(_audio(info)):
             continue
         tags = rng.choice(["none", "correct", "correct"])
+        if "bad_tags" in cw.perturb:                      # (tags that lie need tags)
+            tags = "correct"
         names = set()
         for o in parts:
             year = ih.group_year(o.get("release_group_gid"), o["gid"])
@@ -614,7 +930,91 @@ def plan_mix(n, rng):
     return kinds
 
 
-def generate(index_path, out_dir, n=20, seed=1, work_dir=None, progress=print) -> list[dict]:
+class Gen:
+    """Generates case I of a run (INDEX, N, SEED, PERTURB) on its own: the case's release, layout and
+    perturbations depend on (seed, i) only - not on the cases before it - so a run can be
+    generated case by case, resumed, or split between worker processes, each case written,
+    planned and deleted in turn (streaming: tools/run_gen_benchmark.py --stream).
+
+    PERTURB: "none" (no perturbation), "mix" (choose_perturbations: most cases one), or
+    perturbation names joined by "," (every case those that apply to it)."""
+
+    def __init__(self, index_path, n, seed=1, perturb="none", work_dir=None, progress=print):
+        self.index_path, self.n, self.seed, self.perturb = str(index_path), n, seed, perturb
+        self.conn = ri.open_index(index_path)
+        if self.conn is None:
+            raise SystemExit(f"no usable release index at {index_path}")
+        side_path = ih.build_sidecar(index_path, work_dir or Path(tempfile.gettempdir()) / "tm-genbench-cache",
+                                     progress=progress)
+        self.side = sqlite3.connect(f"file:{side_path}?mode=ro", uri=True)
+        t0 = time.time()
+        self.sampler = Sampler(self.conn, random.Random(seed * 7919 + 1))
+        if progress:
+            progress(f"sampler: {', '.join(f'{k}: {len(v)}' for k, v in self.sampler.buckets.items())} releases "
+                     f"({time.time() - t0:.0f}s)")
+        self.kinds = plan_mix(n, random.Random(seed))
+        bad = [x for x in str(perturb).split(",") if x not in ("none", "mix", "") and x not in PERTURBATIONS]
+        if bad:
+            raise SystemExit(f"unknown perturbation(s): {', '.join(bad)} (known: {', '.join(PERTURBATIONS)})")
+
+    def close(self):
+        self.side.close()
+        self.conn.close()
+
+    def perturbations(self, i) -> list[str]:
+        kind = self.kinds[i][0]
+        if self.perturb in ("none", "", None):
+            return []
+        if self.perturb == "mix":
+            return choose_perturbations(random.Random(f"{self.seed}:perturb:{i}"), kind)
+        want = [x for x in self.perturb.split(",") if x]
+        return want if kind == "set" else [x for x in want if x in _NEG_PERTS]
+
+    def case(self, i, out_dir: Path) -> dict | None:
+        """Write case I (0-based) into OUT_DIR / its id; its case.json (None: no release found)."""
+        kind, st, fmt, known = self.kinds[i]
+        cid = f"c{i + 1:05d}" if self.n > 9999 else f"c{i + 1:04d}"
+        crng = random.Random(f"{self.seed}:{cid}")
+        self.sampler.rng = random.Random(f"{self.seed}:{cid}:pick")
+        pert = self.perturbations(i)
+        cdir = Path(out_dir) / cid
+        if cdir.exists():
+            shutil.rmtree(cdir)
+        cw = CaseWriter(cdir, crng, pert)
+        meta = None
+        conn = self.conn
+        if kind == "set":
+            if "vinyl_rip" in pert:
+                fmt = "vinyl"
+            want = (lambda inf: bool(inf.get("discogs_ids"))) if "discogs_only" in pert else None
+            info, relaxed = self.sampler.pick(st, fmt, known, want=want)
+            if info is None and want is not None:           # (no release with a Discogs link: not in the db)
+                cw.perturb = pert = [("not_in_db" if x == "discogs_only" else x) for x in pert]
+                info, relaxed = self.sampler.pick(st, fmt, known)
+            if info:
+                meta = make_set_case(cw, conn, info, crng, relaxed, st, side=self.side)
+        elif kind == "artist_albums":
+            meta = make_artist_case(cw, conn, self.side, self.sampler, crng)
+        else:
+            meta = make_compilation_case(cw, conn, self.sampler, crng)
+        if meta is None:                                  # (none found of that kind: a set instead)
+            if cdir.exists():
+                shutil.rmtree(cdir)
+            cw = CaseWriter(cdir, crng, pert if kind == "set" else [x for x in pert if x in _NEG_PERTS])
+            info, relaxed = self.sampler.pick("2")
+            if not info:
+                return None
+            meta = make_set_case(cw, conn, info, crng, relaxed + [f"no {kind} found"], "2", side=self.side)
+        case = {"id": cid, "gen_version": GEN_VERSION, "seed": self.seed, "plan_path": LIB_NAME, **meta,
+                "perturbations": cw.perturb, "perturb_log": cw.log, "audio": cw.audio,
+                "hidden_gids": sorted(cw.hidden),
+                "units": cw.units, "free_files": cw.free, "n_files": cw.n_files}
+        cdir.mkdir(parents=True, exist_ok=True)
+        (cdir / "case.json").write_text(json.dumps(case, indent=1, ensure_ascii=False), encoding="utf-8")
+        return case
+
+
+def generate(index_path, out_dir, n=20, seed=1, work_dir=None, progress=print, perturb="none") -> list[dict]:
     """Write N cases into OUT_DIR (emptied first when it holds an earlier run); the case list."""
     out_dir = Path(out_dir)
     if out_dir.exists():
@@ -622,52 +1022,24 @@ def generate(index_path, out_dir, n=20, seed=1, work_dir=None, progress=print) -
             raise SystemExit(f"{out_dir} is not empty and holds no earlier benchmark: refused")
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
-    conn = ri.open_index(index_path)
-    if conn is None:
-        raise SystemExit(f"no usable release index at {index_path}")
-    side_path = ih.build_sidecar(index_path, work_dir or out_dir.parent / "tm-genbench-cache", progress=progress)
-    side = sqlite3.connect(f"file:{side_path}?mode=ro", uri=True)
-    rng = random.Random(seed)
-    t0 = time.time()
-    sampler = Sampler(conn, random.Random(seed * 7919 + 1))
-    if progress:
-        progress(f"sampler: {', '.join(f'{k}: {len(v)}' for k, v in sampler.buckets.items())} releases "
-                 f"({time.time() - t0:.0f}s)")
+    g = Gen(index_path, n, seed=seed, perturb=perturb, work_dir=work_dir or out_dir.parent / "tm-genbench-cache",
+            progress=progress)
     cases = []
-    used = set()
-    for i, (kind, st, fmt, known) in enumerate(plan_mix(n, rng)):
-        cid = f"c{i + 1:04d}"
-        crng = random.Random(f"{seed}:{cid}")
-        cdir = out_dir / cid
-        cw = CaseWriter(cdir, crng)
-        meta = None
-        if kind == "set":
-            info, relaxed = sampler.pick(st, fmt, known, exclude=used)
-            if info:
-                used.add(info["id"])
-                meta = make_set_case(cw, conn, info, crng, relaxed, st)
-        elif kind == "artist_albums":
-            meta = make_artist_case(cw, conn, side, sampler, crng)
-        else:
-            meta = make_compilation_case(cw, conn, sampler, crng)
-        if meta is None:                                  # (none found of that kind: a set instead)
-            info, relaxed = sampler.pick("2", exclude=used)
-            if not info:
-                continue
-            used.add(info["id"])
-            meta = make_set_case(cw, conn, info, crng, relaxed + [f"no {kind} found"], "2")
-        case = {"id": cid, "gen_version": GEN_VERSION, "seed": seed, "plan_path": LIB_NAME, **meta,
-                "units": cw.units, "free_files": cw.free, "n_files": cw.n_files}
-        (cdir / "case.json").write_text(json.dumps(case, indent=1, ensure_ascii=False), encoding="utf-8")
-        cases.append({"id": cid, "kind": case["kind"], "expect": case["expect"], "files": cw.n_files})
+    for i in range(n):
+        case = g.case(i, out_dir)
+        if case is None:
+            continue
+        cases.append({"id": case["id"], "kind": case["kind"], "expect": case["expect"], "files": case["n_files"],
+                      "perturbations": case["perturbations"]})
         if progress:
-            progress(f"{cid} {case['kind']:17} {case['expect']:17} {cw.n_files:5d} files  "
-                     f"{json.dumps(case.get('layout'), ensure_ascii=False)[:150]}")
+            progress(f"{case['id']} {case['kind']:17} {case['expect']:17} {case['n_files']:5d} files  "
+                     f"{','.join(case['perturbations']) or '-':24} "
+                     f"{json.dumps(case.get('layout'), ensure_ascii=False)[:130]}")
     (out_dir / "cases.json").write_text(json.dumps({"index": str(index_path), "seed": seed, "n": n,
-                                                    "gen_version": GEN_VERSION, "cases": cases}, indent=1),
+                                                    "perturb": perturb, "gen_version": GEN_VERSION,
+                                                    "cases": cases}, indent=1),
                                         encoding="utf-8")
-    side.close()
-    conn.close()
+    g.close()
     return cases
 
 
@@ -749,6 +1121,8 @@ def main(argv=None):
     ap.add_argument("--out", default=str(Path(tempfile.gettempdir()) / "tm-genbench" / "cases"))
     ap.add_argument("--n", type=int, default=20)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--perturb", default="none",
+                    help=f"none, mix, or perturbations joined by ',' ({', '.join(PERTURBATIONS)})")
     a = ap.parse_args(argv)
     out = Path(a.out).expanduser().resolve()
     for bad in ("/media/", "/mnt/"):
@@ -760,7 +1134,7 @@ def main(argv=None):
         build_synthetic_index(index, seed=a.seed)
     if not index:
         index = str(ri.default_index_path())
-    generate(index, out, n=a.n, seed=a.seed)
+    generate(index, out, n=a.n, seed=a.seed, perturb=a.perturb)
     print(f"written: {out}")
 
 

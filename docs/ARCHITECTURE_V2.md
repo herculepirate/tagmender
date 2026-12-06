@@ -1,0 +1,230 @@
+# Architecture v2: one identity core, accurate and fast tags
+
+Status: proposal, 2026-12-06. Supersedes the direction parts of PLAN_SETS_AND_SPEED.md (its
+measurements and findings stay valid). Covers Discogs Enrichment (the Picard plugin), TagMender
+(its standalone extension: files, jobs, watcher, its own window) and CoverUp.
+
+## 1. The goal, as measurable targets
+- **Coverage:** 99.99 % of albums tagged without you (1a); none waits.
+- **Accuracy, per confidence tier** (written into the tags): pressing proven / album proven / closest.
+  Right album >= 99.5 %; 0 wrong moves; 0 wrong joins; the "closest" tier is tracked as debt to revisit.
+- **Speed:** first tags (album-wide, from the identified release) in < 5 s; the pressing proven
+  from scans afterwards; Picard's window never paused > 50 ms by the plugin.
+- **Alignment:** the plugin and TagMender give the **same release and pressing** for the same
+  files - checked by one shared test set, every release.
+
+## 1a. The bar: 99.99 % without you
+At most 1 album in 10,000 may need the owner. Measured, not assumed: the generated benchmark runs
+at 10,000+ cases (offline, about 2 hours), every past intervention is replayed as a regression
+case, and the real library sample is held out. A class of failure found in any of them is fixed
+as a class (evidence or decision), never per album. The rare remaining case is still tagged (the
+closest release) and listed afterwards - never a stop.
+
+## 1b. Decision policy (2026-12-06, the owner's requirement; overrides every "held" design)
+**Every record is tagged without intervention.** The core always returns a release to write:
+1. **The actual pressing** when the copy proves it: barcode, catalogue number, matrix, disc ID,
+   scans; written with every field of that pressing.
+2. **Else the original release** of the album in the copy's format (earliest official), with
+   the album's data pooled from all its releases.
+3. **Either way, every credit** of the release and its recordings: producer, mixer, engineers,
+   performers with instruments, composer, lyricist, arranger, conductor, orchestra, labels,
+   ISRCs, work data - from MusicBrainz relationships and Discogs credits, merged.
+4. **On a clash, the closest wins** and the tagging moves forward; the evidence and the
+   runner-up are written to the album's TagMender notes tag, so a later run can revisit it.
+5. **Holds exist only for filing**: an album whose set is not proven whole is tagged where it
+   is (never moved apart), not held. Nothing waits for a click to be tagged.
+6. A site being busy is no verdict: the album is tagged from what is known and looked up again
+   by itself later.
+
+## 1c. Every past intervention, and the design's answer
+164 owner interventions (~200 albums, Nov 4 - Dec 6; ~15 % of 1,351 applied albums, a lower
+bound) plus the measured outcomes: 22.4 % of applied albums not proven exact; 52 % of the plugin's
+verdicts "review"/"nomatch"; **56 % of MusicBrainz requests answered busy (503/429)**. Inventory (kept outside the repository: it names the owner's albums):
+~/.local/share/tagmender/benchmark/interventions.md, classified by root cause. Each class and its answer:
+
+| Class (owner reports) | Design answer |
+|---|---|
+| Box / multi-disc split, disc mapping (28) | content hypotheses over the index (3.2), any order, partial/slice; one safety invariant (3.5); watcher never moves (3.6) |
+| Held / Unresolved despite evidence (10) | decision policy 1b: no holds for tags; thresholds only gate *moves* |
+| Pressing tie / unproven (11) | deterministic closest-pressing scorer (copy's codes > country/format preference > earliest); always writes; runner-up in notes |
+| Discogs vs MB disagreement, wrong Picard release (12) | one core decides for both products; the plugin writes the core's release, not Picard's first match |
+| Artist credit / album artist (12, recurring) | one shared rule in the core; parity test; each past case a fixture |
+| Media type (10) | media evidence (TOC sectors, sample rate/bit depth, source tags, scans) scored in the core, shared |
+| OCR / scans not read (8) | scans found by content (images in the tree), OCR once at arrival, shared cache |
+| Speed / stalls (12) + MB busy (systemic) | **local-first data**: MusicBrainz in full from its dump (titles, credits, relationships - not only lengths), Discogs from its dump; the web only for pictures and what changed since the dump; two queues in the plugin |
+| Missing credits (6) | shared credits map, track relationships always (credits_map) |
+| Edition / version naming (6), folder parsing (4), duplicates (4), compilations (2), classical (1) | evidence and naming in the core, shared; each past case a fixture |
+| Not in any database (6) | tagged from what is known (files, folder, web), marked as such; never a stop |
+| File operations (8) | journaled moves + undo (exists); one-home check; watcher never moves |
+| UI confusion (17), config (4) | fewer states (no holds -> no "held", "busy", "review" rows for tags); one profile setting per decision |
+
+**Fixes did not hold across versions** (box sets reported 11 times; one album-artist bug 4 times)
+and **the plugin lacked TagMender's rules**: so every past intervention becomes a replayed
+regression fixture (folder skeleton + cached answers), run in both products on every release.
+
+## 1d. Advisor review (Claude Fable 5.2, 2026-12-06) and what changed
+Verdict: 99.99 % *without intervention* is reachable; 99.99 % *correct* is not by policy alone -
+"always write" must not become "silently guess". Realistic ceilings: right album 98-99.5 %,
+exact pressing 60-85 % (copies with no barcode, log or scans can't be proven by any design).
+Adopted:
+1. **Confidence tier in every album's tags** (pressing proven / album proven / closest) and
+   **verification by signals not used to choose** (MusicBrainz<->Discogs link agreement, existing
+   tags, AcoustID as verifier). The closest pressing is written (the owner's rule); when the
+   verifiers contradict it, only the fields every competing candidate agrees on are written.
+2. **Idempotence test:** re-running on its own output gives the same release - the cheapest guard
+   against "fixes not holding".
+3. **Intervention replay harness first** (all 164 past cases as fixtures), and a harder generated
+   benchmark: length jitter / rip offsets / vinyl drift, lossy files, hidden and missing tracks,
+   wrong tags, releases removed from the index (not in any database), Discogs-only releases;
+   30,000 clean cases to show 1 in 10,000.
+4. **No big-bang core rewrite:** a strangler - an `Evidence -> Decision` interface around today's
+   code; the plugin calls the same decide and its own ~40 pick/tie-break functions in
+   discogs_decide.py are retired. Margins fitted from the benchmark; every rule ID tied to a fixture.
+5. **Local-first data first among the builds:** titles, credits and relationships local
+   (MusicBrainz JSON dump or joined tables), read in the helper process, never on Picard's thread;
+   index presence recorded in each decision and checked by the alignment test.
+6. **Safe filing class now:** a dropped top-level folder may be moved as one unit (it cannot split
+   a set); only per-disc regrouping waits for the benchmark.
+7. **Policy tables:** album artist, edition naming and media rules in one declarative table with
+   fixtures, shared by both products (the recurring taste classes).
+8. **How the work is run:** today's work lands in reviewable commits on a branch (one integrator;
+   agents in their own worktrees; merges only through the replay and benchmark gate; at most one
+   release a day); edited existing tests are diffed by a reviewer; nothing sets
+   TAGMENDER_WATCH_MAY_MOVE outside tests.
+Deferred: full core extraction, CoverUp, AcoustID as a selector, per-disc watcher moves.
+
+## 2. What was wrong with the old shape (and with today's first fixes)
+1. Decisions come out of the **order of ~380 rules** (if/elif chains). A new failure got a new
+   rule; rules interact in ways nobody can reason about (14 % of new code redone in 4 weeks).
+2. **Names decide before content.** Sets were joined by folder names, capped at 8-40 discs because
+   each disc cost web requests. Today's SET-1 still runs only where the folder's name looks like
+   a set, and SET-0 (never split) only protects such folders.
+3. **Alignment is partial.** The plugin vendors TagMender's leaf modules (match_core, readers,
+   OCR) but decides with its own discogs_decide.py; set logic lives only in TagMender's engine.
+   CoverUp shares nothing.
+4. **Speed:** one queue does OCR before each album's look-up; nothing is shown meanwhile.
+5. **The watcher moves files unattended** on the strength of a rule tier.
+
+## 3. Target architecture
+
+```
+            +--------------------------- tm_core (pure, vendored as is) ---------------------------+
+ files ---> | Evidence  ->  Hypotheses  ->  Scores  ->  Decision  ->  Trace                        |
+            |  discs, lengths,   separate / one     content first:      release, pressing,       |
+            |  disc IDs, tags,   release / slice /  disc IDs > finger-  disc map, confidence,     |
+            |  codes, scans      several releases   prints > lengths >  margin, held reason       |
+            |                                       codes > names(prior)                         |
+            |        ^ Release index (MB dump + Discogs dump, local)   ^ Net (cache, pacing, busy) |
+            +-------------------------------------------------------------------------------------+
+               |                         |                                  |
+   Discogs Enrichment (Picard)     TagMender (standalone)               CoverUp (Picard)
+   tags in Picard; identity        files, plans, jobs, undo, watcher;  pictures for the
+   queue + pressing queue          same core, same decisions           core's release
+```
+
+**tm_core** is a new pure package: no file system walking, no Qt, no profile, no threads. Input: an
+`Evidence` object (what was read from a folder tree); output: a `Decision`. TagMender is its home;
+both plugins vendor it whole (a small package, not an AST closure of a 12k-line engine). Each shell
+only gathers evidence and acts on the decision.
+
+### 3.1 Evidence (read once, cached, shared)
+Per folder tree: discs in natural order (an album's own Disc N folders included), per disc the
+track count, lengths, disc ID / TOC (rip log, cue), per file tags (IDs, barcode, catno), the scans'
+codes (OCR, done once and cached for all three products - ideally precomputed when files arrive),
+and optionally AcoustID fingerprints.
+
+### 3.2 Hypotheses and scoring (replaces the set-rule chain)
+For a folder of folders the core scores, from content: **separate albums** (each its own release),
+**one release** (all discs), **a slice** of one (discs 6-10 of 11), **several releases**. Signals
+in order of strength: disc IDs, AcoustID recording->release intersection (vinyl, web, cue-only),
+track lengths (any folder order: an assignment, not a chain), barcode / catalogue number from
+files or scans; folder names are only a weak prior. **It acts only when the best hypothesis wins
+by a set margin**; otherwise it writes the closest (1b), at the "closest" tier, never a hold. The pressing is a second
+step inside the chosen release group, as today's rules do (they stay, as the pressing scorer).
+
+### 3.3 Release index
+Local sqlite from the MusicBrainz dump (built) and the Discogs dump (next: releases with quantity
+>= 2 or "Box Set", discs parsed from positions; needed for Discogs-only releases such as the
+Prestige volumes). Refreshed when you ask. Read-only for all three products.
+
+### 3.3b Local-first data (answer to "MusicBrainz busy" on 56 % of requests)
+The index grows from "lengths and disc IDs" to **everything tagging needs from MusicBrainz**: release,
+medium, track titles, artist credits, recordings, works, relationships (credits), labels, ISRCs,
+release groups - all in the CC0 core dump already downloaded. Discogs' monthly dump adds its
+releases, credits, identifiers and masters. Then identification *and* tagging read local data;
+the web is asked only for cover art, for releases newer than the dump, and when the user wants a
+live refresh. Size estimate: tens of GB on the 434 GB free; refreshed from each new dump.
+
+### 3.4 Net
+One HTTP layer: persistent cache (the plugin's new disk cache, generalised), each site's own pace,
+"busy" is never a verdict (OUT-3).
+
+### 3.5 Safety: one invariant, not a branch
+After any plan, before anything is executed, one check over the whole plan, independent of names:
+**an album is never moved out of a folder tree when the index (or the decision) says a release
+holds it together with a sibling**, and never when its release has more discs than the folder
+brings and the siblings hold music. No rule can bypass it.
+
+### 3.6 Watcher: autonomy earned
+Until the benchmark shows 0 wrong moves on >= 200 confirmed held-out cases: the watcher **tags in
+place, never moves**, does nothing when MusicBrainz/Discogs is busy or the index is missing, and
+writes its plans for you to audit (dry-run period). Then moves are allowed with two independent
+content signals, a cap on moves per hour, and a stop at the first held album in a tree.
+
+### 3.7 Speed in the plugin (no new threads in Picard)
+Two queues: **identity** (index + MB link + cached fetch: milliseconds-seconds, every loaded album
+at once) and **pressing** (OCR of scans, low priority, in the OCR helper process outside Picard's
+interpreter). First tags appear marked unproven, the pressing replaces them when proven.
+
+### 3.8 Measurement
+Benchmark v2: >= 200 confirmed cases across many artists (boxes, multi-disc sets, separate-album
+folders, compilations, vinyl, web), a held-out part never tuned on, offline replay of every web
+answer, scored per album: release, pressing, disc numbers, key tags, **wrong joins, wrong moves**,
+held. Plugin timing: time to first and final tags, longest pause of Picard's window. The same case
+set runs through TagMender and through the plugin's decision path: **alignment = identical results**.
+
+### 3.8b Generalisation: measured on music nobody has seen
+The code must work for any music, not for one library. So the main score comes from a **generated
+benchmark**: releases sampled at random from the whole release index (every size, format and
+era), each laid out as a folder tree with randomised conventions - names by title, number, year,
+CamelCase, underscores, neutral parents ("New folder"), albums with their own disc folders,
+shuffled order, a disc missing, a bonus or junk folder, tags absent / partial / wrong - plus
+negatives (separate albums side by side; the albums a compilation also holds). Ground truth is
+known by construction; planning runs offline against the index. The user's library is a second,
+held-out check, never what the rules are tuned on. A fix must raise the generated score without
+lowering any other; **no rule may name a folder, an artist or an album.**
+
+### 3.9 Learning loop
+Every held, unresolved or corrected album becomes a case (folder skeleton, evidence, competing
+hypotheses, your answer). A correction is a label; a policy question is asked once per class.
+**No new album-specific rules**: a fix is a change to evidence or scoring, shown on the benchmark.
+
+## 4. What happens to today's work
+| Work | Fate |
+|---|---|
+| Release index (MB) | keeps; becomes tm_core's index; add Discogs dump; matching becomes an assignment (any order, partial, slice) |
+| SET-1 (content sets, name-gated) | becomes the "one release / slice" hypothesis in tm_core; name gate removed once wrong joins are measured at 0 |
+| SET-0 (never split, name-gated) | replaced by the plan-wide invariant (3.5), content-based via the index |
+| DSC-22/23, TRK-12 | keep (evidence and priors) |
+| Plugin cache + OCR gate (reviewed twice) | keep; the cache becomes the shared Net layer |
+| Benchmark / scorecard | benchmark grows to v2; the scorecard adds accuracy, coverage, speed, alignment |
+
+## 5. Order (advisor-adjusted; each step ends with the replay + benchmark gate)
+1. Land today's work in reviewable commits (branch), with an independent review of edited tests.
+2. Intervention replay harness (164 cases), harder generated benchmark, idempotence test - in
+   both products.
+3. Local-first MusicBrainz data (titles, credits, relationships) in the helper process.
+4. Never-hold policy with confidence tiers, verification and intersection tags; safe one-unit
+   filing for dropped folders.
+5. One decide for both products (strangler); retire discogs_decide's own chain; plugin switches
+   Picard's release; alignment gate.
+6. Discogs dump (pressing identifiers, Discogs-only releases); policy tables.
+7. Generalise content sets (name gates removed as measured); plugin identity/pressing queues.
+
+## 6. Decisions (made; the design is mine to own)
+1. The watcher tags in place and never moves files until step 6's numbers allow it.
+2. Benchmark v2: I choose and label ~200 folders from the library myself, from evidence (disc IDs,
+   index matches, logs, existing correct filings); labels I cannot settle from evidence are left out,
+   never guessed.
+3. The Discogs dump and AcoustID look-ups (within AcoustID's 3 per second) are used.
+4. Alignment: when the plugin and TagMender disagree on any benchmark case, nothing ships.

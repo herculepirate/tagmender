@@ -92,10 +92,10 @@ class ProfileAnswers(Base):
         p = pf.from_dict({"name": "x"})
         s = p.discogs_detail_settings()
         self.assertEqual((s["performers"], s["companies"], s["identifiers"], s["marketplace"], s["import_notes"]),
-                         (True, False, False, False, False))
+                         (True, True, True, False, False))           # (CRD-5: companies, identifiers on)
         self.assertTrue(pf.from_dict({"name": "x", "tag_level": "audiophile"}).discogs_detail_settings()["identifiers"])
         e = p.enrichment()
-        self.assertFalse(e["companies"])
+        self.assertTrue(e["companies"])
         self.assertEqual(e["style_mode"], "separate")
         self.assertFalse(e["prefer_original_date"])
         # "tagger": the plugin's own setting stays (nothing set here)

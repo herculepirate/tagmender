@@ -219,7 +219,9 @@ DEFAULTS = {
     "genres": {"musicbrainz": "auto", "max": 5, "discogs_styles": "genre_if_none", "web": "store"},
     # Discogs details written as tags of their own: true | false | "audiophile" (only at that level)
     # | "tagger" (as your tagger's Discogs settings say)
-    "discogs_details": {"performers": True, "companies": False, "identifiers": "audiophile",
+    # (CRD-5, 2026-12-06: companies - (P), (C), publishing, studios - and identifiers - matrix,
+    # runout, barcode, rights society - on at every level, as the Discogs plugin's defaults)
+    "discogs_details": {"performers": True, "companies": True, "identifiers": True,
                         "marketplace": False, "notes": False},
     # tags TagMender does not write: removed when clear_other_tags (preserved_tags always kept)
     "cleanup": {"clear_other_tags": False, "preserved_tags": ["comment", "rating", "lyrics", "encodedby"],

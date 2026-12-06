@@ -186,8 +186,9 @@ class CLS3Fetching(Base):
         self.assertEqual(p.targets[0].get("~classical"), ["1"], p.why)
         self.assertTrue(any("composed the works" in w for w in p.why), p.why)
         urls = [u for h, u in http.calls if "work-level-rels" in u]
-        self.assertEqual(len(urls), 2)                         # (the probe's, then CLS-3's: one address)
-        self.assertEqual(len(set(urls)), 1)
+        # (CRD-5: the tracks' relationships on by default - the release's own lookup has them, so
+        # neither the probe nor CLS-3 asks again)
+        self.assertEqual(len(urls), 1)
         self.assertEqual(p.targets[0]["work"], [f"{TOP} (1841)"])
 
     def test_CLS2_composers_joined_by_commas_before_the_semicolon(self):
@@ -237,7 +238,9 @@ class CLS3Fetching(Base):
         eng = self.engine(http)
         p = eng.identify(eng.albums_in(d)[0])
         self.assertEqual(p.status, "identified")
-        self.assertFalse([u for _h, u in http.calls if "/ws/2/work/" in u or "recording-level-rels" in u])
+        self.assertFalse([u for _h, u in http.calls if "/ws/2/work/" in u])
+        # (CRD-5: the tracks' relationships are in the release's one lookup by default - nothing more)
+        self.assertLessEqual(len([u for _h, u in http.calls if "recording-level-rels" in u]), 1)
         self.assertNotIn("~classical", p.targets[0])
         self.assertFalse([w for w in p.why if "classical" in w])
 

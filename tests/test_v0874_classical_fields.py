@@ -230,8 +230,10 @@ class CLS4Discogs(unittest.TestCase):
         self.assertEqual(t["performer:cello"], ["Jian Wang"])
         self.assertFalse([k for k in t if k in ("performer:libretto by", "performer:text by", "performer:translated by")])
         t = dg_tags(index_release(credits), False)[0]                       # (not classical: as before)
-        # (ORG-1, 2026-12-02: a "... By" role is a job, never a performer: its own credit tag)
-        self.assertEqual(t["discogs_credit_libretto_by"], ["Emanuel Schikaneder"])
+        # (CRD-5, 2026-12-06: a librettist is a lyricist on every release, as MusicBrainz's
+        # "librettist"; ORG-1: never a performer)
+        self.assertEqual(t["lyricist"], ["Emanuel Schikaneder"])
+        self.assertNotIn("discogs_credit_libretto_by", t)
         self.assertNotIn("performer:libretto by", t)
 
 

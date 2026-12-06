@@ -210,7 +210,10 @@ TAG_DEFAULTS = {
     "script_exceptions": [],                       # [(script, percent)]: names in these not translated
     "translate_track_titles": False,
     "release_ars": True,
-    "track_ars": False,
+    # CRD-5 (2026-12-06): the tracks' relationships on by default (Picard's own default is off):
+    # every credit of the recordings and their works - performers, composer, lyricist, arranger,
+    # conductor, work, ISWC, publisher, where and when recorded - in the one release lookup
+    "track_ars": True,
     "standardize_instruments": True,
     "standardize_vocals": True,
     "va_name": "Various Artists",

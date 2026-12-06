@@ -202,7 +202,7 @@ class ORG1_CreditRoles(unittest.TestCase):
             ("Kim Strings", "Strings [Section]"), ("Sue Song", "Songwriter"), ("Rex", "Remastered By"))]
         got = dm.extract_credits(credits)
         self.assertEqual(sorted(k for k in got if k.startswith("performer:")),
-                         ["performer:drums", "performer:lead vocals", "performer:programmed by", "performer:strings"])
+                         ["performer:drums", "performer:lead vocals", "performer:programming", "performer:strings"])   # (CRD-5: MusicBrainz's name)
         self.assertEqual(got["producer"], ["Ann Exec"])
         self.assertEqual(got["writer"], ["Ben Schneider", "Sue Song"])
         self.assertEqual(got["engineer"], ["Rex"])

@@ -83,6 +83,7 @@ PARTIAL_ENTHUSIAST = PARTIAL_BASIC + (
     "albumartists", "albumartistsort", "artists", "artistsort", "originaldate", "originalyear", "releasetype",
     "compilation", "composer", "composersort", "lyricist", "writer", "arranger", "conductor", "performer:",
     "producer", "engineer", "mixer", "remixer", "djmixer", "orchestra", "chorusmaster", "work", "movement",
+    "credit:", "publisher", "iswc",            # (CRD-5: liner notes, design, (P), (C), recorded at ...)
     "movementnumber", "movementtotal", "showmovement", "isrc", "discogs_style",
     "musicbrainz_artistid", "musicbrainz_albumartistid", "musicbrainz_releasegroupid", "musicbrainz_recordingid",
     "musicbrainz_workid", "musicbrainz_composerid", "discogs_master_id", "discogs_artist_id",

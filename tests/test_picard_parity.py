@@ -88,6 +88,21 @@ class MusicBrainzMapping(unittest.TestCase):
                 for k in ("movement", "movementnumber", "movementtotal"):
                     if k not in c["want"]:
                         got.pop(k, None)
+                # CRD-5: the credits Picard 3 leaves out (credits_map's additions: liner notes,
+                # design, photography, mastering, ISWC ...), written by TagMender and the plugin
+                import credits_map
+                rels = (list((node.get("release-group") or {}).get("relations") or []) + list(node.get("relations") or [])
+                        if c["kind"] == "release" else (node.get("recording") or node).get("relations"))
+                extra = credits_map.credit_tags(rels, only_extra=True)
+                for k, vals in credits_map.credit_tags(rels, only_extra=True, name_of=lambda r: (
+                        r.get("target-credit") or r["artist"].get("name"), "")).items():
+                    extra.setdefault(k, []).extend(vals)
+                for k, vals in extra.items():
+                    left = [x for x in got.get(k, []) if x not in vals]
+                    if k in got and not left:
+                        del got[k]
+                    elif k in got:
+                        got[k] = left
             with self.subTest(fixture=c["fixture"], kind=c["kind"], settings=s):
                 self.assertEqual(got, c["want"])
 

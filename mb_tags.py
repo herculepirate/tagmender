@@ -34,6 +34,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+import credits_map
+
 VIDEO_FORMATS = ("dvd-video", "blu-ray", "dvd", "vhs", "hd-dvd", "vcd", "svcd")
 VARIOUS_ARTISTS_ID = "89ad4ac3-39f7-470e-963a-56509c546377"
 ALIAS_TYPE_ARTIST_NAME_ID = "894afba6-2816-3c24-8072-eadb66bd04bc"
@@ -42,8 +44,10 @@ ALIAS_TYPE_RECORDING_NAME_ID = "5d564c8f-97de-3572-94bb-7f40ad661499"
 
 BASE_INC = ("aliases", "artist-credits", "artists", "isrcs", "labels", "media", "recordings",
             "release-groups", "url-rels")
+# (CRD-5: place-rels and area-rels too - where a recording was recorded, mixed, mastered - which
+# Picard does not ask for)
 RELEASE_INC = ("artist-rels", "recording-rels", "label-rels", "release-group-level-rels", "release-rels",
-               "series-rels", "url-rels", "work-rels")
+               "series-rels", "url-rels", "work-rels", "place-rels", "area-rels")
 TRACK_INC = ("recording-level-rels", "work-level-rels")
 INC = "+".join(BASE_INC)          # (without relationships)
 
@@ -308,15 +312,9 @@ def _credit_tags(ac, s, release: bool) -> dict:
 
 
 # ---- relationships (picard/mbjson.py _relations_to_metadata) --------------------------
-ARTIST_REL_TYPES = {
-    "arranger": "arranger", "audio": "engineer", "chorus master": "performer:chorus master",
-    "composer": "composer", "concertmaster": "performer:concertmaster", "conductor": "conductor",
-    "engineer": "engineer", "instrument arranger": "arranger", "librettist": "lyricist",
-    "live sound": "engineer", "lyricist": "lyricist", "mix-DJ": "djmixer", "mix": "mixer",
-    "orchestrator": "arranger", "performing orchestra": "performer:orchestra", "producer": "producer",
-    "remixer": "remixer", "sound": "engineer", "audio director": "director", "video director": "director",
-    "vocal arranger": "arranger", "writer": "writer",
-}
+# CRD-5: Picard's own role table and what Picard leaves out (recording, mastering, liner
+# notes, design, photography, (P), (C), publishing ...): credits_map, shared with the plugin
+ARTIST_REL_TYPES = credits_map.ARTIST_REL_TYPES
 _PREFIX_ATTRS = {"guest", "additional", "minor", "solo"}
 _BLANK_SPECIAL = {"instrument": "instruments", "vocal": "vocals"}
 
@@ -352,35 +350,9 @@ def _rel_artist(rel, m, s, instrumental, per_medium):
         credited = rel["target-credit"]
         if credited != artist["name"] and not should_standardize(s["standardize_artist_names"], credited, artist):
             name, sort = credited, _sort_from_aliases(artist, credited, s)
-    reltype = rel.get("type") or ""
-    attrs = tuple(rel.get("attributes") or ())
-    if reltype in ("vocal", "instrument", "performer"):
-        credits = rel.get("attribute-credits") or {} if (
-            (reltype == "instrument" and not s["standardize_instruments"]) or
-            (reltype == "vocal" and not s["standardize_vocals"])) else {}
-        key = ("performer:" + _parse_attributes(attrs, reltype, credits)).rstrip(":")   # (Picard's "performer:" is "performer")
-    elif reltype == "mix-DJ" and attrs:
-        for attr in attrs:
-            if attr.startswith("medium"):
-                try:
-                    _add(per_medium.setdefault(int(attr.split()[1]), {}), "djmixer", name)
-                except (ValueError, IndexError):
-                    pass
-        return
-    elif reltype in ARTIST_REL_TYPES:
-        key = ARTIST_REL_TYPES[reltype]
-    else:
-        return
-    if instrumental and key == "lyricist":
-        return
-    _add(m, key, name)
-    if key == "composer":
-        _add(m, "composersort", sort)
-        _add(m, "musicbrainz_composerid", artist.get("id"))
-    elif key == "lyricist":
-        _add(m, "~lyricistsort", sort)
-    elif key == "writer":
-        _add(m, "~writersort", sort)
+    credits_map.add_artist_credit(m, rel, name, sort, instrumental=instrumental, per_medium=per_medium,
+                                  standardize_instruments=s["standardize_instruments"],
+                                  standardize_vocals=s["standardize_vocals"])
 
 
 def _work(work, m, s, instrumental, per_medium):
@@ -405,44 +377,11 @@ def _work(work, m, s, instrumental, per_medium):
             _work_credits_from_parents(work, m, s, instrumental, per_medium)
         if not full:
             _movement(work, m)
-    for iswc in work.get("iswcs") or []:
-        if iswc:
-            m.setdefault("~iswc", []).append(iswc)
+    credits_map.add_iswcs(work, m)            # (CRD-5: iswc, and Picard's hidden ~iswc)
 
 
-_MOVEMENT_NO = re.compile(r"^\s*(?:[IVXLCDM]+|\d+)\s*[.:)-]\s+")
-
-
-def _movement(work, m):
-    """CLS-1: a work that MusicBrainz lists as a part of another (its backward "parts"
-    relation, with the part's ordering-key) is that work's movement: movement (the name,
-    the parent's title and the movement's number taken off: "Symphony No. 5: I. Allegro con
-    brio" -> "Allegro con brio"), movementnumber (the ordering-key) and, when the parent work
-    lists its parts, movementtotal. The first such relation only; nothing when none is given."""
-    if "movementnumber" in m:
-        return
-    for rel in work.get("relations") or []:
-        if rel.get("target-type") != "work" or rel.get("type") != "parts" or \
-                rel.get("direction") != "backward" or not isinstance(rel.get("work"), dict):
-            continue
-        key = rel.get("ordering-key")
-        if not isinstance(key, int) or isinstance(key, bool) or key < 1:
-            continue
-        parent = rel["work"]
-        name, ptitle = str(work.get("title") or "").strip(), str(parent.get("title") or "").strip()
-        if ptitle and name.casefold().startswith(ptitle.casefold()):
-            rest = name[len(ptitle):].lstrip()
-            if rest[:1] in (":", ",", "-", "–", "/"):
-                name = rest[1:].strip()
-        name = _MOVEMENT_NO.sub("", name, count=1).strip() or name
-        if name:
-            m["movement"] = [name]
-        m["movementnumber"] = [str(key)]
-        parts = [r for r in parent.get("relations") or [] if r.get("type") == "parts" and
-                 r.get("target-type") == "work" and r.get("direction") == "forward"]
-        if parts:
-            m["movementtotal"] = [str(max(len(parts), key))]
-        return
+_MOVEMENT_NO = credits_map._MOVEMENT_NO
+_movement = credits_map.movement          # (CLS-1: shared with the plugin)
 
 
 def _work_chain(work, s) -> list:
@@ -713,6 +652,8 @@ def relations(rels, m: dict, settings=None, instrumental=False, per_medium=None,
                     m.setdefault(pre + x, []).append(str(v))
         elif target == "label" and rel.get("type") == "broadcast" and "begin" in rel:
             m["~broadcast_date"] = [rel["begin"]]
+        elif target in ("label", "place", "area"):
+            credits_map.other_rel(rel, m)     # (CRD-5: (P), (C), publisher, recorded at ...)
         elif target == "url":
             res = (rel.get("url") or {}).get("resource") or ""
             if rel.get("type") == "amazon asin" and "asin" not in m:

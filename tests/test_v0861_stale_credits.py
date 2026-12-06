@@ -263,7 +263,7 @@ class REP2_EngineSignal(EngBase):
         p = eng.identify(eng.albums_in(d)[0])
         self.assertEqual((p.status, p.tier), ("identified", "exact"), p.why)
         self.assertTrue(p.credits_read["discogs"], p.credits_read)
-        self.assertFalse(p.credits_read["musicbrainz"])          # (track relationships off by default)
+        self.assertTrue(p.credits_read["musicbrainz"])           # (CRD-5: track relationships on by default)
         dg2 = dict(dg, id=4862, extraartists=[])
         mb2 = mb_release("mb-s", "Band S", "Album S", discogs=4862)
         dg2["title"], dg2["artists"] = "Album S", [{"name": "Band S"}]

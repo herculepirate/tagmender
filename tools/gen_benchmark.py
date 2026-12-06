@@ -769,6 +769,7 @@ def make_set_case(cw: CaseWriter, conn, info, rng, relaxed, stratum, side=None):
             layout["visible_siblings"] = len(siblings)
         else:                                             # (no other pressing: nothing of it is left)
             mode = "not_in_db"
+            cw.perturb = [("not_in_db" if x == "pressing_missing" else x) for x in cw.perturb]
             layout["pressing_missing_as"] = "not_in_db"
     if mode in ("not_in_db", "discogs_only") and side is not None:
         hide = set(accept)

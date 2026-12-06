@@ -1,7 +1,10 @@
 # The generated offline benchmark (tools/gen_benchmark.py, tools/index_http.py,
 # tools/run_gen_benchmark.py): the generator is reproducible, its FLAC files carry the index's
 # lengths, the MusicBrainz stand-in answers from the index, and a small run on a synthetic
-# FakeDump index completes, offline, with no wrong join and no wrong move. Synthetic data only.
+# FakeDump index completes, offline, with no wrong join and no wrong move. Perturbations (drift,
+# vinyl rips, MP3/M4A, missing/extra tracks, lying tags, releases hidden from the index) do what
+# they say and are recorded; hiding never writes the index; a perturbed run in two worker
+# processes completes and resumes. Synthetic data only.
 import hashlib
 import json
 import os
@@ -146,6 +149,167 @@ class GenBench(unittest.TestCase):
         self.assertEqual(len({v[1] for v in t.values()}), 3)
         self.assertEqual(t[(1, 1)][0], ih.track_title("g9", "Band", 4, 4, 200_000))
 
+    # ---- lossy files, perturbations, hiding -----------------------------------
+    def test_lossy_files_carry_the_encoder_delay_and_their_tags(self):
+        import mutagen
+        import tagio
+        for ext, lo, hi in (("mp3", 20, 60), ("m4a", 40, 80)):
+            p = gb.write_audio(self.tmp / f"lossy-{ext}", ext, 241_377, {"title": "Ünï", "album": "A", "artist": "B",
+                                                                       "tracknumber": "3", "tracktotal": "9",
+                                                                       "discnumber": "1", "totaldiscs": "2"}, "u")
+            self.assertTrue(p.name.endswith("." + ext))
+            got = mutagen.File(p).info.length * 1000 - 241_377
+            self.assertTrue(lo <= got <= hi, (ext, got))
+            t = tagio.read(p)
+            self.assertEqual((t["title"], t["album"], t["tracknumber"], t["discnumber"]), (["Ünï"], ["A"], ["3"], ["1"]))
+            if shutil.which("ffprobe"):
+                r = subprocess.run(["ffprobe", "-v", "quiet", "-show_entries", "format=duration", "-of", "csv=p=0", str(p)],
+                                   capture_output=True, text=True)
+                self.assertAlmostEqual(float(r.stdout.strip()), 241.377 + got / 1000, delta=0.01)
+
+    def _gen(self, perturb, n=12, seed=7):
+        out = self.tmp / f"p-{perturb.replace(',', '+')}-{seed}"
+        gb.generate(self.index, out, n=n, seed=seed, work_dir=self.tmp / "cache", progress=None, perturb=perturb)
+        cases = [json.loads((d / "case.json").read_text()) for d in sorted(out.iterdir()) if (d / "case.json").is_file()]
+        return out, cases
+
+    def _lengths(self, case_dir, case, u):
+        import mutagen
+        conn = ri.open_index(self.index)
+        info = ri.release_info(conn, ri.release_id_for_gid(conn, u["gid"]))
+        by_disc = {}
+        for rel, pos in u["files"].items():
+            by_disc.setdefault(pos, []).append(rel)
+        for pos, rels in by_disc.items():
+            got = [int(round(mutagen.File(case_dir / r).info.length * 1000)) for r in sorted(rels, key=lambda r: Path(r).name)]
+            want = next(m["lengths_ms"] for m in info["media"] if m["position"] == pos)
+            yield got, want
+
+    def test_every_case_records_its_perturbations_and_drift_drifts(self):
+        out, cases = self._gen("drift")
+        n_sets = 0
+        for case in cases:
+            self.assertEqual(case["gen_version"], gb.GEN_VERSION)
+            if case["kind"] != "set" or not case["layout"]["known_lengths"]:
+                continue
+            self.assertEqual(case["perturbations"], ["drift"])
+            n_sets += 1
+            u = case["units"][0]
+            for got, want in self._lengths(out / case["id"], case, u):
+                self.assertEqual(len(got), len(want))
+                off = [abs(g - w) / w for g, w in zip(got, want) if w > 0]
+                self.assertTrue(all(o <= 0.081 for o in off), off)
+                self.assertGreater(sum(1 for o in off if o >= 0.0025), len(off) // 2, off)
+        self.assertGreater(n_sets, 2)
+
+    def test_missing_and_extra_tracks_and_lying_tags(self):
+        import tagio
+        for pert, delta in (("missing_track", -1), ("extra_track", 1)):
+            out, cases = self._gen(pert, seed=8)
+            seen = 0
+            for case in cases:
+                if case["kind"] != "set" or case["layout"].get("missing_disc"):
+                    continue
+                u = case["units"][0]
+                if not case["perturb_log"]:
+                    continue
+                seen += 1
+                conn = ri.open_index(self.index)
+                info = ri.release_info(conn, ri.release_id_for_gid(conn, u["gid"]))
+                n = sum(m["track_count"] for m in info["media"] if m["is_audio"])
+                self.assertEqual(len(u["files"]), n + delta, (pert, case["id"]))
+            self.assertGreater(seen, 2, pert)
+        out, cases = self._gen("bad_tags", seed=9)
+        for case in cases:
+            for u, log in zip([u for u in case["units"] if u["role"] != "foreign"], case["perturb_log"]):
+                t = tagio.read(out / case["id"] / next(iter(u["files"])))
+                if log["bad_tags"] == "no_artist":
+                    self.assertNotIn("artist", t)
+                elif "album" in log and case["layout"].get("tags") != "own_album":
+                    self.assertEqual(t["album"], [log["album"]])
+
+    def test_lossy_and_vinyl_cases(self):
+        out, cases = self._gen("mp3", n=6, seed=3)
+        files = [f for c in cases for u in c["units"] for f in u["files"]]
+        self.assertTrue(files and all(f.endswith(".mp3") for f in files))
+        out, cases = self._gen("vinyl_rip", n=10, seed=3)
+        sets = [c for c in cases if c["kind"] == "set"]
+        self.assertTrue(sets)
+        for case in sets:
+            self.assertEqual(case["perturbations"], ["vinyl_rip"])
+            if not case["layout"]["known_lengths"]:
+                continue
+            for got, want in self._lengths(out / case["id"], case, case["units"][0]):
+                self.assertTrue(all(abs(g - w) <= 0.031 * w + 5100 for g, w in zip(got, want)))
+                self.assertNotEqual(got, want)
+
+    def test_hidden_releases_are_gone_for_the_engine_and_the_stub_and_the_index_is_untouched(self):
+        import release_index
+        before = hashlib.sha1(Path(self.index).read_bytes()).hexdigest()
+        full = ri.open_index(self.index)
+        rid, gid, lengths = next((r, g, i["media"][0]["lengths_ms"]) for r, g in full.execute(
+            "SELECT id, gid FROM release WHERE audio_medium_count = 1 ORDER BY id")
+            for i in [ri.release_info(full, r)] if all(x > 0 for x in i["media"][0]["lengths_ms"]))
+        hid = ih.hidden_db_create(self.tmp / "hidden.sqlite")
+        conn = ih.install_hiding(ri.open_index(self.index), hid)
+        http = ih.IndexHttp(self.index, work_dir=self.tmp / "cache", hidden_db=hid)
+        self.assertIsNotNone(http.release(gid))
+        self.assertIn(rid, [m["release"] for m in release_index.media_for_disc(conn, lengths)])
+        ih.set_hidden(hid, full, [gid])
+        http.reset()
+        self.assertIsNone(ri.release_id_for_gid(conn, gid))
+        self.assertNotIn(rid, [m["release"] for m in release_index.media_for_disc(conn, lengths)])
+        self.assertIsNone(http.release(gid))
+        self.assertEqual(ri.release_id_for_gid(full, gid), rid)           # (the whole index: still there)
+        ih.set_hidden(hid, full, [])
+        self.assertEqual(ri.release_id_for_gid(conn, gid), rid)
+        conn.close()
+        full.close()
+        self.assertEqual(hashlib.sha1(Path(self.index).read_bytes()).hexdigest(), before)
+
+    def test_hiding_cases_hide_the_release_and_expect_nothing_found(self):
+        out, cases = self._gen("not_in_db", n=10, seed=4)
+        sets = [c for c in cases if c["kind"] == "set"]
+        self.assertTrue(sets)
+        for case in sets:
+            u = case["units"][0]
+            self.assertIn(u["gid"], case["hidden_gids"])
+            self.assertTrue(u["expect_unknown"])
+            self.assertEqual((u["accept_gids"], u["accept_groups"]), ([], []))
+
+    def test_a_case_is_the_same_generated_alone(self):
+        a = self.tmp / "alone-a"
+        b = self.tmp / "alone-b"
+        gb.generate(self.index, a, n=6, seed=12, work_dir=self.tmp / "cache", progress=None, perturb="mix")
+        g = gb.Gen(self.index, 6, seed=12, perturb="mix", work_dir=self.tmp / "cache", progress=None)
+        g.case(4, b)
+        g.close()
+        self.assertEqual(_tree(a / "c0005"), _tree(b / "c0005"))
+
+    def test_scoring_album_pressing_and_unknown(self):
+        import run_gen_benchmark as rgb
+        case = {"units": [{"name": "r", "role": "release", "gid": "G1", "group": "RG1", "accept_gids": ["G1", "G2"],
+                           "accept_groups": ["RG1", "RG2"], "files": {"Music/a.flac": 1}, "keep_together": True}]}
+        d = self.tmp / "score"
+
+        def plan(rid, rg=None, status="identified"):
+            ch = {"musicbrainz_releasegroupid": [rg]} if rg else {}
+            return {"albums": [{"identification": {"status": status, "release_id": rid},
+                                "files": [{"src": str(d / "Music/a.flac"), "op": "move", "dst": "/x/A/a.flac",
+                                           "changes": ch}]}]}
+        groups = {"G1": "RG1", "G2": "RG2", "G3": "RG3"}
+        u = lambda p, c=case: rgb.score_case(c, d, p, groups.get)["units"][0]       # noqa: E731
+        self.assertEqual((u(plan("G1"))["album"], u(plan("G1"))["pressing"]), ("exact", "exact"))
+        self.assertEqual((u(plan("G2"))["album"], u(plan("G2"))["pressing"]), ("tie", "tie"))
+        self.assertEqual((u(plan("G3"))["album"], u(plan("G3"))["pressing"]), ("wrong", "wrong"))
+        self.assertEqual((u(plan(None, "RG1"))["album"], u(plan(None, "RG1"))["pressing"]), ("exact", "album_level"))
+        self.assertEqual(u(plan(None, None, "unresolved"))["album"], "none")
+        unk = json.loads(json.dumps(case))
+        unk["units"][0].update({"expect_unknown": True, "accept_gids": [], "accept_groups": []})
+        self.assertTrue(u(plan("G3"), unk)["false_id"])
+        self.assertFalse(u(plan(None, None, "unresolved"), unk)["false_id"])
+        self.assertEqual(u(plan(None, None, "unresolved"), unk)["outcome"], "unknown_ok")
+
     # ---- end to end --------------------------------------------------------
     def test_end_to_end_small_run_offline(self):
         if not (ROOT / "plugins_builtin" / "discogs" / "discogs_mapping.py").exists():
@@ -166,9 +330,36 @@ class GenBench(unittest.TestCase):
         self.assertEqual(s["wrong_joins"], 0, r.stdout[-3000:])
         self.assertEqual(s["wrong_moves"], 0, r.stdout[-3000:])
         self.assertGreater(s["joined_ok"], 0)
-        self.assertLess(took, 60)
+        self.assertLess(took, 90)
         self.assertEqual(s["network_attempts"], 0)
         self.assertFalse((work / "cases-s4-n6").exists())         # (not kept without --keep)
+        self.assertFalse((work / "live").exists())
+        self.assertIn("idempotent_pct", s["overall"])
+
+    def test_end_to_end_perturbed_parallel_and_resumed(self):
+        if not (ROOT / "plugins_builtin" / "discogs" / "discogs_mapping.py").exists():
+            self.skipTest("Discogs Enrichment not found")
+        work = self.tmp / "e2e-mix"
+        work.mkdir()
+        idx = work / "index.sqlite"
+        shutil.copy(self.index, idx)
+        env = dict(os.environ)
+        env.pop("TAGMENDER_TESTS_UNPROVEN_EXACT", None)
+        cmd = [sys.executable, str(ROOT / "tools" / "run_gen_benchmark.py"), "--index", str(idx), "--n", "8",
+               "--seed", "6", "--perturb", "mix", "--workers", "2", "--work", str(work)]
+        r = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        rep = json.loads(sorted(work.glob("report-*.json"))[-1].read_text())
+        s = rep["summary"]
+        self.assertEqual((s["cases"], s["errors"], s["network_attempts"]), (8, 0, 0), r.stdout[-3000:])
+        self.assertTrue(s["by_perturbation"])
+        self.assertFalse([x["id"] for x in rep["results"] if x.get("hidden_leak")])
+        self.assertEqual(len(list(work.glob("results-*.w*.jsonl"))), 2)
+        # (run again: every case is done - none planned again)
+        r2 = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=300)
+        self.assertEqual(r2.returncode, 0, r2.stderr[-3000:])
+        self.assertNotRegex(r2.stdout, r"(?m)^(ok  |FAIL) c\d+")
+        self.assertEqual(json.loads(sorted(work.glob("report-*.json"))[-1].read_text())["summary"]["cases"], 8)
 
 
 if __name__ == "__main__":

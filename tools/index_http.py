@@ -14,6 +14,14 @@ folders with no network at all. ``IndexHttp`` is the ``http`` object the engine 
 * every other MusicBrainz address (isrc, url, recording, artist) - an empty answer
 * Discogs, AcoustID, shops, lyrics ... - None (nothing there)
 
+Releases can be HIDDEN (a release "not in the database"; ``hidden_db_create`` / ``set_hidden``
+/ ``install_hiding``): a small SQLite file lists the release and medium ids to hide, and a
+connection to the index is given TEMP views named as the index's tables (``release``,
+``medium``, ``medium_discid``, ``release_label``) that leave them out - unqualified names
+resolve to the temp schema first, so every query of release_index.py, the engine's and this
+stub's sees the index without them. The index file itself is opened read-only and never
+written; the hidden list can change between cases while the connections stay open.
+
 The index has no track titles, recording IDs or dates. They are made up here, consistently:
 ``track_title`` / ``recording_id`` (``release_tracks``: a release's, unique within it) are a function of (artist, track length rounded to the
 second) when the length is known - so one recording on a compilation and on its standalone
@@ -265,14 +273,73 @@ def contains_phrase(text: str, phrase: str) -> bool:
 
 
 # --------------------------------------------------------------------------
+# Hiding releases ("not in the database") without writing the index
+# --------------------------------------------------------------------------
+
+_HIDE_VIEWS = (
+    ("release", "SELECT * FROM main.release WHERE id NOT IN (SELECT id FROM tmhid.hidden_release)"),
+    ("medium", "SELECT * FROM main.medium WHERE release NOT IN (SELECT id FROM tmhid.hidden_release)"),
+    ("medium_discid", "SELECT * FROM main.medium_discid WHERE medium NOT IN (SELECT id FROM tmhid.hidden_medium)"),
+    ("release_label", "SELECT * FROM main.release_label WHERE release NOT IN (SELECT id FROM tmhid.hidden_release)"),
+)
+
+
+def hidden_db_create(path) -> Path:
+    """An (empty) hidden-release list at PATH (a scratch file, never the index)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(path)
+    c.executescript("CREATE TABLE IF NOT EXISTS hidden_release (id INTEGER PRIMARY KEY);"
+                    "CREATE TABLE IF NOT EXISTS hidden_medium (id INTEGER PRIMARY KEY);"
+                    "DELETE FROM hidden_release; DELETE FROM hidden_medium;")
+    c.commit()
+    c.close()
+    return path
+
+
+def set_hidden(path, full_conn, gids=()) -> list[int]:
+    """Hide these releases (by MBID) from every connection given install_hiding(PATH); () shows
+    them all again. FULL_CONN: a plain (unhidden) connection to the index. Their release ids."""
+    rids = sorted({r for r in (ri.release_id_for_gid(full_conn, g) for g in gids or ()) if r is not None})
+    mids = []
+    for i in range(0, len(rids), 500):
+        part = rids[i:i + 500]
+        mids += [r[0] for r in full_conn.execute(
+            "SELECT id FROM main.medium WHERE release IN (%s)" % ",".join("?" * len(part)), part)]
+    c = sqlite3.connect(path, timeout=30)
+    with c:
+        c.execute("DELETE FROM hidden_release")
+        c.execute("DELETE FROM hidden_medium")
+        c.executemany("INSERT OR IGNORE INTO hidden_release VALUES (?)", [(r,) for r in rids])
+        c.executemany("INSERT OR IGNORE INTO hidden_medium VALUES (?)", [(m,) for m in mids])
+    c.close()
+    return rids
+
+
+def install_hiding(conn, path):
+    """CONN (a read-only connection to the index) leaves out the releases PATH lists, now and
+    whenever set_hidden changes them. CONN is returned."""
+    q = conn.execute("PRAGMA query_only").fetchone()[0]
+    conn.execute("PRAGMA query_only=0")                # (the temp schema only: the index is mode=ro)
+    try:
+        conn.execute("ATTACH DATABASE ? AS tmhid", (f"file:{Path(path).resolve()}?mode=ro",))
+        for name, sql in _HIDE_VIEWS:
+            conn.execute(f"CREATE TEMP VIEW {name} AS {sql}")
+    finally:
+        conn.execute(f"PRAGMA query_only={int(q)}")
+    return conn
+
+
+# --------------------------------------------------------------------------
 # The stub
 # --------------------------------------------------------------------------
 
 class IndexHttp:
     """``get_json(url, host)`` answered from the release index; no network."""
 
-    def __init__(self, index_path, sidecar=None, work_dir=None, limit_default=25):
+    def __init__(self, index_path, sidecar=None, work_dir=None, limit_default=25, hidden_db=None):
         self.index_path = Path(index_path).expanduser()
+        self.hidden_db = Path(hidden_db) if hidden_db else None      # (install_hiding)
         self.sidecar = Path(sidecar) if sidecar else build_sidecar(
             self.index_path, work_dir or Path(os.environ.get("TMPDIR", "/tmp")) / "tm-genbench", progress=None)
         self.db = None                      # (as FakeHttp: no HTTP cache)
@@ -290,6 +357,8 @@ class IndexHttp:
             idx = ri.open_index(self.index_path)
             if idx is None:
                 raise RuntimeError(f"no usable release index at {self.index_path}")
+            if self.hidden_db:
+                install_hiding(idx, self.hidden_db)
             side = sqlite3.connect(f"file:{self.sidecar}?mode=ro", uri=True)
             c = self._local.c = (idx, side)
         return c
@@ -326,6 +395,10 @@ class IndexHttp:
             return None
         self._note("mb:" + "/".join(parts[:1]) + ("?" + ",".join(sorted(params)) if params else ""))
         return {"releases": [], "recordings": [], "artists": [], "release-groups": [], "count": 0}
+
+    def reset(self):
+        """Forget what was looked up (the hidden releases changed: a new case)."""
+        self._cache.clear()
 
     def _note(self, key):
         self.unknown[key] = self.unknown.get(key, 0) + 1

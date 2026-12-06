@@ -176,6 +176,24 @@ Two queues: **identity** (index + MB link + cached fetch: milliseconds-seconds, 
 at once) and **pressing** (OCR of scans, low priority, in the OCR helper process outside Picard's
 interpreter). First tags appear marked unproven, the pressing replaces them when proven.
 
+### 3.7b Speed, end to end (owner, 2026-12-06: tags are slow to arrive beyond the database waits)
+Targets, measured on every release (benchmark timing + a live run in TagMender and in Picard):
+album identified < 1 s from local data; first tags < 5 s; final tags (pressing proven) < 30 s;
+no stage hidden. Every album's log line names where its time went (scan, tags, index, web,
+OCR, decide, write); the slowest stage is the next speed fix. Known costs to remove: repeated
+tag and header reads (read once per album, memoised), live database requests (local-first
+data), OCR on the critical path (after first tags, cached, precomputed), serial waits that
+could overlap within one album (index look-up while scans are read), per-album planner work
+repeated for every sibling (one pass per parent folder).
+
+### 3.7c Web evidence (the tier after local data)
+For music in neither database (class "not in any database") or where the databases disagree,
+the web is evidence: TagMender's existing web look-ups (search, shops, label and artist pages,
+Bandcamp, Wikipedia track lists, lyrics sites) parsed into the same Evidence form - track list,
+lengths, credits, catalogue number, barcode, date - by small parsers per site kind, cached, and
+scored like any other candidate (never decisive alone against the copy's own codes). Used only
+after the local data, so it costs nothing for albums the index already identifies.
+
 ### 3.8 Measurement
 Benchmark v2: >= 200 confirmed cases across many artists (boxes, multi-disc sets, separate-album
 folders, compilations, vinyl, web), a held-out part never tuned on, offline replay of every web

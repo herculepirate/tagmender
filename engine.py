@@ -1276,13 +1276,37 @@ def index_ties(parent) -> dict:
     more, all or most of them there). {} without an index."""
     parent = Path(parent)
     ties = {}
+    named_set = strong_box_name(parent.name) or bool(_ALBUM_FOLDER_NAME.match(parent.name))
+    conn = _index_conn()
     for h in index_kid_sets(parent):
         if not _tying(h):
+            continue
+        if h.get("artist") and _artist_folder(parent, str(h["artist"])):
+            continue                                     # (an artist's folder holds albums, not one set)
+        if not named_set and not _names_release(parent.name, str(h.get("title") or "")) and \
+                _kids_standalone(conn, h):
+            # (albums each a release of its own - "Original Album Series" holds them too - in a
+            # folder not named as that set, an inbox, a "Downloads": the albums they are)
             continue
         held = set(h["kids"])
         for k in held:
             ties.setdefault(k, set()).update(held - {k})
     return ties
+
+
+def _kids_standalone(conn, h) -> bool:
+    """SET-0: every folder of hypothesis H is one disc whose lengths are by themselves a one-disc
+    release of another release group (an album of its own that the set also holds)."""
+    if conn is None:
+        return False
+    rg = h.get("release_group_gid")
+    for k, positions in h["kids"].items():
+        got = _kid_discs(Path(k), strict=False) or []
+        if len(got) != 1 or len(positions) != 1:
+            return False
+        if not _disc_standalone(conn, [_length_ms(f) for f in got[0][1]], rg):
+            return False
+    return True
 
 
 def kids_one_release(parent, kids) -> bool:

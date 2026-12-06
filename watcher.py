@@ -843,13 +843,13 @@ class Watcher:
         version_since(db)                # (HF-8: from before any album this version looks at)
         later = []                       # HF-3: retries (and re-checks), after every new album of the pass
         for root, prof in self.roots():
-            prof = watch_profile(prof, self.log)         # WAT-0: the watcher never moves files
+            orig, prof = prof, watch_profile(prof, self.log)   # WAT-0: the watcher never moves files
             if self.stop or self.stop_pass:
                 break
             if not root.is_dir():
                 self.log.warning("watched folder %s is not available (unmounted?)", root)
                 continue
-            if self.is_library(root, prof):
+            if self.is_library(root, orig):
                 # (the profile's own library, or inside it: what is there is filed already - looked at,
                 # every album in it would be filed again; and a pass would never reach the other folders)
                 self.log.warning("watched folder %s is profile %s's library (or inside it); not looked at. "
@@ -857,7 +857,7 @@ class Watcher:
                 self.libraries = sorted(set(getattr(self, "libraries", [])) | {str(root)})
                 continue
             e = eng_mod.Engine(prof, log=self.log)
-            libs = self.library_inside(root, prof)
+            libs = self.library_inside(root, orig)
             flat = self.shallow(root, prof)
             top = Path(os.path.realpath(root))
             again = self.recheck_groups(e, prof, db)     # (after those dropped in: below)

@@ -149,6 +149,32 @@ class SET1(t10.DSC10Base):
         self.assertEqual(out, [])
         self.assertTrue(engine.index_ties(top))
 
+    def _series(self):
+        """The index: three standalone albums, and a 3-disc 'Original Album Series' of them."""
+        d = FakeDump(seed=9)
+        for m in LENS[:3]:
+            d.add_release("Own", [{"lengths": [s * 1000 for s in m]}])
+        d.add_release("Original Album Series", [{"lengths": [s * 1000 for s in m]} for m in LENS[:3]])
+        dump = self.tmp / "dump.tar.bz2"
+        d.write(dump)
+        ri.build_index(dump, ri.default_index_path(), progress=_quiet, decompressor="python")
+
+    def test_SET0_albums_of_their_own_in_an_inbox_are_not_tied(self):
+        # (three albums dropped into "Downloads" that a 3-CD "Original Album Series" also holds:
+        # each a release of its own - never kept together as that set)
+        top = self.lib / "Downloads"
+        for k, w in enumerate(("Alpha", "Beta", "Gamma")):
+            t10.disc(top, w, w, f"{w} 0", lens=LENS[k], freq=300 + 200 * k)
+        self._series()
+        self.assertEqual(engine.index_ties(top), {})
+
+    def test_SET0_the_same_albums_under_a_set_named_folder_are_tied(self):
+        top = self.lib / ARTIST / "2010 - Original Album Series"
+        for k, w in enumerate(("Alpha", "Beta", "Gamma")):
+            t10.disc(top, w, w, f"{w} 0", lens=LENS[k], freq=300 + 200 * k)
+        self._series()
+        self.assertTrue(engine.index_ties(top))
+
 
 if __name__ == "__main__":
     unittest.main()

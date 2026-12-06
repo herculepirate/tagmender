@@ -1404,7 +1404,8 @@ def _kept_in_set(prop, whole_here=False, unresolved=False) -> str:
             return "\x00" + sorted(x.name for x in tied)[0]
     if unresolved:
         return ""
-    if ((_lone_discs(prop) and not whole_here) or _in_box_folder(prop)) and _set_like_parent(prop):
+    if ((_lone_discs(prop) and not whole_here) or _in_box_folder(prop)) and _set_like_parent(prop) and \
+            not _files_name_release(prop):
         return _beside_siblings(prop)
     return ""
 

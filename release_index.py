@@ -925,7 +925,9 @@ TOTAL_REL_TOL = 0.015
 SHORT_TRACK_TOL_MS = 5_000       # (a short track - a spoken intro, a segue - timed seconds apart)
 
 
-def _track_tol(tol_ms: int, ref: int) -> int:
+def _track_tol(tol_ms: int, ref: int, n: int = 4) -> int:
+    if n < 4:
+        return tol_ms                    # (a disc of 1-3 tracks: only the fixed tolerance)
     return max(tol_ms, int(REL_TOL * ref), SHORT_TRACK_TOL_MS if ref < 180_000 else 0)
 
 
@@ -940,7 +942,7 @@ def _compare(query: list[int], ref: list[int], tol_ms: int):
         if q <= 0 or r <= 0:
             continue
         d = abs(q - r)
-        if d > _track_tol(tol_ms, r):
+        if d > _track_tol(tol_ms, r, len(query)):
             # (one track of a disc of four or more may be further off - up to a tenth of itself -
             # when the disc as a whole agrees: one timing taken from another source)
             outliers += 1
@@ -950,7 +952,7 @@ def _compare(query: list[int], ref: list[int], tol_ms: int):
         total += d
         ref_total += r
         worst = max(worst, d)
-    if compared and total > max(TOTAL_REL_TOL * ref_total, tol_ms * compared):
+    if compared and total > max(TOTAL_REL_TOL * ref_total if len(query) >= 4 else 0, tol_ms * compared):
         return False, compared, total, worst
     return True, compared, total, worst
 
@@ -1002,10 +1004,10 @@ def media_for_disc(conn: sqlite3.Connection, lengths_ms: list[int],
     rows = []
     if len(known_q) == n:
         total = sum(q)
-        span = max(n * tol_ms, int(TOTAL_REL_TOL * total))
+        span = max(n * tol_ms, int(TOTAL_REL_TOL * total) if n >= 4 else 0)
         lo = (total - span) // LENGTH_SIG_BUCKET_MS
         hi = (total + span) // LENGTH_SIG_BUCKET_MS
-        tf, tl = _track_tol(tol_ms, first), _track_tol(tol_ms, last)
+        tf, tl = (max(_track_tol(tol_ms, v, n), v // 10 if n >= 4 else 0) for v in (first, last))   # (the outlier may be first or last)
         rows += conn.execute(
             "SELECT id, release, position, lengths FROM medium "
             "WHERE track_count = ? AND length_sig BETWEEN ? AND ? "
@@ -1020,7 +1022,7 @@ def media_for_disc(conn: sqlite3.Connection, lengths_ms: list[int],
         for col, v in (("first_ms", first), ("last_ms", last)):
             if v > 0:
                 conds.append(f"{col} BETWEEN ? AND ?")
-                args += [v - _track_tol(tol_ms, v), v + _track_tol(tol_ms, v)]
+                args += [v - _track_tol(tol_ms, v, n), v + _track_tol(tol_ms, v, n)]
         rows += conn.execute("SELECT id, release, position, lengths FROM medium WHERE "
                              + " AND ".join(conds), args).fetchall()
         sig_partial_firstlast = (first, last)
@@ -1029,7 +1031,7 @@ def media_for_disc(conn: sqlite3.Connection, lengths_ms: list[int],
     for col, v in zip(("first_ms", "last_ms"), sig_partial_firstlast):
         if v > 0:
             conds.append(f"({col} = 0 OR {col} BETWEEN ? AND ?)")
-            args += [v - _track_tol(tol_ms, v), v + _track_tol(tol_ms, v)]
+            args += [v - _track_tol(tol_ms, v, n), v + _track_tol(tol_ms, v, n)]
     rows += conn.execute("SELECT id, release, position, lengths FROM medium WHERE "
                          + " AND ".join(conds), args).fetchall()
 

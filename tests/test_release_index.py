@@ -280,14 +280,32 @@ class ReleaseIndexTest(BuildCase):
         hits = ri.media_for_disc(self.conn, disc1)
         self.assertIn(self.sc.ten_rid, [h["release"] for h in hits])
         self.assertAlmostEqual(hits[0]["mean_delta_ms"], 1500)
-        # (real rips drift from the database by up to 3 % a track: 13 s on a 12-minute track;
-        # beyond that, or a disc off by more than 1.5 % in all, is another medium)
-        near = [494_000 + 12_000, 802_000 - 2_000]
-        self.assertIn(self.sc.ten_rid, [h["release"] for h in ri.media_for_disc(self.conn, near)])
+        # (a disc of two tracks keeps the fixed tolerance; drift is allowed on discs of four or
+        # more: test_tolerance_disc_total_and_one_outlier)
         far = [494_000 + 25_000, 802_000]
         self.assertNotIn(self.sc.ten_rid, [h["release"] for h in ri.media_for_disc(self.conn, far)])
         self.assertIn(self.sc.ten_rid,
                       [h["release"] for h in ri.media_for_disc(self.conn, far, tol_ms=26_000)])
+
+    def test_tolerance_is_fixed_for_discs_of_few_tracks(self):
+        # (a disc of one to three long tracks: drift tolerance would match any such medium)
+        disc1 = [494_000 + 5_000, 802_000]
+        self.assertNotIn(self.sc.ten_rid, [h["release"] for h in ri.media_for_disc(self.conn, disc1)])
+
+    def test_tolerance_disc_total_and_one_outlier(self):
+        info = ri.release_info(self.conn, self.sc.box_rid)
+        m = next(x for x in info["media"] if x["track_count"] >= 6 and all(x["lengths_ms"]))
+        ref = list(m["lengths_ms"])
+        one_off = list(ref)
+        one_off[0] = ref[0] + ref[0] // 12                # (one track ~8 % off, the rest exact)
+        self.assertIn(self.sc.box_rid, [h["release"] for h in ri.media_for_disc(self.conn, one_off)])
+        two_off = list(one_off)
+        two_off[1] = ref[1] + ref[1] // 12                # (two such tracks: another medium)
+        self.assertNotIn(self.sc.box_rid, [h["release"] for h in ri.media_for_disc(self.conn, two_off)])
+        near = [x + x * 12 // 1000 for x in ref]          # (every track 1.2 % long: drift of one rip)
+        self.assertIn(self.sc.box_rid, [h["release"] for h in ri.media_for_disc(self.conn, near)])
+        drift = [x + x * 25 // 1000 for x in ref]         # (every track 2.5 % long: the disc 2.5 % off)
+        self.assertNotIn(self.sc.box_rid, [h["release"] for h in ri.media_for_disc(self.conn, drift)])
 
     def test_discid_exact_hit_first(self):
         off = [x + 10_000 for x in self.sc.mono[2]]

@@ -137,7 +137,7 @@ class DIR2_SiblingsAndSharedParents(Base):
     def setUp(self):
         super().setUp()
         import shutil
-        self.box = self.lib / "Some Artist" / "2017 - The Shelf"
+        self.box = self.lib / "Some Artist" / "2017 - The Box"
         self.album_disc = self.box / "2001 Some Album"
         shutil.move(str(self.album), str(self.album_disc))
         self.f1, self.f2 = self.album_disc / "01 a.flac", self.album_disc / "02 b.flac"

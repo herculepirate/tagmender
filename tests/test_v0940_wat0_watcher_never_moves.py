@@ -45,5 +45,40 @@ class WAT0(unittest.TestCase):
         self.assertEqual(watcher.watch_profile(prof())["operation"], "move")
 
 
+import test_watch_folders as twf  # noqa: E402
+
+
+class WAT0Watcher(twf.DropBase):
+    """WAT-0 end to end: a move profile's watcher pass tags a dropped album where it is, and the
+    library inside the watched folder is still left alone (its guards use your own profile)."""
+
+    def setUp(self):
+        super().setUp()
+        self._was = os.environ.pop("TAGMENDER_WATCH_MAY_MOVE", None)
+
+    def tearDown(self):
+        if self._was is not None:
+            os.environ["TAGMENDER_WATCH_MAY_MOVE"] = self._was
+        super().tearDown()
+
+    def test_WAT0_a_dropped_album_is_tagged_where_it_is(self):
+        prof = self.profile()
+        d = self.drop("Band X", "Album X")
+        watcher.Watcher([prof], once=True).tick()
+        self.assertTrue(d.exists())                        # (never moved)
+        self.assertEqual(self.audio_in(self.dest), [])
+        import tagio
+        self.assertTrue(tagio.read(self.audio_in(d)[0]).get("tagmender"))       # (tagged where it is)
+
+    def test_WAT0_the_library_inside_the_watched_folder_is_still_left_alone(self):
+        self.dest = self.inbox / "Library"
+        self.dest.mkdir()
+        prof = self.profile()
+        lib_album = self.drop("Band Y", "Album Y", where=self.dest)
+        before = {f: f.stat().st_mtime_ns for f in self.audio_in(lib_album)}
+        watcher.Watcher([prof], once=True).tick()
+        self.assertEqual({f: f.stat().st_mtime_ns for f in self.audio_in(lib_album)}, before)
+
+
 if __name__ == "__main__":
     unittest.main()

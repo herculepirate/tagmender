@@ -1243,7 +1243,7 @@ def index_kid_sets(parent, kids=None) -> list:
     if len({o for o in owner}) >= 2 and len(discs) >= 2:
         try:
             lengths = [[_length_ms(f) for f in fs] for fs in discs]
-            for h in release_index.releases_any_order(conn, lengths):
+            for h in release_index.releases_any_order(conn, lengths, loose=True):
                 ks = {}
                 for i, pos in h["mapping"].items():
                     ks.setdefault(owner[i], []).append(pos)
@@ -1260,16 +1260,17 @@ def index_kid_sets(parent, kids=None) -> list:
     return out
 
 
-def _tying(h) -> bool:
+def _tying(h, least=3) -> bool:
     """SET-0: a hypothesis ties its folders together - a release of three discs or more, every audio
     disc of it there, or most of them (more than half, two at least: a box with a disc missing,
     "1", "3" of three). A release of two discs ties nothing: a twofer holding two separate albums
-    of an artist's folder is no set of theirs (two discs side by side are DSC-1's and DSC-12's)."""
+    of an artist's folder is no set of theirs (two discs side by side are DSC-1's and DSC-12's).
+    LEAST: the fewest discs of a release that ties (2: index_families' two-disc sets)."""
     n = len(h.get("audio") or ())
-    return n >= 3 and (h["covers"] or 2 * len(set(h["discs"].values())) > n)
+    return n >= least and (h["covers"] or 2 * len(set(h["discs"].values())) > n)
 
 
-def index_ties(parent) -> dict:
+def index_ties(parent, least=3) -> dict:
     """SET-0 (content): which music folders of PARENT one release of the local index holds together
     - {kid folder: {the other kid folders that release holds with it}} - from every disc's track
     lengths, in any order, whatever the folders' names (index_kid_sets; _tying: three discs or
@@ -1279,7 +1280,7 @@ def index_ties(parent) -> dict:
     named_set = strong_box_name(parent.name) or bool(_ALBUM_FOLDER_NAME.match(parent.name))
     conn = _index_conn()
     for h in index_kid_sets(parent):
-        if not _tying(h):
+        if not _tying(h, least):
             continue
         artist_folder = bool(h.get("artist")) and _artist_folder(parent, str(h["artist"]))
         if (artist_folder or not (named_set or _names_release(parent.name, str(h.get("title") or "")))) and \
@@ -1292,6 +1293,37 @@ def index_ties(parent) -> dict:
         for k in held:
             ties.setdefault(k, set()).update(held - {k})
     return ties
+
+
+def index_families(parent) -> dict:
+    """SET-0's plan-wide check (plan._sets_split): the music folders of PARENT one release of the
+    local index holds together, as index_ties, a release of two discs included (both there, not
+    two albums of their own side by side): never filed apart, whatever identified each."""
+    return index_ties(parent, least=2)
+
+
+def release_holds_folder(gid, folder) -> bool:
+    """SET-0 (plan._sets_split): every disc of FOLDER (its own tracks, its disc folders) is a disc
+    of release GID by its track lengths - track for track or aligned (a file too many, a track
+    missing) - in the local index. False without an index or the release."""
+    conn = _index_conn()
+    if conn is None or not gid:
+        return False
+    import release_index
+    try:
+        rid = release_index.release_id_for_gid(conn, str(gid))
+        info = release_index.release_info(conn, rid) if rid else None
+    except Exception:                                    # noqa: BLE001 - a broken index: no tie
+        return False
+    media = [m["lengths_ms"] for m in (info or {}).get("media") or () if m.get("is_audio")]
+    discs = _kid_discs(Path(folder)) or []
+    if not media or not discs:
+        return False
+    for _d, fs in discs:
+        lengths = [_length_ms(f) for f in fs]
+        if not any(release_index._align_any(lengths, ref, release_index.DEFAULT_TOL_MS) for ref in media):
+            return False
+    return True
 
 
 def _kids_standalone(conn, h) -> bool:
@@ -1321,18 +1353,50 @@ def kids_one_release(parent, kids) -> bool:
     return any(len(h["kids"]) >= 2 for h in index_kid_sets(parent, [parent / k for k in probe]))
 
 
-def _disc_standalone(conn, lengths, rg) -> bool:
-    """SET-1: a disc's track lengths are by themselves a one-disc release of another release group
-    than RG (an album of its own a twofer or a three-album set also holds)."""
+def _disc_standalone(conn, lengths, rg=None) -> bool:
+    """SET-1: a disc's track lengths are by themselves a one-disc release (an album of its own a
+    twofer or a three-album set also holds - in the set's own release group or another: "Jackie's
+    Pal" issued on one disc twice and on two). RG is not asked any more (2026-12-06)."""
     import release_index
-    rels = {m["release"] for m in release_index.media_for_disc(conn, lengths)}
+    rels = {m["release"] for m in release_index.media_for_disc(conn, lengths, loose=True)}
     for k in range(0, len(rels), 900):
         chunk = sorted(rels)[k:k + 900]
-        for n, g in conn.execute("SELECT audio_medium_count, release_group_gid FROM release WHERE id IN (%s)"
+        for (n,) in conn.execute("SELECT audio_medium_count FROM release WHERE id IN (%s)"
                                  % ",".join("?" * len(chunk)), chunk):
-            if n == 1 and g != rg:
+            if n == 1:
                 return True
     return False
+
+
+def _set_said(members, h) -> bool:
+    """SET-1: the folders of MEMBERS say they are one release's discs, whatever the index says of
+    each: every one of them a disc folder by its name ("Disc 2 - Title", "CD3", "1" and "2"), or
+    their files tagged with one album title, the release's (H's), each folder its own disc number."""
+    folders = []
+    for g in members:
+        dirs = {Path(f).parent for f in g.files}
+        folders.append(next(iter(dirs)) if len(dirs) == 1 else Path(g.folder))
+    if len(folders) >= 2 and all(is_disc_dir(d) or _DISC_TITLED.match(d.name) for d in folders):
+        return True
+    titles, numbers = set(), []
+    for g in members:
+        mine = set()
+        for f in list(g.files)[:3]:
+            meta = ex.read_meta(f)
+            titles.add(_title_fold(_first(meta, "album")))
+            mine.add(str(_first(meta, "discnumber") or "").split("/")[0].strip())
+        numbers.append(mine)
+    titles.discard("")
+    # (one album title, and each folder its own disc number of it: "1 of 6" ... "6 of 6" - never
+    # albums of one title each disc 1, as a tagger tags the albums a set also holds)
+    if len(titles) != 1 or any(len(m) != 1 or not next(iter(m)).isdigit() for m in numbers) or \
+            len({next(iter(m)) for m in numbers}) != len(numbers):
+        return False
+    want = _title_fold(str(h.get("title") or ""))
+    return bool(want) and mc.title_sim(next(iter(titles)), want) >= 0.85
+
+
+_DISC_TITLED = re.compile(r"^\s*(?:cd|disc|disk)\s*[-_.]?\s*\d{1,3}\b", re.I)    # ("Disc 1 - Title", "CD 2 Live")
 
 
 # (SET-1: the sets by names - DSC-10's "discs", "numbered", DSC-22's "titled", DSC-14's "discids" -
@@ -1367,6 +1431,9 @@ def _index_set_groups(eng, groups, found, path) -> list:
         if g.box or (g.set_shape and g.set_shape not in INDEX_SET_OVER):
             continue
         top = Path(g.folder)
+        dirs = {Path(f).parent for f in g.files}
+        if len(dirs) == 1 and next(iter(dirs)).parent == top:
+            top = next(iter(dirs))                       # (one disc folder's album, its folder the parent's)
         parent = top.parent
         if parent == top or not (parent == path or path in parent.parents):
             continue
@@ -1378,7 +1445,9 @@ def _index_set_groups(eng, groups, found, path) -> list:
             continue                                     # (a set another rule formed elsewhere)
         files = {f for g in members for f in g.files}
         below = {f for d, fs in found.items() if parent in d.parents for f in fs}
-        if files != below or len({g.folder for g in members}) != len(members):
+        tops = {frozenset(Path(f).parent for f in g.files) if Path(g.folder) == parent else frozenset([g.folder])
+                for g in members}
+        if files != below or len(tops) != len(members):
             continue
         members = sorted(members, key=lambda g: (_lead_key(Path(g.folder).name), ma._natural_key(Path(g.folder).name)))
         discs = [(d, fs, gi) for gi, g in enumerate(members) for d, fs in _discs_of(g)]
@@ -1386,14 +1455,16 @@ def _index_set_groups(eng, groups, found, path) -> list:
             continue
         lengths = [[_length_ms(f) for f in fs] for _d, fs, _g in discs]
         try:
-            hyps = release_index.releases_any_order(conn, lengths)
+            hyps = release_index.releases_any_order(conn, lengths, loose=True)
         except Exception as exc:                         # noqa: BLE001 - a broken index: as before
             eng.log.info("%s: the release index could not be read: %s", parent, exc)
             continue
         tag_artists = {_first(ex.read_meta(g.files[0]), "albumartist") or _first(ex.read_meta(g.files[0]), "artist")
                        for g in members if g.files}
-        if any(a and _artist_folder(parent, a) for a in tag_artists):
-            continue                                     # (an artist's folder: its albums)
+        # (an artist's folder holds its albums: a release of them joined there only when the
+        # folders are named as its discs, or the files are tagged as it, or none of its discs is
+        # an album of its own - _set_said)
+        artist_dir = any(a and _artist_folder(parent, a) for a in tag_artists)
         pick, bigger = None, []
         for h in hyps:
             mine = {discs[i][2] for i in h["mapping"]}
@@ -1407,13 +1478,17 @@ def _index_set_groups(eng, groups, found, path) -> list:
             near = n >= 3 and len(h["missing"]) <= max(1, n // INDEX_SET_MISSING)
             if not whole_albums or not (h["covers"] or near):
                 continue
-            if h.get("artist") and _artist_folder(parent, h["artist"]):
-                break                                    # (the release's own artist's folder: its albums)
+            in_artist = artist_dir or bool(h.get("artist") and _artist_folder(parent, h["artist"]))
+            # (a self-titled release names its artist's folder too: "Khanate/" holds the albums)
             named = strong_box_name(parent.name) or bool(_ALBUM_FOLDER_NAME.match(parent.name)) or \
-                _names_release(parent.name, h.get("title") or "")
-            if n <= 3 and not named and all(_disc_standalone(conn, lengths[i], h.get("release_group_gid"))
-                                            for i in h["mapping"]):
-                break                                    # (two or three albums of their own, side by side)
+                (_names_release(parent.name, h.get("title") or "") and not in_artist)
+            said = _set_said([members[gi] for gi in mine], h)
+            if not (named or said):
+                alone = [_disc_standalone(conn, lengths[i], h.get("release_group_gid")) for i in h["mapping"]]
+                if in_artist and any(alone):
+                    break                                # (the artist's folder: its albums, which a set also holds)
+                if n <= 3 and all(alone):
+                    break                                # (two or three albums of their own, side by side)
             pick = (h, sorted(mine))
             break
         if pick is None:
@@ -1428,8 +1503,12 @@ def _index_set_groups(eng, groups, found, path) -> list:
         mapping = {discs[i][0]: int(pos) for i, pos in h["mapping"].items()}
         alts = [x["gid"] for x in hyps if x is not h and x["matched"] == h["matched"] and x["covers"] == h["covers"]
                 and set(x["mapping"]) == set(h["mapping"]) and len(x["missing"]) == len(h["missing"])][:5]
+        # (a disc matched aligned with a file too many - a hidden track after its last, the pregap
+        # split off before its first: that file rides with the album, tagged from its disc)
+        extras = [[str(discs[i][1][al["extra"]]), "first" if al["extra"] == 0 else "last"]
+                  for i, al in (h.get("aligned") or {}).items() if "extra" in al and i in h["mapping"]]
         info = {"gid": h["gid"], "title": h.get("title", ""), "mapping": mapping, "alts": alts,
-                "discs": len(mapping), "missing": list(h["missing"])}
+                "discs": len(mapping), "missing": list(h["missing"]), "extras": extras}
         for g in members:
             if g.siblings:                               # (a set by names only: content decides)
                 g.siblings, g.set_folder, g.set_shape = [], None, ""
@@ -2005,6 +2084,77 @@ def _slots_of(album, cand, sc):
         return {}
     return {"slots": list(view["slots"]), "missing": dict(view["missing"]),
             "release_tracks": view.get("full_tracks") or len(cand.get("tracks") or [])}
+
+
+CONTENT_MIN_TRACKS = 6            # (IDX-1: the fewest tracks an album is identified by, by lengths alone)
+
+# (a track's own fields: never given to a file its release does not list - _ride_extras)
+_TRACK_OWN = ("title", "tracknumber", "musicbrainz_recordingid", "musicbrainz_trackid", "musicbrainz_releasetrackid",
+              "musicbrainz_workid", "isrc", "work", "length", "acoustid_id", "acoustid_fingerprint", "lyrics",
+              "discogs_track_id")
+
+
+def _ride_extras(prop, extras) -> None:
+    """SET-1 / IDX-1: the files a disc holds beyond its medium's tracks (the index aligned the disc:
+    a hidden track after its last, the pregap of its first track split off) ride with the album
+    PROP was identified as without them - each tagged with what every track of its disc shares
+    (the album's fields, never a track's own), its own title, numbered 0 (before the first) or
+    after the last - and put in the files' order beside its disc. EXTRAS: {path: "first" | "last"}."""
+    files, targets = [str(f) for f in prop.files], list(prop.targets or [])
+    if len(targets) != len(files):
+        return
+    for path, where in sorted(extras.items()):
+        if path in files:
+            continue
+        mine = [k for k, f in enumerate(files) if Path(f).parent == Path(path).parent]
+        if not mine:
+            continue
+        disc = [targets[k] for k in mine]
+        common = {k: v for k, v in disc[0].items() if not k.startswith("~") and k not in _TRACK_OWN
+                  and k.split(":")[0] not in ("performer",) and all(t.get(k) == v for t in disc[1:])}
+        meta = ex.read_meta(Path(path))
+        title = _first(meta, "title") or re.sub(r"^\s*\d+\s*[-._ ]*\s*", "", Path(path).stem) or Path(path).stem
+        common["title"] = [title]
+        common["tracknumber"] = ["0" if where == "first" else str(len(mine) + 1)]
+        if common.get("artist") is None and disc[0].get("albumartist"):
+            common["artist"] = list(disc[0]["albumartist"])
+        at = mine[0] if where == "first" else mine[-1] + 1
+        files.insert(at, path)
+        targets.insert(at, common)
+    prop.files, prop.targets = files, targets
+    prop.notes = list(prop.notes or []) + [
+        f"{len(extras)} file(s) the release does not list (a hidden track, a pregap split off) kept with the "
+        "album, tagged from their disc (IDX-1)"]
+
+
+def _files_albumids(files) -> set:
+    """The MusicBrainz release IDs FILES are tagged with (any format: tagio, as written)."""
+    import tagio
+    out = set()
+    for f in files:
+        try:
+            out |= {str(x).strip().lower() for x in tagio.read(str(f)).get("musicbrainz_albumid") or () if str(x).strip()}
+        except Exception:                                # noqa: BLE001 - unreadable: no IDs
+            continue
+    return out
+
+
+def _content_discs(g) -> list:
+    """IDX-1: an album's discs for a look-up by content - [(its folder or None, its files in track
+    order)]: one per folder its files are in, else (one folder) one per disc number its files are
+    tagged with, else one."""
+    by_dir = {}
+    for f in g.files:
+        by_dir.setdefault(Path(f).parent, []).append(f)
+    if len(by_dir) > 1:
+        return [(d, fs) for d, fs in _discs_of(g)]
+    by_tag = {}
+    for f in g.files:
+        v = str(_first(ex.read_meta(f), "discnumber") or "").split("/")[0].strip()
+        by_tag.setdefault(int(v) if v.isdigit() else 0, []).append(f)
+    if len(by_tag) > 1 and 0 not in by_tag:
+        return [(None, sorted(fs, key=_track_order)) for _k, fs in sorted(by_tag.items())]
+    return [(None, sorted(g.files, key=_track_order))]
 
 
 def _has_htoa(album):
@@ -3217,6 +3367,9 @@ class Engine:
             prop.disc_folder = disc
         else:
             prop = self._identify(g)
+            got = self._content_identify(g, prop)
+            if got is not None:
+                prop = got
         # the releases the matcher scored best, for the run report (one album as one folder only:
         # a set of discs or a split was matched disc by disc, version by version)
         whole = not ref and not getattr(prop, "parts", None) and not getattr(prop, "split", None) \
@@ -3241,6 +3394,92 @@ class Engine:
         for p in [prop] + list(getattr(prop, "parts", None) or []):
             self._finish(p, g)
         return prop
+
+    # ---- IDX-1: an album identified by its content in the local release index -------------
+    def _content_identify(self, g: Group, prop):
+        """IDX-1 (ARCHITECTURE_V2 3.2): an album the search did not identify (unresolved, Partial,
+        a recording only) or split into discs of different releases, identified by its content:
+        its discs' track lengths looked up in the local release index (release_index.
+        releases_any_order, aligned: a file too many or a track missing on a disc), whatever its
+        tags and names say. The release holding every disc of it, and every disc of the release
+        there (a box with N // 5 missing, of three discs or more), is read as the album (Engine.
+        _forced, as SET-1's) and taken when it is identified for the files. Several pressings
+        holding the discs alike: the closest by lengths, written without a tick and never filed
+        unasked (as SET-1's). None: the album stays as identified."""
+        conn = _index_conn()
+        if conn is None or not self.use_mb or getattr(self, "_trialling", False):
+            return None
+        parts = [prop] + list(getattr(prop, "parts", None) or [])
+        named = _files_albumids(g.files[:1])
+        if prop.status == "identified" and len(parts) == 1 and (
+                prop.tier in ("", "exact") or (prop.tier == "album_only" and not named)):
+            return None                                  # (identified already)
+        if prop.status == "identified" and len(parts) == 1 and getattr(prop, "split", None):
+            return None
+        if str(prop.reason or "").startswith(MIXED_WORDS) or getattr(prop, "held", ""):
+            return None
+        discs = _content_discs(g)
+        if not discs or len(discs) > INDEX_SET_MAX_DISCS:
+            return None
+        lengths = [[_length_ms(f) for f in fs] for _d, fs in discs]
+        if any(not ls or any(x <= 0 for x in ls) for ls in lengths) or sum(map(len, lengths)) < CONTENT_MIN_TRACKS:
+            return None                                  # (a few lengths prove no album: a bonus folder's)
+        import release_index
+        try:
+            hyps = release_index.releases_any_order(conn, lengths, min_matched=1, loose=True)
+        except Exception as exc:                         # noqa: BLE001 - a broken index: as identified
+            self.log.info("%s: the release index could not be read: %s", g.folder, exc)
+            return None
+        hyps = [h for h in hyps if h["matched"] == len(discs)]
+        if not hyps:
+            return None
+        h = hyps[0]
+        n = len(h["audio_positions"])
+        if not (h["covers"] or (n >= 3 and len(h["missing"]) <= max(1, n // INDEX_SET_MISSING))):
+            return None
+        alts = [x["gid"] for x in hyps[1:] if x["covers"] == h["covers"] and len(x["missing"]) == len(h["missing"])][:5]
+        if prop.status == "identified" and len(parts) > 1 and n < len(discs):
+            return None
+        gid = next((x for x in [h["gid"]] + alts if x in named), h["gid"])
+        if prop.status == "identified" and prop.tier == "album_only" and gid not in named:
+            return None                                  # (album known; the files name no pressing of these)
+        extras = {str(discs[i][1][al["extra"]]): ("first" if al["extra"] == 0 else "last")
+                  for i, al in (h.get("aligned") or {}).items() if "extra" in al}
+        by_dir = len({d for d, _fs in discs if d is not None}) == len(discs) and len(discs) > 1
+        mapping = {discs[i][0]: int(p) for i, p in h["mapping"].items()} if by_dir else None
+        files = [f for f in g.files if str(f) not in extras]
+        was = (getattr(self, "_in_set", False), getattr(self, "_alone", True))
+        self._in_set, self._alone = True, True
+        try:
+            from types import SimpleNamespace
+            got = self._forced(Group(g.folder, files, []), f"https://musicbrainz.org/release/{gid}", discs=mapping,
+                               claimed=SimpleNamespace(margin=None), release=("mb", gid),
+                               missing_discs=h["missing"] or ())
+        except Exception as exc:                         # noqa: BLE001 - as identified
+            self.log.info("%s: the release the index found could not be read: %s", g.folder, exc)
+            return None
+        finally:
+            self._in_set, self._alone = was
+        if got.status != "identified" or (h["missing"] and not getattr(got, "all_lengths", False)):
+            self.log.info("%s: '%s' (%s), found by its discs' lengths, not confirmed: %s", g.folder,
+                          h.get("title"), gid, got.reason or "its track lengths do not all agree")
+            return None
+        if extras:
+            _ride_extras(got, extras)
+        if alts and gid == h["gid"]:
+            got.notes = list(got.notes or []) + [
+                f"{len(alts) + 1} pressings hold these discs alike and nothing of your copy names one: written as "
+                f"the closest, MusicBrainz release {gid}; the others: {', '.join(alts)}"]
+            got.guessed_pick = True
+            floor = planmod._threshold(self.profile, "organize_min_confidence")
+            got.confidence = min(float(got.confidence or 0), max(0.0, float(floor) - 0.1))
+        note = (f"identified by its content: every disc's track lengths are those of '{h.get('title')}' in the "
+                f"release index, whatever its tags and names say (IDX-1)")
+        got.notes = list(got.notes or []) + [note]
+        got.why = [note] + list(got.why or [])
+        got.via = got.via or "index"
+        self.log.info("%s: %s", g.folder, note)
+        return got
 
     # ---- DSC-10: sibling folders of one set, joined by its release ----------------------
     def _set_member(self, g: Group) -> list:
@@ -3733,11 +3972,13 @@ class Engine:
             return None
         mapping = info["mapping"]
         gids = [info["gid"]] + list(info.get("alts") or [])
-        named = {str(x) for q in parts for f in q.files[:1] for x in ex.read_meta(f).get("musicbrainz_albumid") or ()}
+        named = _files_albumids([f for q in parts for f in q.files[:1]])
         pick = next((x for x in gids if x in named), None)
         if pick:
             info = dict(info, gid=pick, alts=[x for x in gids if x != pick])
-        files = sorted((f for q in parts for f in q.files), key=lambda f: (mapping.get(Path(f).parent, 0), _track_order(f)))
+        extras = {p: where for p, where in info.get("extras") or ()}
+        files = sorted((f for q in parts for f in q.files if str(f) not in extras),
+                       key=lambda f: (mapping.get(Path(f).parent, 0), _track_order(f)))
         joined = Group(folder, files, [])
         was = (getattr(self, "_in_set", False), getattr(self, "_alone", True))
         self._in_set, self._alone = True, True
@@ -3768,6 +4009,8 @@ class Engine:
             prop.guessed_pick = True
             floor = planmod._threshold(self.profile, "organize_min_confidence")
             prop.confidence = min(float(prop.confidence or 0), max(0.0, float(floor) - 0.1))
+        if extras:
+            _ride_extras(prop, extras)
         names = f"{len(mapping)} discs in {len(parts)} folders"
         note = (f"one release, {names}: '{info.get('title')}' - every disc's track lengths are that release's, "
                 f"disc by disc, whatever the folders' order (SET-1)")

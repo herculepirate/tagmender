@@ -6174,6 +6174,8 @@ def mb_search(http, album, cfg):
                if (r.get("release-group") or {}).get("id")), None)
     group = {}
     rg2_info, data2 = None, None
+    if not rg and chosen:
+        pool_cut(album, "mb")            # (PRS-1: no release group named - its other versions never listed)
     if rg:
         data = http.get_json(f"https://musicbrainz.org/ws/2/release?release-group={rg}"
                              f"&inc=media+labels&limit=100&fmt=json", "mb")
@@ -6943,6 +6945,7 @@ def discogs_search(http, album, cfg, dm):
     # a download among them: the master's listing tells whether it is the only one (R7)
     has_download = any(c.get("formats") == {"digital"} for c in out)
     data = None
+    compared = {str(c["id"]) for c in out}     # (PRS-1: the master's versions compared)
     if master and (has_download or not (found_count and found_catno and found_format and found_year)):
         data = http.get_json(f"https://api.discogs.com/masters/{master}/versions?per_page=100", "discogs")
     if master and not (found_count and found_catno and found_format and found_year):
@@ -6961,12 +6964,11 @@ def discogs_search(http, album, cfg, dm):
         found = False
         cap = MASTER_VERSIONS_WITH_CODES if (barcodes or mine) else MASTER_VERSIONS
         pages = (data or {}).get("pagination") or {}
-        if len(versions) > cap or int(pages.get("pages") or 1) > 1:
-            pool_cut(album, "discogs")          # (PRS-1: versions left uncompared)
         for i, v in enumerate(versions[:cap]):
             if found and i >= MASTER_VERSIONS and vprio(v)[0]:
                 break
             det = http.get_json(f"https://api.discogs.com/releases/{v['id']}", "discogs")
+            compared.add(str(v.get("id")))
             if det:
                 cand = discogs_candidate(det, dm)
                 code = bool((mine & set(cand["catnos"]))
@@ -6996,6 +6998,16 @@ def discogs_search(http, album, cfg, dm):
                     cand = discogs_candidate(det, dm)
                     if len(cand["tracks"]) == n_files:
                         out.append(cand)
+    # (PRS-1: a master whose versions were not all compared, or results of the album past the fetch
+    # cap left unfetched - pressings never scored: none is inferred)
+    got = {str(c["id"]) for c in out}
+    pages = (data or {}).get("pagination") or {}
+    master_full = data is not None and int(pages.get("pages") or 1) <= 1 and \
+        {str(v.get("id")) for v in (data or {}).get("versions") or ()} <= compared | got
+    skipped = [r for r in results if str(r.get("id")) not in got and pre(r) >= 0.7
+               and not (master_full and str(r.get("master_id") or "") == str(master))]
+    if (master and not master_full) or skipped:
+        pool_cut(album, "discogs")
     counts = _digital_count(data, "versions", None,
                             lambda v: v.get("major_formats") or [v.get("format") or ""])
     out = [dict(c, **counts.get(str(c["id"]), {})) for c in out]

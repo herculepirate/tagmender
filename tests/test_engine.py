@@ -102,7 +102,9 @@ class FakeHttp:
                 raise ma.ProviderUnavailable("mb", "outage", "HTTP 503")
             if "/ws/2/release/?" in url:
                 q = up.unquote(url.split("query=")[1].split("&")[0])
-                return {"releases": [{"id": r["id"], "track-count": len(r["media"][0]["tracks"])}
+                # (as MusicBrainz's search answers: each hit names its release group)
+                return {"releases": [{"id": r["id"], "track-count": len(r["media"][0]["tracks"]),
+                                      "release-group": dict(r.get("release-group") or {})}
                                      for r in self.mb.values() if r["title"] in q]}
             if "/ws/2/" in url and "/release/" in url:
                 return self.mb.get(url.split("/release/")[1].split("?")[0])

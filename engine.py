@@ -1183,6 +1183,48 @@ def _discs_of(g):
     return [(d, sorted(fs, key=_track_order)) for d, fs in sorted(by_dir.items(), key=lambda x: ma._natural_key(x[0].name))]
 
 
+_DISC_NUMBER_DIR = re.compile(r"^\s*\d{1,3}\s*$")     # ("05": a box's disc folder by its number only)
+
+
+def _disc_dirs_one_release(folder, files) -> list:
+    """SET-1 (F2, 2026-12-07): FOLDER's disc sub-folders ("CD03", "Disc 2", "05") - each tagged as an
+    album of its own, which the mixed-folder split would cut apart - that are by their lengths one
+    release's discs in the local index, every one of them matched track for track (never aligned: a
+    file too many or a track missing proves nothing here), every audio disc of that release there or a
+    box with a few missing (SET-1's: N // 5, one at least, of N >= 3). Their folders (two at least),
+    else []. Only the owner's own layout - a set folder holding its disc folders, by full content:
+    never by titles alone (decision 16)."""
+    conn = _index_conn()
+    if conn is None:
+        return []
+    folder = Path(folder)
+    by_dir = {}
+    for f in files:
+        by_dir.setdefault(Path(f).parent, []).append(f)
+    dirs = sorted((d for d in by_dir if d.parent == folder and (is_disc_dir(d) or _DISC_NUMBER_DIR.match(d.name))),
+                  key=lambda d: ma._natural_key(d.name))
+    if not 2 <= len(dirs) <= INDEX_SET_MAX_DISCS:
+        return []
+    for d in dirs[:1] + dirs[-1:]:
+        meta = ex.read_meta(sorted(by_dir[d], key=_track_order)[0])
+        if any(a and _artist_folder(folder, a) for a in (_first(meta, "albumartist"), _first(meta, "artist"))):
+            return []                                    # (an artist's folder: its albums, SET-1's own rules)
+    lengths = [[_length_ms(f) for f in sorted(by_dir[d], key=_track_order)] for d in dirs]
+    if any(not ls or any(x <= 0 for x in ls) for ls in lengths):
+        return []
+    import release_index
+    try:
+        hyps = release_index.releases_any_order(conn, lengths)
+    except Exception:                                    # noqa: BLE001 - a broken index: as before
+        return []
+    for h in hyps[:1]:
+        n = len(h["audio_positions"])
+        near = n >= 3 and len(h["missing"]) <= max(1, n // INDEX_SET_MISSING)
+        if h["matched"] == len(dirs) and not h.get("aligned") and (h["covers"] or near):
+            return dirs
+    return []
+
+
 _TIES: dict = {}
 _KID_SETS: dict = {}
 INDEX_PROBE_KIDS = 4               # (PRF-3: the sub-folders a folder's content is first probed by)
@@ -3069,7 +3111,16 @@ def _group_unit(eng, path: Path, found: dict, sc: "_Scan", keys_out=None) -> lis
                                                     or same_title_disc_set(folder, files, keys, metas)) \
                 and not eng._box_part_left_out(folder, sorted({f.parent for f in files}), path):
             by_album = {tagged[0]: files}                                  # DSC-7, DSC-2b
-        copies = _layer_copies(files, metas) if len(by_album) == 1 and folder not in whole_boxes else None
+        elif len(by_album) > 1 and tagged and spans_discs and (one := _disc_dirs_one_release(folder, files)):
+            # SET-1 (F2): its disc folders, each tagged as an album of its own, one release's discs
+            # by their lengths - one album; anything else in the folder (a "Bonus") as it is tagged
+            discs = set(one)
+            rest = {}
+            for f in files:
+                if f.parent not in discs:
+                    rest.setdefault(keys[f], []).append(f)
+            by_album = {("index-set", str(folder)): [f for f in files if f.parent in discs], **rest}
+        copies =_layer_copies(files, metas) if len(by_album) == 1 and folder not in whole_boxes else None
         if copies:
             # MED-22c: the CD layer's copy and SACD layers' copies of a disc filed side by side
             # ("Disc 01", "Disc 01 (SACD Stereo)"): each copy an album of its own, as filed

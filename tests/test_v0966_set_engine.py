@@ -123,6 +123,43 @@ class IDX1KnownFromOwnTags(F1Base):
         self.assertTrue(any("IDX-1" in n for n in p.notes or ()), p.notes)
 
 
+class SET1DiscFoldersTaggedApart(F1Base):
+    """F2: a set folder whose disc folders are each tagged as an album of their own (c0517, c0813,
+    c0932): one release's discs by their full content are one album, not cut apart by the split -
+    discs 02 and 03 one two-disc album of the box (its two folders one album of the split's, which
+    SET-1 could not tell from the others sharing the set folder)."""
+
+    def plan(self, far=False, bonus=False):
+        top = self.lib / ARTIST / f"{ARTIST} - Gathered"
+        for k in range(3):
+            self.box_disc(top, f"{k + 1:02d}", k, 7.0 if far and k == 1 else 0.0, (1, 2), date="2020",
+                          album=WORDS[min(k, 1)])
+        if bonus:
+            flac(top / "Bonus", "01.flac", 47, freq=950, album="Extras", albumartist=ARTIST, artist=ARTIST,
+                 title="Extra", track="1")
+        (gid,) = self.build([("Gathered", BOX[:3])])
+        eng = self.engine(t10.DiscHttp(mb=[box_release(gid, "Gathered", BOX[:3])]))
+        return top, gid, eng.proposals(self.lib)
+
+    def test_SET1_disc_folders_tagged_as_albums_of_their_own_are_one_release(self):
+        top, gid, props = self.plan()
+        mine = [p for p in props if p.release_id == gid]
+        self.assertEqual(len(mine), 1, [(p.source_dir, p.status, p.release_id, len(p.files)) for p in props])
+        self.assertEqual((mine[0].status, len(mine[0].files)), ("identified", 12), (mine[0].reason, mine[0].why))
+
+    def test_SET1_a_bonus_folder_beside_them_stays_its_own(self):
+        _top, gid, props = self.plan(bonus=True)
+        mine = [p for p in props if p.release_id == gid]
+        self.assertEqual([len(p.files) for p in mine], [12], [(p.source_dir, p.release_id, len(p.files)) for p in props])
+        self.assertFalse(any(f.endswith("Bonus/01.flac") for f in mine[0].files))
+
+    def test_SET1_disc_folders_one_of_them_not_its_disc_by_lengths_stay_apart(self):
+        # (a disc two tracks 7 s off: not one release's discs exactly - the folders stay as tagged)
+        _top, gid, props = self.plan(far=True)
+        self.assertFalse(any(p.status == "identified" and p.release_id == gid and len(p.files) == 12 for p in props),
+                         [(p.source_dir, p.status, p.release_id, len(p.files)) for p in props])
+
+
 class F1Helper(F1Base):
     def test_SET1_IDX1_present_discs_agree_within_the_index_tolerance(self):
         (gid,) = self.build([("Gathered", BOX)])

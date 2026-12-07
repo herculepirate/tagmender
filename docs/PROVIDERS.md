@@ -192,6 +192,19 @@ takes in its request (the AcoustID application key, the gnudb e-mail) is never p
 stored. `Retry-After` is honoured, in seconds or as a date, up to 5 minutes between two tries;
 other pauses grow with each retry and carry random jitter.
 
+## MusicBrainz from local data (LOC-1)
+
+With `mb_data.sqlite` built from the MusicBrainz core dump
+(`python3 tools/build_release_index.py --dump …/mbdump.tar.bz2 --with-data`; it goes beside
+`release_index.sqlite` in `~/.local/share/tagmender/`), TagMender answers MusicBrainz's release
+lookups, a release group's releases, release groups' links, ISRCs and exactly known disc IDs
+itself, before asking the network - no request, no wait, nothing counted against MusicBrainz's
+limit. Searches and anything the data does not hold are still asked of MusicBrainz, and an
+answer saved after the dump was made is used rather than the dump's. The data is as old as the
+dump: rebuild it from each new dump. Switch it off with `"musicbrainz_local": false` under
+`network` in `~/.config/tagmender/settings.json`, or `TAGMENDER_NO_MB_LOCAL=1`. Compare it with
+recorded MusicBrainz answers with `python3 tools/mb_local_oracle.py`.
+
 ## How failures are told apart
 
 | What happened | Recorded as | Effect |

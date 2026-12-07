@@ -5245,7 +5245,10 @@ class Engine:
                           out["ai"]["calls"], out["ai"]["cache_hits"], extra={"provider": "ai"})
         self._last_out = out                         # (the matcher's answer: _versions_split's candidates)
         # (OUT-2: this album's own best candidate - never a disc's read after it - for _closest_while_busy)
-        self.__dict__.setdefault("_best_of", {})[str(g.folder)] = (out or {}).get("best")
+        best_now = (out or {}).get("best") or {}
+        self.__dict__.setdefault("_best_of", {})[str(g.folder)] = {
+            k: best_now.get(k) for k in ("source", "id", "title", "artist", "url", "confidence", "artist_sim")
+            if k in best_now} or None
         # (HF-4 amended, ARCHITECTURE_V2 1b: the preferred database down holds nothing - the album is
         # decided from the other one and written album-wide, _closest_while_busy)
         trialling = getattr(self, "_trialling", False)      # DSC-10: a whole-set search, nothing more

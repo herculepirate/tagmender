@@ -94,6 +94,16 @@ class FLD4_BestSplit(unittest.TestCase):
         self.assertEqual(ma._folder_title_of("Band Q - Part One - Part Two", "", "Band Q"), "Part One - Part Two")
 
 
+class QRY5_EditionSuffix(unittest.TestCase):
+    # (pinned, no change: a box's format suffix is already off the folder's title and off both
+    # sides of title_sim; a title that is only "Box Set" stays)
+    def test_QRY5_box_set_suffix_off_the_folder_title(self):
+        self.assertEqual(ma._folder_title_of("Red Shoes Collection (10CD Box Set)", "Other", "Band Q"),
+                         "Red Shoes Collection")
+        self.assertEqual(mc.title_sim("Red Shoes Collection (10CD Box Set)", "Red Shoes Collection"), 1.0)
+        self.assertEqual(mc.search_title("Box Set"), "Box Set")
+
+
 _READ_FILE = ma.read_file
 
 

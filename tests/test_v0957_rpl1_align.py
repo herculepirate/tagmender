@@ -33,16 +33,16 @@ ar = _import_align_run()
 
 class AlignPieces(unittest.TestCase):
     def test_compare(self):
-        tm = {"tier": "exact", "mb": "m1", "discogs": "11"}
-        self.assertEqual(ar.compare(tm, {"mb": "m1", "discogs": "11", "proven": True}),
-                         {"discogs": "agree", "mb": "agree", "proven": "agree"})
-        self.assertEqual(ar.compare(tm, {"mb": "m2", "discogs": "", "proven": False}),
-                         {"discogs": "tagmender_only", "mb": "disagree", "proven": "tagmender_only"})
-        self.assertEqual(ar.compare(dict(tm, tier="album_only", discogs=""), {"mb": "m1", "discogs": "12",
-                                                                             "proven": True}),
-                         {"discogs": "plugin_only", "mb": "agree", "proven": "plugin_only"})
-        self.assertEqual(ar.compare(dict(tm, discogs="", mb=""), {"mb": "", "discogs": "", "proven": True})["discogs"],
-                         "both_none")
+        # (decision 22 step 1: compare() judges releases, tier, pressing label and proof rank, and a
+        # recording miss makes the row inconclusive - the full contract: tests/test_alignment_gate.py)
+        tm = {"tier": "exact", "pressing": "proven", "mb": "m1", "discogs": "11", "proof": 2}
+        same = ar.compare(tm, {"mb": "m1", "discogs": "11", "outcome": "auto", "proof": 2})
+        self.assertEqual((same["verdict"], same["differs"]), ("agree", []))
+        other = ar.compare(tm, {"mb": "m2", "discogs": "", "outcome": "album_only"})
+        self.assertEqual((other["verdict"], other["differs"]),
+                         ("disagree", ["musicbrainz", "discogs", "tier", "pressing"]))
+        self.assertEqual(ar.compare(tm, {"mb": "m1", "discogs": "11", "outcome": "auto", "proof": 2,
+                                         "misses": ["x"]})["verdict"], "inconclusive")
 
     def test_recorded_http_answers_only_the_recording(self):
         rec = rl.Recording({"http": {
@@ -125,11 +125,12 @@ class AlignEndToEnd(h.ReplayHarness):
                          ("nomatch", "nomatch", "", h.RID, False), {k: v for k, v in pl.items() if k != "trace"})
         self.assertIn("discogs https://api.discogs.com/database/search?type=release&per_page=15&release_title="
                       "Glass%20Harbour", pl["misses"])
-        self.assertEqual(row["compare"], {"discogs": "both_none", "mb": "plugin_only", "proven": "agree"})
+        # (decision 22 step 1: the plugin asked what the recording lacks - inconclusive, never judged)
+        self.assertEqual(row["compare"]["verdict"], "inconclusive")
         self.assertEqual((row["files"], row["tm_misses"], row["plugin_misses"]), (3, 0, len(pl["misses"])))
         s = ar.summarize([r])
-        self.assertEqual((s["cases"], s["cases_fully_offline"], s["all"]["albums"], s["all"]["mb"],
-                          s["fully_offline"]["albums"]), (1, 0, 1, {"plugin_only": 1}, 0))
+        self.assertEqual((s["cases"], s["cases_fully_offline"], s["all"]["albums"], s["all"]["verdict"],
+                          s["fully_offline"]["albums"]), (1, 0, 1, {"inconclusive": 1}, 0))
         self.assertIn("| Glass Harbour", ar.report_md(s, [dict(r, name="Glass Harbour")], "no_ids", P.folder))
         self.assertEqual({p for p in Path(P.folder).rglob("__pycache__")}, before)   # (the plugin only read)
 

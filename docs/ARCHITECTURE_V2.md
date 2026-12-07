@@ -555,3 +555,14 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    split (3.5): wave D fixes those first, then box accuracy. The mix (generator 7, --real) at
    cbac778: right album 93.1 %, false identifications 5, wrong joins 0, wrong moves 0, idempotent
    99.5 %.
+25. **Step 5 parts 1-2 done (mine, 2026-12-07):** the alignment gate compares the MusicBrainz and
+   Discogs releases, tier, pressing label and proof rank; a row with a recording miss (or a plugin
+   path not modelled) is inconclusive; tests/test_alignment_gate.py (opt-in with
+   TAGMENDER_ALIGN_GATE=1: the full run takes ~30 minutes) fails on a new disagreement or a stale
+   entry of tests/known_alignment_differences.json (4 entries from the pre-step-5 baseline). Today
+   only 2 of 175 albums are judged (isolated): the rest have recording misses - the replay's
+   recapture widens it. TagMender's final verdict is decide.py (imports only re and match_core; no
+   I/O, checked by a test); match_albums gathers the I/O first and calls it. The benchmark (1000
+   cases, plain and --real) and the replay (175 albums) are identical case for case. Next: DGL-1
+   (a Discogs release beside a proven MusicBrainz one only by link or proof), then the plugin
+   calling decide.

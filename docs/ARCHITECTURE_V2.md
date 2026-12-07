@@ -396,3 +396,5 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    destination (retried), a tagger script error, a plugin failure, a lossy hold the profile asks
    for, linked tracks. Six tests that asserted the old hold were rewritten to the HLD-1 outcome
    (independent review). Safe one-unit filing (step 4's last words) was superseded by WAT-2.
+   Gate at 56c5219 (same settings as the 61ec039 baseline): right album 86.4 %, 0 held, 0 wrong joins,
+   14 wrong moves, 3 false identifications, idempotent 99.5 % - unchanged.

@@ -54,8 +54,9 @@ if not os.environ.get("TAGMENDER_TESTS_RUNNER"):
         os.makedirs(os.environ[_k], exist_ok=True)
     os.environ["TAGMENDER_TESTS_RUNNER"] = "1"     # (its child processes keep these folders)
 
-# WAT-0: the watcher never moves files unless allowed. The suite's watcher tests were written for
-# moving profiles and run with moves allowed; tests/test_v0940_wat0_watcher_never_moves.py checks
-# the default (it clears this itself).
+# WAT-2: the watcher's default marks an Unresolved album in place, holds an unsettled drop and files
+# every album it tagged. The suite's older watcher tests were written for profiles run exactly as
+# written, so they run with the override; tests/test_v0940_wat0_watcher_never_moves.py and
+# test_v0945_wat1_one_unit_filing.py check the default (they clear this themselves).
 import os as _wat0_os
 _wat0_os.environ.setdefault("TAGMENDER_WATCH_MAY_MOVE", "1")

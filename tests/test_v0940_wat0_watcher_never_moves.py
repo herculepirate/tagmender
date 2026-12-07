@@ -9,7 +9,6 @@ import os
 import sys
 import unittest
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_engine as te  # noqa: E402,F401  (isolates XDG dirs first)
@@ -131,9 +130,9 @@ class WAT0Watcher(twf.DropBase):
         self.assertEqual(len(self.audio_in(self.dest)), 3)
         self.assertTrue(no.exists())
 
-    def test_WAT2_a_partial_album_is_moved_when_its_plan_files_it(self):
-        # (the watcher no longer holds a Partial album back: the plan decides - MOV-5b files an
-        # album unasked only when proven, so the plan is asked to file this one-track drop)
+    def test_WAT2_a_partial_album_is_moved_by_the_watcher(self):
+        # (owner, 2026-12-06: tags acquired, so it is filed - the watcher plans with file_tagged;
+        # the same plan made elsewhere keeps a Partial album in place unless you ask)
         prof = self.profile()
         d = self.drop("Band X", "Album X")
         one = sorted(d.iterdir())[0]
@@ -141,8 +140,7 @@ class WAT0Watcher(twf.DropBase):
         shutil.move(str(one), str(self.inbox / one.name))
         shutil.rmtree(d)
         twf.settle(self.inbox)
-        with mock.patch.object(watcher.planmod.Planner, "asked_to_file", return_value=True):
-            res = self.tick(prof)
+        res = self.tick(prof)
         self.assertEqual(list(res.values()), ["partial"], res)
         self.assertEqual(len(self.audio_in(self.dest)), 1)
         self.assertEqual(self.audio_in(self.inbox), [])

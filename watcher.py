@@ -991,8 +991,11 @@ class Watcher:
                         getattr(e, step)(p)
             n_jobs = getattr(self, "_n", 0) + 1
             self._n = n_jobs
+            # (WAT-2: a move profile files every album the engine gave tags, Partial and below the
+            # organize score too - the set holds stay; the override runs the profile as written)
             plan = planmod.build(props, prof, e.job + f"-{n_jobs}",
-                                 extra_roots=[root, g.folder] if recheck else [root])
+                                 extra_roots=[root, g.folder] if recheck else [root],
+                                 file_tagged=drop_guard(prof))
             a = plan["albums"][0]
             for x in plan["albums"]:
                 if x.get("joins"):            # DSC-12: the one move you approved beforehand, said so

@@ -135,7 +135,7 @@ All 120 owner requirements, extracted from every session with quotes and dates, 
 | D. Box sets (one folder, Disc NN, whole folder view, learn from databases, partial sets completed over time, SACD layers) | 3.2, 3.5, 3.6b | built: SET-0/SET-1/IDX-1, partial boxes, 0 wrong moves | slices of bigger releases; Discogs-only boxes (Discogs dump) |
 | E. Databases (Discogs preferred = Discogs first, MB fills; never standalone recordings; outage: retry and move on) | 3.3b, 3.4 | preferred modes built; outage holds still exist | busy -> tag from what is known, look again later, no hold (no-holds sweep) |
 | F. Filing (profile target, holds only for moves, move all files, never split, undo, owner's naming scripts, originals untouched) | 3.5, 3.6 | built | - |
-| G. Watcher (timer, recursive, completes what it can, retries) | 3.6 | tags in place (WAT-0); a dropped folder its plan files into one album folder is filed whole (WAT-1) | **safe one-unit filing of a dropped folder** restores the inbox -> library flow without split risk |
+| G. Watcher (timer, recursive, completes what it can, retries) | 3.6 | moves every album it tagged; Unresolved marked in place; a drop waits until settled (WAT-2, owner 2026-12-06) | measured wrong-move rate on the benchmark |
 | H. Speed and stability (responsive Picard, no hidden long work, measured concurrency) | 3.7, 3.7b | cache/OCR gate built; stage timings planned | local data, two queues, live measurement |
 | I. UI/UX | 3.6, fewer states | existing app features kept | fewer row states once holds are gone |
 | J. Alignment (same decisions in both, parity on every fix) | 3 (core), alignment gate | credits shared | one decide for both (strangler), alignment test on the replay set |
@@ -223,10 +223,12 @@ brings and the siblings hold music. No rule can bypass it.
 placed in the watched folder trigger the look-up automatically; the engine decides their tags, and
 **the watcher moves them into the library unless detection failed to acquire tags for that
 folder** (Unresolved / no release found) - those stay in place. The plan-wide safety invariant
-(3.5: a set is never split) still applies to every move. Not yet implemented; until it is, the
-WAT-1 behaviour below is what runs.
+(3.5: a set is never split) still applies to every move. Implemented as WAT-2
+(docs/MATCHING_RULES.md): Partial and below-score albums are filed by the watcher; a busy
+database's closest and sets not proven whole stay in place; a top-level drop waits until all of
+it has settled.
 
-**Default before that decision (WAT-1, 2026-12-06):** with a *move* profile, one-unit moves are on: a dropped
+**Superseded default (WAT-1, 2026-12-06):** with a *move* profile, one-unit moves are on: a dropped
 top-level folder (a direct child of the watched folder), or the watched folder's own loose tracks,
 is moved into the library as one unit when its plan files every music file of it into one album
 folder (one album, or one joined set) and leaves no music of it behind - and only once the whole

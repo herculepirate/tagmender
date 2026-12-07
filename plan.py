@@ -1331,7 +1331,7 @@ def _set_total(prop) -> int:
 def _proven(prop) -> bool:
     """DSC-12: an album proven exactly - its pressing of the tier "proven" (pressing_tier_of): never a pick only
     the closest of pressings alike (guessed_pick), a tie-break's guess or suggestion, a pressing PRS-1 inferred
-    from the copy's clues (review 2026-12-06: an inference is no proof anywhere - SET-0, MOV-5b, WAT-1,
+    from the copy's clues (review 2026-12-06: an inference is no proof anywhere - SET-0, MOV-5b, WAT-2,
     DSC-12 -, also when a later run keeps it from the files' own IDs), album known."""
     return prop.status == "identified" and tier_of(prop) == "exact" and _code_proven(prop) \
         and not getattr(prop, "held", "")   # (DSC-12a: a held box disc)
@@ -2612,11 +2612,18 @@ def _cue_rewrites(path: Path, renames: dict):
 
 class Planner:
     def __init__(self, profile, job_id=None, rules=None, overrides=None, extra_roots=(), edits=None,
-                 file_anyway=None, seed_claims=None, offer_file_anyway=False):
+                 file_anyway=None, seed_claims=None, offer_file_anyway=False, file_tagged=False):
         # (SET-0's plan-wide check plans again from the same start: build)
         self._init_args = dict(profile=profile, job_id=job_id, rules=rules, overrides=overrides,
                                extra_roots=extra_roots, edits=edits, file_anyway=file_anyway,
-                               seed_claims=seed_claims, offer_file_anyway=offer_file_anyway)
+                               seed_claims=seed_claims, offer_file_anyway=offer_file_anyway,
+                               file_tagged=file_tagged)
+        # WAT-2 (owner, 2026-12-06, ARCHITECTURE_V2 3.6 / §6 item 5): the watcher files every album
+        # the engine gave tags - a Partial one (the original release standing in: REL-2) and one
+        # below the organize score too; only an album no tags were acquired for stays. The set and
+        # safety holds (SET-0, DSC-14b/16, a busy database's closest, a recording-only album, one
+        # disc of a set of releases) are not lifted by it.
+        self.file_tagged = bool(file_tagged)
         self.profile = profile
         self.edits = edits or {}   # your edits from the app: {album folder: [edit]} (apply_edits)
         # MOV-5: the albums you asked to have filed though their score is below
@@ -3142,11 +3149,13 @@ class Planner:
                 entry["label"] = "Skipped"
                 return entry
             op = "in_place"
-        elif op in ("copy", "move") and partial and self.asked_to_file(prop, partial=True) and \
+        elif op in ("copy", "move") and partial and (self.asked_to_file(prop, partial=True) or self.file_tagged) and \
                 not getattr(prop, "disc_folder", None):
             # MOV-6: you asked for this Partial album to be filed: it is, from the tags it has
-            # (its mark stays Partial) - what you ask for is done
-            entry["notes"].append(("copied" if op == "copy" else "moved") + " because you asked (no release proven)")
+            # (its mark stays Partial) - what you ask for is done. WAT-2: the watcher files it unasked
+            entry["notes"].append(("copied" if op == "copy" else "moved") + (
+                " because you asked" if self.asked_to_file(prop, partial=True) else
+                " as the watcher files every album it tagged (WAT-2)") + " (no release proven)")
             entry["filed_on_request"] = {"confidence": round(conf, 1), "reason": "partial",
                                          "floor": _threshold(p, "organize_min_confidence"), "op": op}
         elif op in ("copy", "move") and partial and not getattr(prop, "disc_folder", None):
@@ -3182,14 +3191,18 @@ class Planner:
                 entry["label"] = "Skipped"
                 return entry
             op = "in_place"
-        elif op in ("copy", "move") and not organize_ok and self.asked_to_file(prop):
+        elif op in ("copy", "move") and not organize_ok and (self.asked_to_file(prop) or
+                                                            (self.file_tagged and identified)):
             # MOV-5: you asked for this album to be filed (the app's "… anyway", the CLI's
-            # --file-below-score): the score gates what is done unasked, never what you ask for
+            # --file-below-score): the score gates what is done unasked, never what you ask for.
+            # WAT-2: the watcher files every album it tagged
             asked = self.asked_to_file(prop, partial=True)        # (you, not only the profile)
             entry["notes"].append(f"confidence {conf:.1f} is below organize_min_confidence "
                                   f"{_organize_floor_words(p)}; "
                                   + ("copied" if op == "copy" else "moved")
                                   + (" because you asked" if asked else
+                                     " as the watcher files every album it tagged (WAT-2)" if self.file_tagged
+                                     and not self.asked_to_file(prop) else
                                      " as the profile files every identified album (file_below_score)"))
             entry["filed_on_request"] = {"confidence": round(conf, 1),
                                          "floor": _threshold(p, "organize_min_confidence"), "op": op}

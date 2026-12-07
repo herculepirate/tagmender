@@ -1395,6 +1395,45 @@ def _disc_standalone(conn, lengths, rg=None) -> bool:
     return False
 
 
+def _present_discs_agree(gid, discs, mapping, aligned=None) -> bool:
+    """SET-1 / IDX-1 (F1, 2026-12-07): with whole discs of release GID missing, every disc there -
+    DISCS, each its track lengths in ms; MAPPING {disc index: the release's position} - agrees with
+    its medium within the release index's own tolerance, the one that matched it (release_index.
+    _compare: a real rip's drift, an MP3's delay), not only within the matcher's few seconds; a length
+    the index does not list compares with nothing. ALIGNED (releases_any_order's): a disc matched with
+    a file too many is compared without that file; one matched with a track missing, a disc not
+    mapped, or a medium not found, never agrees. False without an index or the release."""
+    conn = _index_conn()
+    if conn is None or not gid or not discs or set(mapping) != set(range(len(discs))):
+        return False
+    import release_index
+    try:
+        rid = release_index.release_id_for_gid(conn, str(gid))
+        info = release_index.release_info(conn, rid) if rid else None
+    except Exception:                                    # noqa: BLE001 - a broken index: not proven
+        return False
+    media = {int(m["position"]): m["lengths_ms"] for m in (info or {}).get("media") or () if m.get("is_audio")}
+    for i, lengths in enumerate(discs):
+        ref, how = media.get(int(mapping[i])), (aligned or {}).get(i) or {}
+        if not ref or "missing" in how:
+            return False
+        q = [int(x or 0) for x in lengths]
+        if "extra" in how and 0 <= int(how["extra"]) < len(q):
+            del q[int(how["extra"])]
+        ok, compared, _total, _worst = release_index._compare(q, ref, release_index.DEFAULT_TOL_MS)
+        if not ok or not release_index._known_enough(compared, len(q)):
+            return False
+    return True
+
+
+def _set_present_agree(info) -> bool:
+    """SET-1 (F1): _present_discs_agree for a set's Group.index_set INFO (its "present" discs)."""
+    present = info.get("present") or ()
+    return bool(present) and _present_discs_agree(
+        info.get("gid"), [ls for ls, _p, _a in present], {i: p for i, (_ls, p, _a) in enumerate(present)},
+        {i: a for i, (_ls, _p, a) in enumerate(present) if a})
+
+
 def _set_said(members, h) -> bool:
     """SET-1: the folders of MEMBERS say they are one release's discs, whatever the index says of
     each: every one of them a disc folder by its name ("Disc 2 - Title", "CD3", "1" and "2"), or
@@ -1538,8 +1577,11 @@ def _index_set_groups(eng, groups, found, path) -> list:
         # split off before its first: that file rides with the album, tagged from its disc)
         extras = [[str(discs[i][1][al["extra"]]), "first" if al["extra"] == 0 else "last"]
                   for i, al in (h.get("aligned") or {}).items() if "extra" in al and i in h["mapping"]]
+        # (F1: each disc there, its lengths, position and alignment - _present_discs_agree's, where
+        # discs of the release are missing)
+        present = [(lengths[i], int(pos), (h.get("aligned") or {}).get(i) or {}) for i, pos in h["mapping"].items()]
         info = {"gid": h["gid"], "title": h.get("title", ""), "mapping": mapping, "alts": alts,
-                "discs": len(mapping), "missing": list(h["missing"]), "extras": extras}
+                "discs": len(mapping), "missing": list(h["missing"]), "extras": extras, "present": present}
         for g in members:
             if g.siblings:                               # (a set by names only: content decides)
                 g.siblings, g.set_folder, g.set_shape = [], None, ""
@@ -3517,8 +3559,11 @@ class Engine:
             return None
         parts = [prop] + list(getattr(prop, "parts", None) or [])
         named = _files_albumids(g.files[:1])
+        # (an album known from your own tags only - no release fitted, nothing of a database written:
+        # not identified by any release, so its content is looked up as an unresolved album's; F1)
+        own = bool(getattr(prop, "known_from_tags", False)) and not getattr(prop, "release_id", "")
         if prop.status == "identified" and len(parts) == 1 and (
-                prop.tier in ("", "exact") or (prop.tier == "album_only" and not named)):
+                prop.tier in ("", "exact") or (prop.tier == "album_only" and not named and not own)):
             return None                                  # (identified already)
         if prop.status == "identified" and len(parts) == 1 and getattr(prop, "split", None):
             return None
@@ -3547,7 +3592,7 @@ class Engine:
         alts = alike[:5]
         # (the pressing the files name, wherever it ranks among those alike)
         gid = next((x for x in [h["gid"]] + alike if x in named), h["gid"])
-        if prop.status == "identified" and prop.tier == "album_only" and gid not in named:
+        if prop.status == "identified" and prop.tier == "album_only" and gid not in named and not own:
             return None                                  # (album known; the files name no pressing of these)
         if named and gid not in named and any(release_index.release_id_for_gid(conn, x) is None for x in named):
             return None                                  # (the files name a release the index lacks: theirs)
@@ -3599,7 +3644,11 @@ class Engine:
                 not _numbered_as_discs(got, discs, h.get("mapping") or {}):
             got = planmod.Proposal(source_dir=str(g.folder), files=list(got.files), status="unresolved",
                                    reason="its discs as the file names number them are not the release's numbering")
-        if got.status != "identified" or (h["missing"] and not getattr(got, "all_lengths", False)) or \
+        # (discs of the release missing: every disc there agrees with its medium within the index's own
+        # tolerance - F1, 2026-12-07: _present_discs_agree, not the matcher's few seconds)
+        hg = next((x for x in hyps if x["gid"] == gid), h)
+        if got.status != "identified" or (h["missing"] and not getattr(got, "all_lengths", False) and
+                                          not _present_discs_agree(gid, lengths, hg["mapping"], hg.get("aligned"))) or \
                 {str(f) for f in got.files} != {str(f) for f in files}:
             self.log.info("%s: '%s' (%s), found by its discs' lengths, not confirmed: %s", g.folder,
                           h.get("title"), gid, got.reason or "its track lengths do not all agree")
@@ -4249,8 +4298,11 @@ class Engine:
             self._in_set, self._alone = was
         # (the index already proved every disc by its lengths - drift of a real rip allowed: a strict
         # per-track check of the fetched release asks no more than that it is identified; where discs
-        # are missing it still asks every present length to agree)
-        if prop.status != "identified" or (info.get("missing") and not getattr(prop, "all_lengths", False)):
+        # are missing every disc there agrees with its medium within the index's own tolerance, the
+        # one that matched it - F1, 2026-12-07: not the matcher's few seconds, which a real rip's
+        # drift or an MP3's delay fails)
+        if prop.status != "identified" or (info.get("missing") and not getattr(prop, "all_lengths", False)
+                                           and not _set_present_agree(info)):
             self.log.info("%s: '%s' (%s), found by the discs' lengths, not confirmed: %s", folder,
                           info.get("title"), info["gid"], prop.reason or "its track lengths do not all agree")
             return None

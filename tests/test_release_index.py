@@ -800,6 +800,27 @@ class Loc1DataTest(Loc1Case):
             self.mb_local.BROWSE_TRACKS = old
         self.assertEqual(([r["id"] for r in got["releases"]], got["release-count"]), ([R2], 2))
 
+    def test_loc1_browse_page_keeps_the_release_reaching_the_limit(self):
+        # (R2: 1 track, R1: 5 - exactly the limit: both on the page, as MusicBrainz's and as
+        # match_albums.browse_group_details counts its pages; one less: R1 on the next page)
+        url = WS + f"release?release-group={RG1}&inc=recordings+artist-credits+labels+url-rels&limit=100&fmt=json"
+        old = self.mb_local.BROWSE_TRACKS
+        try:
+            for limit, want in ((6, [R2, R1]), (5, [R2])):
+                with self.subTest(limit=limit):
+                    self.mb_local.BROWSE_TRACKS = limit
+                    self.assertEqual([r["id"] for r in self.ask(url)["releases"]], want)
+        finally:
+            self.mb_local.BROWSE_TRACKS = old
+
+    def test_loc1_repeated_parameter_is_none(self):
+        for url in (WS + f"release/{R1}?inc=recordings&inc=url-rels&fmt=json",
+                    WS + f"release/{R1}?inc=url-rels&fmt=json&fmt=json",
+                    WS + f"release?release-group={RG1}&inc=media&inc=labels&limit=100&fmt=json"):
+            with self.subTest(url=url):
+                self.assertIsNone(self.mb_local.answer(url))
+                self.assertFalse(self.mb_local.has(url))
+
     def test_loc1_discid_exact_hit_only(self):
         url = WS + f"discid/{DISCID}?toc=1+2+60000+150+30000&cdstubs=no&fmt=json"
         got = self.ask(url)

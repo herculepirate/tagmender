@@ -134,6 +134,9 @@ class UnresolvedEngine(FakeEngine):
 
 
 class R13_03_UnresolvedMoveWaitsDaysForItsShare(Base):
+    # (WAT-2: by default the watcher marks an Unresolved album in place and never moves it aside; this
+    # checks the move-aside queue, reached only with the profile run as written)
+    @mock.patch.dict(os.environ, {"TAGMENDER_WATCH_MAY_MOVE": "1"})
     def test_x(self):
         old = time.time() - 3600
         for f in [self.album, *self.album.iterdir()]:

@@ -399,7 +399,9 @@ class NAM12_RolesInBrackets(unittest.TestCase):
 class DSC14b_TheBoxTheNameNames(te.Base):
     BOX = "Band Q Medicine Show: The Brick"
 
-    def plan(self, name, on, n=4, tweak=None):
+    def plan(self, name, on, n=4, tweak=None, confidence=None, **prof):
+        """PROF: the profile's settings (a move and its destination); CONFIDENCE: each album's score
+        set to it before planning (a filing guard tested above organize_min_confidence)."""
         top = sessions(self.lib, n=n, name=name)
         box = self.BOX
         rel = the_set("mb-set", n=n, title=box)
@@ -417,7 +419,17 @@ class DSC14b_TheBoxTheNameNames(te.Base):
                     for r in out.get("releases") or ():
                         r["title"] = box if r["id"] == "mb-set" else r["id"]
                 return out
-        return self.engine(Http(on, mb=[rel])).plan(top)
+        eng = self.engine(Http(on, mb=[rel]), **prof)
+        if confidence is not None:
+            real = eng.proposals
+
+            def scored(*a, **k):
+                props = real(*a, **k)
+                for p in props:
+                    p.confidence = confidence
+                return props
+            eng.proposals = scored
+        return eng.plan(top)
 
     def on(self, box_at=None):
         # (discs 1 and 2: on their own volumes only; 3 and 4 on the box too)
@@ -442,13 +454,27 @@ class DSC14b_TheBoxTheNameNames(te.Base):
         self.assertIn("'Disc 1' (disc 1): its disc ID is on 'Medicine Show 1' (Medicine Show 1); the box's disc 1 "
                       "lists no disc ID, the same lengths", said(a))
         self.assertIn("Each folder is written as its disc of", said(a))
-        self.assertEqual({f["dst"] for f in a["files"]}, {f["src"] for f in a["files"]})     # (never filed on it)
+        self.assertEqual({f["dst"] for f in a["files"]}, {f["src"] for f in a["files"]})
         note = next(x for x in a["notes"] if "the folder's name names it" in x)
         self.assertIn("disc IDs on it at their own place: discs 3, 4 (disc 3 also on 'Medicine Show 3' "
                       "(Medicine Show 3); disc 4 also on 'Medicine Show 4' (Medicine Show 4)); on other releases "
                       "only: discs 1, 2; on no release: discs none", note)
         got = {(Path(f["src"]).parent.name, (f["changes"].get("discnumber") or ["kept"])[0]) for f in a["files"]}
         self.assertEqual(got, {(f"Disc {k}", str(k)) for k in range(1, 5)})
+
+    def test_DSC14b_named_box_proven_by_some_disc_ids_is_never_filed_by_a_move_profile(self):
+        # (never filed on it: a move profile, a destination and a score above organize_min_confidence,
+        # so the set hold's filing guard keeps it in place; the test above planned in place)
+        filed = self.tmp / "filed"
+        filed.mkdir()
+        plan = self.plan("Band Q - Band Q Medicine Show-The Brick [2012] [FLAC]", self.on(), confidence=99.0,
+                         operation="move", destination=str(filed))
+        [a] = plan["albums"]
+        self.assertEqual((a["identification"]["release_id"], len(a["files"])), ("mb-set", 12), said(a))
+        self.assertEqual(a["identification"]["confidence"], 99.0)
+        self.assertEqual([(fe["op"], fe["dst"]) for fe in a["files"]], [("tag", fe["src"]) for fe in a["files"]],
+                         said(a))
+        self.assertIn("not every disc of the set is proven by your copy: tagged in place, not moved", a["notes"])
 
     def test_DSC14b_every_disc_on_the_named_box_at_its_place_is_written(self):
         on = {k: [("mb-set", k, 4), (f"Medicine Show {k}", 1, 1)] for k in (1, 2, 3, 4)}
@@ -883,7 +909,26 @@ class HeldSetsWriteTheRelease(te.Base):
         self.assertEqual((ch.get("discnumber"), ch.get("totaldiscs"), ch.get("album")), (["2"], ["3"], ["Box"]), ch)
         self.assertEqual(ch.get("tagmender"), ["Partial"])
         self.assertTrue(ch["tagmender_reason"][0].startswith("disc_not_proven: "), ch)
-        self.assertEqual(a["files"][0]["dst"], a["files"][0]["src"])        # (never filed on it unasked)
+        self.assertEqual(a["files"][0]["dst"], a["files"][0]["src"])
+
+    def test_DSC14b_set_hold_is_never_filed_unasked_by_a_move_profile(self):
+        # (DSC-14b / DSC-16: the filing guard itself - a move profile, a destination and a score above
+        # organize_min_confidence, so nothing but the set hold keeps it in place; the test above planned
+        # in place, where nothing is ever filed)
+        d = self.folder()
+        filed = self.tmp / "filed"
+        filed.mkdir()
+        p = self.prop(d, tier="exact", provider="musicbrainz", release_id="mb-box", confidence=99.0, margin=30.0,
+                      reason="disc_not_proven: One album of 'Box' ...", reason_codes=["disc_not_proven"],
+                      targets=[{"album": ["Box"], "title": [f"T{i}"], "discnumber": ["2"], "totaldiscs": ["3"],
+                                "tracknumber": [str(i + 1)], "musicbrainz_albumid": ["mb-box"]} for i in range(3)])
+        self.assertTrue(planmod._set_hold(p))
+        prof = self.engine(te.FakeHttp(), operation="move", destination=str(filed)).profile
+        self.assertLess(prof["thresholds"]["organize_min_confidence"], 99.0)
+        a = planmod.build([p], prof, "job", extra_roots=[self.lib])["albums"][0]
+        self.assertEqual([(fe["op"], fe["dst"]) for fe in a["files"]], [("tag", fe["src"]) for fe in a["files"]],
+                         a["notes"])
+        self.assertIn("not every disc of the set is proven by your copy: tagged in place, not moved", a["notes"])
 
     def test_set_hold_fills_pressing_fields_only_and_keeps_the_unproven_mark(self):
         # (review 2026-12-06: a disc's own barcode and label are never replaced by the closest box's;

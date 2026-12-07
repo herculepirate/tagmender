@@ -233,7 +233,10 @@ class Drop(DropBase):
         with mock.patch.object(watcher.time, "time", return_value=time.time() + 7200):
             self.assertEqual(w.tick(), {})
 
-    def test_single_track_dropped(self):
+    def test_WAT2_single_track_dropped_is_partial_and_filed(self):
+        # one track of a three-track release: its release is not proven - the album's own facts are
+        # written (FBK-7: the Discogs release, with no master, is its album's only version), and the
+        # watcher files every album it tagged, a Partial one too (WAT-2, Planner(file_tagged=True))
         prof = self.profile()
         d = self.drop("Band X", "Album X")
         one = sorted(d.iterdir())[0]
@@ -241,12 +244,14 @@ class Drop(DropBase):
         shutil.rmtree(d)
         settle(self.inbox)
         res = watcher.Watcher([prof], once=True).tick()
-        self.assertEqual(len(res), 1, res)
-        # one track of a three-track release: its release is not proven - the album's own facts
-        # are written where it is (FBK-7: the Discogs release, with no master, is its album's only
-        # version; it waited untagged before), never filed unasked
-        self.assertEqual(list(res.values()), ["partial"])
-        self.assertTrue((self.inbox / one.name).exists())
+        self.assertEqual(res, {str(self.inbox): "partial"}, res)
+        self.assertFalse((self.inbox / one.name).exists())
+        self.assertEqual([str(p.relative_to(self.dest)) for p in self.audio_in(self.dest)],
+                         ["Band X/Album X/01.T.flac"])
+        t = tagio.read(self.audio_in(self.dest)[0])
+        self.assertEqual({k: t.get(k) for k in ("tagmender", "album", "albumartist", "discogs_release_id")},
+                         {"tagmender": ["Partial"], "album": ["Album X"], "albumartist": ["Band X"],
+                          "discogs_release_id": None}, t)          # (no pressing written: REL-2)
 
     def test_unidentified_drop_stays_and_is_not_retried_every_pass(self):
         prof = self.profile()
@@ -263,20 +268,22 @@ class Drop(DropBase):
         self.assertTrue(d.exists())
 
 
-    def test_unattended_files_what_it_is_sure_of_and_the_rest_waits_for_approval(self):
+    def test_WAT2_unattended_files_what_it_tagged_and_marks_the_unresolved_in_place(self):
+        # (WAT-2: an Unresolved album is marked where it is, never moved aside - the unresolved action
+        # "move" read as "mark" - and nothing waits for approval; HF-1 amended)
         odd = self.tmp / "odd"
         odd.mkdir()
         prof = self.profile(unresolved={"action": "move", "move_to": str(odd)})
         sure = self.drop("Band X", "Album X")
         unsure = self.drop("Nobody", "Nothing Known")
         res = watcher.Watcher([prof], once=True).tick()
-        self.assertFalse(sure.exists())                                  # (Ready: filed)
-        self.assertEqual(len(self.audio_in(self.dest)), 3)
-        self.assertTrue(unsure.exists(), res)                            # (not sure: it stays and waits)
-        self.assertEqual(list(odd.iterdir()), [])
-        self.assertEqual(len(watcher.pending_plans()), 1, res)
-        self.assertEqual(res[str(unsure)], "unresolved")                 # (what it is: still to retry later)
-        self.assertEqual(len(watcher.pending_plans()), 1)
+        self.assertEqual(res, {str(sure): "done", str(unsure): "unresolved"}, res)
+        self.assertFalse(sure.exists())                                  # (filed)
+        self.assertEqual([tagio.read(p)["discogs_release_id"] for p in self.audio_in(self.dest)], [["908"]] * 3)
+        self.assertEqual([p.name for p in self.audio_in(unsure)], ["01.flac", "02.flac", "03.flac"])
+        self.assertEqual([tagio.read(p).get("tagmender") for p in self.audio_in(unsure)], [["Unresolved"]] * 3)
+        self.assertEqual(list(odd.iterdir()), [])                        # (never moved aside)
+        self.assertEqual(watcher.pending_plans(), [])                    # (nothing waits for approval)
 
 
     def test_a_folder_given_another_profile_is_processed_again(self):
@@ -335,6 +342,54 @@ class Drop(DropBase):
             self.assertEqual(list(w.tick().values()), ["done"])
         self.assertFalse(d.exists())
         self.assertEqual(len(self.audio_in(self.dest)), 3)
+
+
+class Drop_WAT2_ProfileAsWritten(DropBase):
+    """TAGMENDER_WATCH_MAY_MOVE=1 (WAT-2): the watcher runs the profile exactly as written - a Partial
+    album is not filed unasked (no Planner(file_tagged)), and an Unresolved album the profile moves
+    aside waits for your approval (HF-1), as before WAT-2. This class sets the override itself."""
+
+    def setUp(self):
+        super().setUp()
+        self._was = os.environ.get("TAGMENDER_WATCH_MAY_MOVE")
+        os.environ["TAGMENDER_WATCH_MAY_MOVE"] = "1"
+
+    def tearDown(self):
+        if self._was is None:
+            os.environ.pop("TAGMENDER_WATCH_MAY_MOVE", None)
+        else:
+            os.environ["TAGMENDER_WATCH_MAY_MOVE"] = self._was
+        super().tearDown()
+
+    def test_WAT2_as_written_single_track_dropped(self):
+        prof = self.profile()
+        d = self.drop("Band X", "Album X")
+        one = sorted(d.iterdir())[0]
+        shutil.move(str(one), str(self.inbox / one.name))
+        shutil.rmtree(d)
+        settle(self.inbox)
+        res = watcher.Watcher([prof], once=True).tick()
+        self.assertEqual(len(res), 1, res)
+        # one track of a three-track release: its release is not proven - the album's own facts
+        # are written where it is (FBK-7: the Discogs release, with no master, is its album's only
+        # version; it waited untagged before), never filed unasked
+        self.assertEqual(list(res.values()), ["partial"])
+        self.assertTrue((self.inbox / one.name).exists())
+
+    def test_WAT2_as_written_HF1_unresolved_move_aside_waits_for_approval(self):
+        odd = self.tmp / "odd"
+        odd.mkdir()
+        prof = self.profile(unresolved={"action": "move", "move_to": str(odd)})
+        sure = self.drop("Band X", "Album X")
+        unsure = self.drop("Nobody", "Nothing Known")
+        res = watcher.Watcher([prof], once=True).tick()
+        self.assertFalse(sure.exists())                                  # (Ready: filed)
+        self.assertEqual(len(self.audio_in(self.dest)), 3)
+        self.assertTrue(unsure.exists(), res)                            # (not sure: it stays and waits)
+        self.assertEqual(list(odd.iterdir()), [])
+        self.assertEqual(len(watcher.pending_plans()), 1, res)
+        self.assertEqual(res[str(unsure)], "unresolved")                 # (what it is: still to retry later)
+        self.assertEqual(len(watcher.pending_plans()), 1)
 
 
 class Cli(DropBase):

@@ -149,14 +149,17 @@ class WEB1_LeaveStillSearchesTheWeb(Base):
         self.assertFalse(pl.held(a))
         self.assertNotIn("held", a)
 
-    def test_one_disc_or_version_of_a_set_is_never_held(self):
+    def test_WEB1_FBK9_one_disc_or_version_of_a_set_is_its_web_partial_unheld(self):
+        # (WEB-1 amended / FBK-9: a disc identified alone is its own web Partial like any other -
+        # tagged without a hold; the engine sets no hold; this asserted only assertFalse(p.held))
         d = self.album("Band W", "Album W")
         http = WebHttp([deezer_album(22, "Band W", "Album W", [10, 20, 30])])
         eng = self.engine(http, unresolved=LEAVE,
                           providers={"web": {"enabled": True, "shops": False, "gnudb": False}})
         eng._disc_alone = True             # (as _per_disc and _version_alone set it)
         p = eng.identify(eng.albums_in(d)[0])
-        self.assertFalse(p.held)
+        self.assertEqual((p.status, p.tier, p.provider, p.held), ("identified", "partial", "web:Deezer", ""),
+                         p.why)
 
     def test_allow_partial_off_still_writes_nothing(self):
         _eng, p = self.found(dict(LEAVE, allow_partial=False))

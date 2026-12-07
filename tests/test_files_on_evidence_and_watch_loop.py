@@ -285,7 +285,18 @@ class TimedPasses(unittest.TestCase):
         self.assertEqual(self.row[:2], ("unresolved", 2))
         self.assertGreater(self.row[2], time.time())
 
-    def test_held_back_is_looked_at_every_pass_without_noise(self):
+    def test_WAT2_a_below_score_exact_album_is_filed_on_the_first_pass(self):
+        # (WAT-2, the watcher's default: every album it tagged is filed - below the score too)
+        make = lambda: self.proposal(targets=[dict(TAGS)], status="identified", tier="exact", provider="discogs",   # noqa: E731
+                                     confidence=91.5, margin=3.0)
+        self.passes(1, make, unattended=True)
+        self.assertEqual(self.looked, 1)
+        self.assertFalse(self.f.exists())
+        self.assertEqual([p.name for p in (self.top / "lib").rglob("*.flac")], ["01 - One.flac"])
+
+    @mock.patch.dict(_os.environ, {"TAGMENDER_WATCH_MAY_MOVE": "1"})
+    def test_WAT2_as_written_held_back_is_looked_at_every_pass_without_noise(self):
+        # (the profile run exactly as written: below the score it is held back, looked at again)
         make = lambda: self.proposal(targets=[dict(TAGS)], status="identified", tier="exact", provider="discogs",   # noqa: E731
                                      confidence=91.5, margin=3.0)
         said = self.passes(4, make, unattended=True)

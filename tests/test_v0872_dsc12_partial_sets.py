@@ -672,7 +672,7 @@ class DSC12Watched(Base):
             jobs = len(executor.jobs(50))
             done = w.tick()
         import watcher
-        self.assertNotIn(done.get(str(full)), ("planned",), (done, logs))
+        self.assertEqual(done.get(str(full)), "done", (done, logs))
         waiting = [watcher.planmod.load(p) for p in watcher.plans_dir().glob("*.json")]
         self.assertFalse(any(x["source_dir"] == str(full) for p in waiting for x in p["albums"]), waiting)
         self.assertEqual(len(executor.jobs(50)), jobs + 1, "not applied")

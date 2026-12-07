@@ -240,7 +240,7 @@ class CLS3Fetching(Base):
         self.assertEqual(p.status, "identified")
         self.assertFalse([u for _h, u in http.calls if "/ws/2/work/" in u])
         # (CRD-5: the tracks' relationships are in the release's one lookup by default - nothing more)
-        self.assertLessEqual(len([u for _h, u in http.calls if "recording-level-rels" in u]), 1)
+        self.assertEqual(len([u for _h, u in http.calls if "recording-level-rels" in u]), 1, http.calls)
         self.assertNotIn("~classical", p.targets[0])
         self.assertFalse([w for w in p.why if "classical" in w])
 

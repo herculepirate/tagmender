@@ -215,15 +215,33 @@ class DSC12a_DiscNotBox(te.Base):
                         for p in range(1, n + 1)]} for rid, t, pos, n in rels]}
                 return super().get_json(url, host)
         mb = [release("mb-alpha", "Alpha", [1]), release("mb-box", "Heart", [1, 2, 3], barcode="999")]
-        plan = self.engine(BoxOnly(mb=mb, skip={"mb-beta", "mb-gamma"})).plan(top)
+        filed = self.tmp / "filed"
+        filed.mkdir()
+        # (DSC-12a: planned with a move profile, so "never filed on it" is tested: in place, nothing
+        # would ever have moved; this test planned in place)
+        eng = self.engine(BoxOnly(mb=mb, skip={"mb-beta", "mb-gamma"}), operation="move", destination=str(filed))
+        got, real = [], eng.proposals
+        eng.proposals = lambda *a, **k: got.extend(real(*a, **k)) or got
+        plan = eng.plan(top)
         rows = [(a["identification"].get("release_id"), a["identification"].get("tier"), planmod.held(a))
                 for a in plan["albums"]]
         self.assertIn(("mb-alpha", "exact", False), rows)
         # (ARCHITECTURE_V2 1b, 2026-12-06, the owner's policy: no hold for tags - the box's disc is tagged as
         # that disc, the closest, without a tick, marked a guess, never filed on it; this test asserted the hold)
-        moved = [a for a in plan["albums"] if a["identification"].get("release_id") == "mb-box"
-                 and any(fe.get("op") in ("move", "copy") and fe["dst"] != fe["src"] for fe in a["files"])]
-        self.assertEqual(moved, [], rows)
+        box = [p for p in got if p.release_id == "mb-box"]
+        self.assertTrue(box, rows)
+        for p in box:      # (DSC-12a: each box disc a guessed pick, or below auto and not proven)
+            self.assertTrue(p.guessed_pick or (p.confidence < 90 and not planmod._proven(p)),
+                            (p.source_dir, p.guessed_pick, p.confidence, planmod._proven(p)))
+        boxed = [a for a in plan["albums"] if a["identification"].get("release_id") == "mb-box"]
+        self.assertEqual(len(boxed), len(box), rows)
+        for a in boxed:    # (never filed on it: every file stays where it is)
+            self.assertEqual([(fe["op"], fe["dst"]) for fe in a["files"]],
+                             [(fe["op"], fe["src"]) for fe in a["files"]], a["notes"])
+            self.assertTrue(all(fe["op"] != "move" for fe in a["files"]), a["files"])
+        self.assertTrue(any(fe["op"] == "move" and fe["dst"] != fe["src"] for a in plan["albums"]
+                            if a["identification"].get("release_id") == "mb-alpha" for fe in a["files"]),
+                        "the move profile files nothing at all: the check above proves nothing")
         self.assertFalse(any(h for _r, _t, h in rows), rows)
 
 if __name__ == "__main__":

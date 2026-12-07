@@ -167,6 +167,13 @@ class PRS1_Matcher(unittest.TestCase):
         lps = [scored("a", BASE, formats=("vinyl",)), scored("b", BASE, formats=("vinyl",))]
         self.assertIsNone(self.run_it(out, lps))              # (a CD rip of an album listed on vinyl only)
 
+    def test_PRS1_never_one_disc_of_a_box_alone(self):
+        out = {"status": "auto", "album_only": {"unproven": True, "tied": []}}
+        box = scored("box", BASE)
+        box["cand"]["box_disc"] = 8
+        self.assertIsNone(self.run_it(out, [box]))            # (the set rules decide a box's discs)
+        self.assertIn("album_only", out)
+
     def test_PRS1_only_pressings_of_the_album(self):
         out = {"status": "auto", "album_only": {"unproven": True, "tied": []}}
         other = scored("x", BASE, rg="rg2")                    # (another release group: never a pressing of it)

@@ -11279,8 +11279,8 @@ def infer_pressing(out, final, mb_res, dg_res, album, full_cfg) -> dict | None:
     by_key = {e["key"]: e for e in cands}
     pick = by_key.get(got.get("pick"))
     runner = by_key.get(got.get("runner_up"))
-    if pick is None:
-        return None
+    if pick is None or pick["cand"].get("box_disc"):
+        return None                    # (one disc of a box: the set rules decide it, SET-0 / DSC-12 - never inferred alone)
 
     def ref(e):
         return e["key"][1] if e["key"][0] == "mb" else f"discogs:{e['key'][1]}"

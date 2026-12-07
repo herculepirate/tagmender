@@ -2119,6 +2119,8 @@ def _slots_of(album, cand, sc):
 
 CONTENT_MIN_TRACKS = 6            # (IDX-1: the fewest tracks an album is identified by, by lengths alone -
                                   # random real lengths of five tracks find an aligned hit 40% of the time)
+CONTENT_EXACT_MIN_TRACKS = 7      # (IDX-1: an exact hit taken by its lengths alone, no names agreeing: random
+                                  # real lengths of six tracks find one ~1.3% of the time; review 2026-12-07)
 CONTENT_WIDE_MIN_TRACKS = 8       # (IDX-1: an aligned hit taken album-wide by its lengths alone, no names
                                   # agreeing: 6 tracks find one by chance 7.5-10%, 7 about 1%; review 2026-12-07)
 # (IDX-1: the refusals of the release's own read of the files an aligned or name-numbered hit is taken
@@ -3556,6 +3558,11 @@ class Engine:
                           g.folder, h.get("title"), h["gid"])
             return None
         aligned = bool(h.get("aligned"))
+        if not aligned and sum(map(len, lengths)) < CONTENT_EXACT_MIN_TRACKS and gid not in named and \
+                not self._names_agree(g, h):
+            self.log.info("%s: its lengths are '%s' (%s), %d tracks only and nothing of its names agreeing: "
+                          "not taken (IDX-1)", g.folder, h.get("title"), gid, sum(map(len, lengths)))
+            return None
         extras = {str(discs[i][1][al["extra"]]): ("first" if al["extra"] == 0 else "last")
                   for i, al in (h.get("aligned") or {}).items() if "extra" in al}
         by_dir = len({d for d, _fs in discs if d is not None}) == len(discs) and len(discs) > 1

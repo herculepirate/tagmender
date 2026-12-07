@@ -486,3 +486,17 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    performances, numeric titles) right. From the 61ec039 baseline: right album 86.4 -> 89.9 % while
    the benchmark gained cases built to catch wrong albums. Remaining failures: 126, of which 85 are
    multi-disc sets (joined but unidentified 46, split 28, wrong level 11) - wave C's subject.
+20. **Sets, the benchmark's ceiling and two refusals (mine, 2026-12-07, open to the owner):** the
+   set analysis (86 failing set units at 8434be9) found the offline benchmark cannot reach 99 %
+   as built: ~24 units have no index lengths, so the generator gives their files random lengths
+   no content lookup can match, and 3 are scorer artefacts (lookalike releases of unrelated
+   groups) - its ceiling is about 96-97 %. So the work splits in two: wave C fixes the reachable
+   set classes (discs missing from matched sets, a set folder split by its discs' own album tags,
+   one shared album tag without disc numbers, vinyl side edges where names agree, hidden pressings
+   by in-order lengths with agreeing names, underscore folder names, a box folder's name searched,
+   edition suffixes) and checks a file that may vanish from a plan; then the benchmark is made
+   realistic with the local data's real titles and recording lengths, so it measures the code, not
+   its own gaps. Refused (a wrong album is worse than none): a box joined from content alone in an
+   artist folder that holds exactly its discs (owning the N original albums would be joined), and
+   an aligned length match written without agreeing names even over many tracks (re-recordings
+   pass on lengths) - decision 17 stands.

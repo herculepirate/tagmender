@@ -5995,7 +5995,9 @@ def _folder_title_of(album_folder, title, artist="") -> str:
     ft = re.sub(r"(?i)[\s,\-]*\b(?:cd|disc|disk)\s*\d{1,2}\s*$", "", ft).strip()           # ("The Wall CD1")
     if len(re.sub(r"\W", "", ft)) < 3 or re.fullmatch(r"(?i)(?:cd|disc|disk|dvd|side)\s*\w{0,3}|\d+", ft):
         return ""
-    return "" if mc.title_sim(ft, title or "") >= 0.85 else ft
+    # (QRY-12: kept whenever it is not the tag's title, however similar - "Back 2 Basics" for "Back 2
+    # Basic"; the same title written otherwise gives none)
+    return "" if mc.title_sim(ft, title or "") >= 1.0 else ft
 
 
 _TITLE_STOP = {"the", "a", "an", "of", "and", "in", "on", "to", "for", "la", "le", "les", "de", "der", "die",
@@ -6152,6 +6154,12 @@ def mb_search(http, album, cfg):
     typeless = mc.drop_release_type(title)
     if typeless != title:                                   # "Garbage EP" is listed as "Garbage"
         queries.append(f'release:"{typeless}" AND artist:"{first}"')
+    ft = (album.get("folder_title") or "").replace("\\", " ").replace('"', " ").strip()
+    if ft:                                                  # QRY-5: the folder's title, the tag's another
+        # (QRY-12: asked next, before five hits of the tag's title end the search - an album tag
+        # naming another album, "Live" for "Back 2 Basic", left the folder's never asked)
+        queries.append(f'release:"{ft}" AND artist:"{first}"')
+    ft_query = f'release:"{ft}" AND artist:"{first}"' if ft else ""
     queries.append(f'release:"{title}"')
     if short != title:
         queries.append(f'release:"{short}" AND artist:"{first}"')
@@ -6170,14 +6178,12 @@ def mb_search(http, album, cfg):
         queries.append(f'release:"{title}" AND artist:"{lead}"')
     if words and (lead or _VARIOUS_HEAD.fullmatch(first.strip())):
         queries.append(f'release:({" AND ".join(words)}) AND tracks:{n_files}')
-    ft = (album.get("folder_title") or "").replace("\\", " ").replace('"', " ").strip()
-    if ft:                                                  # QRY-5: the folder's title, the tag's another
-        queries.append(f'release:"{ft}" AND artist:"{first}"')
     seen, hits = set(), []
     # numbers read off scans (narrow_codes_first): a misread one matches some other
     # release when asked alone, so the wider queries go only when the artist's found nothing
     skip_wide = set(wide) if album.get("narrow_codes_first") and narrow else set()
     narrow_found = coded_found = False
+    ft_asked = not ft_query
     for query in queries:
         if query in skip_wide and narrow_found:
             continue
@@ -6192,7 +6198,9 @@ def mb_search(http, album, cfg):
                 hits.append(r)
         # (QRY-3: a hit with your track count whose title is your album's - catalogue-number hits
         # of other releases do not end the search before the title is asked)
-        if len(hits) >= 5 and any(_mb_hit_tracks(r) == n_files and mc.title_sim(album["title"], r.get("title") or "")
+        # (QRY-12: nor before your folder's title is asked)
+        ft_asked = ft_asked or query == ft_query
+        if len(hits) >= 5 and ft_asked and any(_mb_hit_tracks(r) == n_files and mc.title_sim(album["title"], r.get("title") or "")
                                   > 0.6 for r in hits):
             break
         # SPD-16: your barcode or catalogue number found a release of your title and track count:

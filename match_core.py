@@ -5194,6 +5194,16 @@ def score_candidate(album, cand, cfg, ocr_text=""):
                 notes.append(f"{run} track lengths line up in order "
                              f"(files have {abs(extra)} {'extra' if extra > 0 else 'missing'} "
                              f"track{'s' if abs(extra) != 1 else ''})")
+    # TTL-2: your folder names another title than your album tag ("Back 2 Basic", the tag "Live"):
+    # the release is scored by the better of the two - the folder's only when the lengths agree too
+    # (two sources against one tag); a release of the folder's title and other lengths is not
+    ft = str(album.get("folder_title") or "")
+    if ft and dur_frac is not None and dur_frac >= cfg["auto_min_duration_frac"] and (tracks_ok or aligned):
+        f_sim = title_sim(ft, cand["title"])
+        if f_sim > t_sim:
+            pts += cfg["w_title"] * (f_sim - t_sim)
+            notes.append(f"title {f_sim:.2f} by your folder's name ({ft}), your album tag another")
+            t_sim = f_sim
     # (the release lists too few lengths to compare, and none of those it lists disagrees;
     # a proving barcode costs nothing for lengths in the first place)
     lengths_missing = bool(dur_frac is None and tracks_ok and n_cand and not barcode_proves({"code": code})

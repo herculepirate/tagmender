@@ -497,5 +497,410 @@ class PerformanceTest(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+# --------------------------------------------------------------------------
+# LOC-1: mb_data.sqlite (built with with_data=True) and mb_local.answer
+# --------------------------------------------------------------------------
+
+def _g(prefix, n):
+    """A synthetic MBID."""
+    return "%s-0000-4000-8000-%012x" % (prefix * 8 if len(prefix) == 1 else prefix, n)
+
+
+class DataDump(FakeDump):
+    """FakeDump with the tables of the data file (rows by column position, schema 31)."""
+
+    def __init__(self):
+        self.rng = random.Random(7)
+        self.rows = defaultdict(list)
+        self.next = defaultdict(lambda: 1)
+        for t in ri.DATA_TABLES | ri.REQUIRED_TABLES:
+            self.rows[t]                                     # (every table, empty or not)
+
+    def put(self, table, vals: dict):
+        row = [None] * ri._EXPECTED_NCOLS[table]
+        for i, v in vals.items():
+            row[i] = v
+        self.rows[table].append(row)
+
+
+R1, R2, R_OLD = _g("b", 1), _g("a", 2), _g("c", 3)
+RG1, RG_OLD = _g("d", 200), _g("e", 201)
+DISCID = "SynthDiscIdAAAAAAAAAAAAAAA1-"
+ISRC_SHARED, ISRC_ONE = "XXA011234567", "XXA019999999"
+
+
+def loc1_dump():
+    """Two pressings of one album (a pregap, a data track, two labels, release events in two
+    countries, an unknown-country event), a disc ID, ISRCs, URL relationships and redirects."""
+    d = DataDump()
+    t = "f"
+    d.put("area", {0: 10, 1: _g("1", 10), 2: "Freedonia", 3: 1, 12: t, 13: ""})
+    d.put("area", {0: 11, 1: _g("1", 11), 2: "Sylvania", 3: 1, 12: t, 13: ""})
+    d.put("area", {0: 12, 1: _g("1", 12), 2: "Elbonia", 3: 1, 12: t, 13: "synthetic"})
+    for a, code in ((10, "FD"), (11, "SY"), (12, "EL")):
+        d.put("iso_3166_1", {0: a, 1: code})
+    d.put("artist_type", {0: 1, 1: "Person", 5: _g("2", 1)})
+    d.put("artist", {0: 100, 1: _g("3", 100), 2: "Zed Alpha", 3: "Alpha, Zed", 10: 1, 11: 12,
+                     13: "synthetic", 16: t})
+    d.put("artist", {0: 101, 1: _g("3", 101), 2: "Quux Band", 3: "Quux Band", 13: "", 16: t})
+    d.put("artist_credit", {0: 50, 1: "Zed Alpha & The Quux"})
+    d.put("artist_credit", {0: 51, 1: "Zed"})
+    d.put("artist_credit_name", {0: 50, 1: 0, 2: 100, 3: "Zed Alpha", 4: " & "})
+    d.put("artist_credit_name", {0: 50, 1: 1, 2: 101, 3: "The Quux", 4: ""})
+    d.put("artist_credit_name", {0: 51, 1: 0, 2: 100, 3: "Zed", 4: ""})
+    d.put("release_status", {0: 1, 1: "Official", 5: _g("4", 1)})
+    d.put("release_packaging", {0: 3, 1: "Jewel Case", 5: _g("4", 3)})
+    d.put("medium_format", {0: 1, 1: "CD", 7: _g("5", 1)})
+    d.put("medium_format", {0: 2, 1: '12" Vinyl', 7: _g("5", 2)})
+    d.put("label_type", {0: 4, 1: "Original Production", 5: _g("6", 4)})
+    d.put("release_group_primary_type", {0: 1, 1: "Album", 5: _g("7", 1)})
+    d.put("release_group_secondary_type", {0: 2, 1: "Live", 5: _g("7", 2)})
+    d.put("release_group_secondary_type", {0: 3, 1: "Compilation", 5: _g("7", 3)})
+    d.put("language", {0: 120, 4: "English", 6: "eng"})
+    d.put("script", {0: 28, 1: "Latn", 3: "Latin"})
+    d.put("label", {0: 300, 1: _g("8", 300), 2: "Acme Records", 9: 1234, 10: 4, 12: "synthetic label",
+                    15: t})
+    d.put("release_group", {0: 200, 1: RG1, 2: "Synthetic Album", 3: 50, 4: 1, 5: ""})
+    d.put("release_group_secondary_type_join", {0: 200, 1: 3})
+    d.put("release_group_secondary_type_join", {0: 200, 1: 2})
+    d.put("release", {0: 1000, 1: R1, 2: "Synthetic Album", 3: 50, 4: 200, 5: 1, 6: 3, 7: 120, 8: 28,
+                      9: "0123456789012", 10: "remaster", 12: -1})
+    d.put("release", {0: 1001, 1: R2, 2: "Synthetic Album", 3: 50, 4: 200, 5: 1, 9: "", 10: "", 12: 2})
+    d.put("release_country", {0: 1000, 1: 11, 2: 2001, 3: 5})
+    d.put("release_country", {0: 1000, 1: 10, 2: 2001, 3: 5, 4: 3})
+    d.put("release_unknown_country", {0: 1001, 1: 1999})
+    d.put("release_label", {0: 1, 1: 1000, 2: 300, 3: "ACME-1"})
+    d.put("release_label", {0: 2, 1: 1000, 3: "ACME-1X"})
+    # medium 1: a pregap (position 0), two audio tracks, a data track; medium 2: one side
+    d.put("medium", {0: 2000, 1: 1000, 2: 1, 3: 1, 4: "", 7: 4, 8: _g("9", 2000)})
+    d.put("medium", {0: 2001, 1: 1000, 2: 2, 3: 2, 4: "Bonus", 7: 1, 8: _g("9", 2001)})
+    d.put("medium", {0: 2002, 1: 1001, 2: 1, 3: 1, 4: "", 7: 1, 8: _g("9", 2002)})
+    tracks = [(3000, 2000, 0, 5000, "0", "Hidden Intro", 51, 31000, "f"),
+              (3001, 2000, 1, 5001, "1", "First Song", 51, 200000, "f"),
+              (3002, 2000, 2, 5002, "2", "Second Song", 50, None, "f"),
+              (3003, 2000, 3, 5003, "3", "[data]", 50, None, "t"),
+              (3004, 2001, 1, 5004, "A1", "Side A", 50, 300000, "f"),
+              (3005, 2002, 1, 5001, "1", "First Song", 51, 199000, "f")]
+    for tid, mid, pos, rec, num, name, ac, ln, data in tracks:
+        d.put("track", {0: tid, 1: _g("f", tid), 2: rec, 3: mid, 4: pos, 5: num, 6: name, 7: ac,
+                        8: ln, 9: 0, 11: data})
+    for rec, name, ac, ln, comment, video in ((5000, "Hidden Intro", 51, 31000, "", "f"),
+                                              (5001, "First Song", 51, 200500, "", "f"),
+                                              (5002, "Second Song", 50, None, "live", "f"),
+                                              (5003, "[data]", 50, None, "", "f"),
+                                              (5004, "Side A", 50, 300000, "", "t")):
+        d.put("recording", {0: rec, 1: _g("6", rec), 2: name, 3: ac, 4: ln, 5: comment, 8: video})
+    d.put("isrc", {0: 1, 1: 5004, 2: ISRC_SHARED})
+    d.put("isrc", {0: 2, 1: 5001, 2: ISRC_SHARED})
+    d.put("isrc", {0: 3, 1: 5002, 2: ISRC_ONE})
+    d.put("cdtoc", {0: 700, 1: DISCID, 3: 2, 4: 60000, 5: "{150,30000}"})
+    d.put("medium_cdtoc", {0: 1, 1: 2000, 2: 700})
+    d.put("link_type", {0: 1, 3: _g("2", 901), 6: "discogs"})
+    d.put("link_type", {0: 2, 3: _g("2", 902), 6: "amazon asin"})
+    d.put("link_type", {0: 3, 3: _g("2", 903), 6: "wikipedia"})
+    d.put("link", {0: 10, 1: 1, 10: "f"})
+    d.put("link", {0: 11, 1: 2, 10: "f"})
+    d.put("link", {0: 12, 1: 3, 2: 1999, 10: "t"})
+    d.put("url", {0: 800, 1: _g("7", 800), 2: "https://www.discogs.com/release/123"})
+    d.put("url", {0: 801, 1: _g("7", 801), 2: "https://www.amazon.com/gp/product/B000SYNTH1"})
+    d.put("url", {0: 802, 1: _g("7", 802), 2: "https://en.wikipedia.org/wiki/Synthetic_Album"})
+    d.put("url", {0: 803, 1: _g("7", 803), 2: "https://example.org/never-linked"})
+    d.put("l_release_url", {0: 1, 1: 10, 2: 1000, 3: 800, 6: 0, 7: "", 8: ""})
+    d.put("l_release_url", {0: 2, 1: 11, 2: 1000, 3: 801, 6: 0, 7: "", 8: ""})
+    d.put("l_release_group_url", {0: 3, 1: 12, 2: 200, 3: 802, 6: 0, 7: "", 8: "Wiki"})
+    d.put("release_gid_redirect", {0: R_OLD, 1: 1000})
+    d.put("release_group_gid_redirect", {0: RG_OLD, 1: 200})
+    return d
+
+
+ZED = {"id": _g("3", 100), "name": "Zed Alpha", "sort-name": "Alpha, Zed", "disambiguation": "synthetic",
+       "type": "Person", "type-id": _g("2", 1), "country": "EL"}
+QUUX = {"id": _g("3", 101), "name": "Quux Band", "sort-name": "Quux Band", "disambiguation": "",
+        "type": None, "type-id": None, "country": None}
+AC50 = [{"name": "Zed Alpha", "joinphrase": " & ", "artist": ZED},
+        {"name": "The Quux", "joinphrase": "", "artist": QUUX}]
+AC51 = [{"name": "Zed", "joinphrase": "", "artist": ZED}]
+
+
+def _area(n, name, code):
+    return {"id": _g("1", n), "name": name, "sort-name": name, "disambiguation": "",
+            "iso-3166-1-codes": [code], "type": None, "type-id": None}
+
+
+def _rec(n, title, ln, ac, first, comment="", video=False):
+    out = {"id": _g("6", n), "title": title, "length": ln, "disambiguation": comment, "video": video}
+    if first:
+        out["first-release-date"] = first
+    if ac is not None:
+        out["artist-credit"] = ac
+    return out
+
+
+def _track(tid, pos, num, title, ln, ac, rec):
+    return {"id": _g("f", tid), "position": pos, "number": num, "title": title, "length": ln,
+            "artist-credit": ac, "recording": rec}
+
+
+def _rel(type_, n_lt, n_url, url, begin=None, ended=False, target_credit=""):
+    return {"type": type_, "type-id": _g("2", n_lt), "target-type": "url", "direction": "forward",
+            "begin": begin, "end": None, "ended": ended, "attributes": [], "attribute-ids": {},
+            "attribute-values": {}, "source-credit": "", "target-credit": target_credit,
+            "url": {"id": _g("7", n_url), "resource": url}}
+
+
+R1_BASE = {
+    "id": R1, "title": "Synthetic Album", "status": "Official", "status-id": _g("4", 1),
+    "packaging": "Jewel Case", "packaging-id": _g("4", 3), "quality": "normal",
+    "disambiguation": "remaster", "barcode": "0123456789012", "asin": "B000SYNTH1",
+    "text-representation": {"language": "eng", "script": "Latn"},
+    "date": "2001-05-03", "country": "FD",
+    "release-events": [{"date": "2001-05-03", "area": _area(10, "Freedonia", "FD")},
+                       {"date": "2001-05", "area": _area(11, "Sylvania", "SY")}]}
+R1_RELATIONS = [_rel("amazon asin", 902, 801, "https://www.amazon.com/gp/product/B000SYNTH1"),
+                _rel("discogs", 901, 800, "https://www.discogs.com/release/123")]
+R1_LABELS = [{"catalog-number": "ACME-1", "label": {
+    "id": _g("8", 300), "name": "Acme Records", "sort-name": "Acme Records",
+    "disambiguation": "synthetic label", "label-code": 1234, "type": "Original Production",
+    "type-id": _g("6", 4)}}, {"catalog-number": "ACME-1X", "label": None}]
+R1_MEDIA_TRACKS = [
+    {"id": _g("9", 2000), "position": 1, "title": "", "format": "CD", "format-id": _g("5", 1),
+     "track-count": 2, "track-offset": 0,
+     "pregap": _track(3000, 0, "0", "Hidden Intro", 31000, AC51, _rec(5000, "Hidden Intro", 31000, AC51, "2001-05-03")),
+     "tracks": [_track(3001, 1, "1", "First Song", 200000, AC51, _rec(5001, "First Song", 200500, AC51, "1999")),
+                _track(3002, 2, "2", "Second Song", None, AC50,
+                       _rec(5002, "Second Song", None, AC50, "2001-05-03", comment="live"))],
+     "data-tracks": [_track(3003, 3, "3", "[data]", None, AC50, _rec(5003, "[data]", None, AC50, "2001-05-03"))]},
+    {"id": _g("9", 2001), "position": 2, "title": "Bonus", "format": '12" Vinyl', "format-id": _g("5", 2),
+     "track-count": 1, "track-offset": 0,
+     "tracks": [_track(3004, 1, "A1", "Side A", 300000, AC50,
+                       _rec(5004, "Side A", 300000, AC50, "2001-05-03", video=True))]}]
+RG1_JSON = {"id": RG1, "title": "Synthetic Album", "primary-type": "Album", "primary-type-id": _g("7", 1),
+            "secondary-types": ["Compilation", "Live"], "secondary-type-ids": [_g("7", 3), _g("7", 2)],
+            "first-release-date": "1999", "disambiguation": ""}
+WS = "https://musicbrainz.org/ws/2/"
+DETAIL = "?inc=recordings+artist-credits+labels+url-rels&fmt=json"
+
+
+class Loc1Case(unittest.TestCase):
+    """LOC-1: the data file built from a synthetic dump, answered through mb_local."""
+
+    @classmethod
+    def setUpClass(cls):
+        import mb_local
+        cls.mb_local = mb_local
+        cls.tmp = Path(tempfile.mkdtemp(prefix="loc1-"))
+        cls.env = {k: os.environ.get(k) for k in ("XDG_DATA_HOME", "TAGMENDER_NO_MB_LOCAL")}
+        os.environ["XDG_DATA_HOME"] = str(cls.tmp / "data")
+        os.environ.pop("TAGMENDER_NO_MB_LOCAL", None)
+        cls.dump_path = cls.tmp / "mbdump.tar.bz2"
+        loc1_dump().write(cls.dump_path)
+        cls.out = cls.tmp / "data" / "tagmender" / "release_index.sqlite"
+        cls.stats = ri.build_index(cls.dump_path, cls.out, progress=_quiet, decompressor="python",
+                                   with_data=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        for k, v in cls.env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def ask(self, url):
+        text = self.mb_local.answer(url)
+        return None if text is None else __import__("json").loads(text)
+
+
+class Loc1DataTest(Loc1Case):
+    def test_loc1_data_file_beside_the_index_with_meta(self):
+        data = self.out.with_name("mb_data.sqlite")
+        self.assertEqual(self.mb_local.default_data_path(), data)
+        self.assertEqual(self.stats["data_out"], str(data))
+        conn = self.mb_local.open_data(data)
+        meta = dict(conn.execute("SELECT key, value FROM meta"))
+        self.assertEqual(meta["dump_timestamp"], "2026-12-05 00:22:21.855108+00")
+        self.assertEqual(meta["schema_sequence"], "31")
+        self.assertEqual(meta["data_schema_version"], str(self.mb_local.DATA_SCHEMA_VERSION))
+        # (only the URLs a release or release group links are kept)
+        self.assertEqual(conn.execute("SELECT count(*) FROM url").fetchone()[0], 3)
+        conn.close()
+        self.assertFalse(Path(str(data) + ".building").exists())
+        self.assertFalse(Path(str(data) + ".staging").exists())
+        self.assertEqual(self.mb_local.dump_info()[1], "2026-12-05")
+        self.assertEqual(self.mb_local.note(), "MusicBrainz answered locally (dump 2026-12-05)")
+        # the index is the same as without the data
+        conn = ri.open_index(self.out)
+        self.assertEqual(ri.release_info(conn, 1000)["catnos"], ["ACME-1", "ACME-1X"])
+        conn.close()
+
+    def test_loc1_release_lookup_exact(self):
+        got = self.ask(WS + f"release/{R1}" + DETAIL)
+        want = dict(R1_BASE, **{"artist-credit": AC50, "label-info": R1_LABELS, "media": R1_MEDIA_TRACKS,
+                                "relations": R1_RELATIONS})
+        self.assertEqual(got, want)
+        got = self.ask(WS + f"release/{R1}?inc=recordings+artist-credits+labels+url-rels+release-groups&fmt=json")
+        self.assertEqual(got["release-group"], dict(RG1_JSON, **{"artist-credit": AC50}))
+
+    def test_loc1_release_small_incs(self):
+        got = self.ask(WS + f"release/{R1}?inc=url-rels&fmt=json")
+        self.assertEqual(got, dict(R1_BASE, relations=R1_RELATIONS))
+        got = self.ask(WS + f"release/{R1}?inc=release-groups&fmt=json")
+        self.assertEqual(got, dict(R1_BASE, **{"release-group": RG1_JSON}))
+        got = self.ask(WS + f"release/{R1}?inc=discids&fmt=json")
+        self.assertEqual([m.get("discs") for m in got["media"]],
+                         [[{"id": DISCID, "sectors": 60000, "offset-count": 2, "offsets": [150, 30000]}], []])
+        self.assertNotIn("tracks", got["media"][0])
+        self.assertEqual(got["media"][0]["track-count"], 2)        # (no pregap, no data track)
+
+    def test_loc1_second_pressing_unknown_country_and_empty_barcode(self):
+        got = self.ask(WS + f"release/{R2}?inc=url-rels&fmt=json")
+        self.assertEqual((got["barcode"], got["date"], got["country"], got["quality"], got["asin"]),
+                         ("", "1999", None, "high", None))
+        self.assertEqual(got["release-events"], [{"date": "1999", "area": None}])
+        self.assertEqual((got["status"], got["packaging"], got["packaging-id"]), ("Official", None, None))
+        self.assertEqual(got["text-representation"], {"language": None, "script": None})
+        self.assertEqual(got["relations"], [])
+
+    def test_loc1_redirect_followed(self):
+        got = self.ask(WS + f"release/{R_OLD}?inc=url-rels&fmt=json")
+        self.assertEqual(got["id"], R1)
+        got = self.ask(WS + f"release-group/{RG_OLD}?inc=url-rels&fmt=json")
+        self.assertEqual(got["id"], RG1)
+
+    def test_loc1_release_group_url_rels(self):
+        got = self.ask(WS + f"release-group/{RG1}?inc=url-rels&fmt=json")
+        self.assertEqual(got, dict(RG1_JSON, relations=[_rel(
+            "wikipedia", 903, 802, "https://en.wikipedia.org/wiki/Synthetic_Album", begin="1999", ended=True,
+            target_credit="Wiki")]))
+
+    def test_loc1_browse_by_release_group(self):
+        got = self.ask(WS + f"release?release-group={RG1}&inc=media+labels&limit=100&fmt=json")
+        self.assertEqual((got["release-count"], got["release-offset"]), (2, 0))
+        self.assertEqual([r["id"] for r in got["releases"]], [R2, R1])       # (MusicBrainz's: by MBID)
+        self.assertEqual(got["releases"][1]["label-info"], R1_LABELS)
+        self.assertEqual([m["track-count"] for m in got["releases"][1]["media"]], [2, 1])
+        self.assertNotIn("artist-credit", got["releases"][1])
+        got = self.ask(WS + f"release?release-group={RG1}&inc=recordings+artist-credits+labels+url-rels"
+                       "&limit=100&fmt=json&offset=1")
+        self.assertEqual((got["release-count"], got["release-offset"]), (2, 1))
+        self.assertEqual(got["releases"], [dict(R1_BASE, **{
+            "artist-credit": AC50, "label-info": R1_LABELS, "media": R1_MEDIA_TRACKS, "relations": R1_RELATIONS})])
+        got = self.ask(WS + f"release?release-group={RG1}&inc=recordings+artist-credits+media&limit=100&fmt=json")
+        self.assertEqual(got["releases"][1]["media"], R1_MEDIA_TRACKS)
+        self.assertNotIn("label-info", got["releases"][1])
+
+    def test_loc1_browse_page_stops_before_500_tracks(self):
+        old = self.mb_local.BROWSE_TRACKS
+        self.mb_local.BROWSE_TRACKS = 3                  # (R2: 1 track; R1: 5 - together more)
+        try:
+            got = self.ask(WS + f"release?release-group={RG1}&inc=recordings+artist-credits+labels+url-rels"
+                           "&limit=100&fmt=json")
+        finally:
+            self.mb_local.BROWSE_TRACKS = old
+        self.assertEqual(([r["id"] for r in got["releases"]], got["release-count"]), ([R2], 2))
+
+    def test_loc1_discid_exact_hit_only(self):
+        url = WS + f"discid/{DISCID}?toc=1+2+60000+150+30000&cdstubs=no&fmt=json"
+        got = self.ask(url)
+        self.assertEqual((got["id"], got["sectors"], got["offset-count"], got["offsets"]),
+                         (DISCID, 60000, 2, [150, 30000]))
+        self.assertEqual([r["id"] for r in got["releases"]], [R1])
+        self.assertEqual(got["releases"][0]["media"][0]["discs"][0]["id"], DISCID)
+        self.assertNotIn("artist-credit", got["releases"][0])
+        # (another disc ID: MusicBrainz would also match the TOC loosely - the network)
+        self.assertIsNone(self.ask(WS + "discid/SynthDiscIdBBBBBBBBBBBBBBB2-?toc=1+2+60000+150+30000"
+                                   "&cdstubs=no&fmt=json"))
+
+    def test_loc1_isrc(self):
+        got = self.ask(WS + f"isrc/{ISRC_SHARED}?inc=releases&fmt=json")
+        self.assertEqual(got, {"isrc": ISRC_SHARED, "recordings": [
+            _rec(5001, "First Song", 200500, None, "1999"),
+            _rec(5004, "Side A", 300000, None, "2001-05-03", video=True)]})
+        self.assertIsNone(self.ask(WS + "isrc/XXA010000000?inc=releases&fmt=json"))
+
+    def test_loc1_unsupported_or_unknown_is_none(self):
+        for url in (WS + f"release/{R1}?inc=recordings+artist-credits+labels+url-rels+tags&fmt=json",
+                    WS + f"release/{R1}?inc=aliases+artist-credits&fmt=json",
+                    WS + f"release/{R1}?inc=url-rels",                                   # (not JSON)
+                    WS + f"release/{_g('0', 99)}?inc=url-rels&fmt=json",                 # (not in the dump)
+                    WS + "release/?query=release%3A%22Synthetic%22&fmt=json&limit=15",   # (a search)
+                    WS + f"release?release-group={RG1}&inc=media&status=official&limit=100&fmt=json",
+                    WS + f"release?release-group={_g('0', 98)}&inc=media&limit=100&fmt=json",
+                    WS + f"release-group/{RG1}?inc=url-rels+tags&fmt=json",
+                    WS + f"artist/{_g('3', 100)}?inc=artist-rels+url-rels&fmt=json",
+                    WS + f"discid/{DISCID}?toc=1+2+60000+150+30000&cdstubs=yes&fmt=json",
+                    "https://example.org/ws/2/release/" + R1 + "?inc=url-rels&fmt=json"):
+            with self.subTest(url=url):
+                self.assertIsNone(self.mb_local.answer(url))
+                self.assertFalse(self.mb_local.has(url))
+        self.assertTrue(self.mb_local.has(WS + f"release/{R1}" + DETAIL))
+
+    def test_loc1_switched_off(self):
+        os.environ["TAGMENDER_NO_MB_LOCAL"] = "1"
+        try:
+            self.assertIsNone(self.mb_local.answer(WS + f"release/{R1}" + DETAIL))
+            self.assertIsNone(self.mb_local.dump_info())
+        finally:
+            os.environ.pop("TAGMENDER_NO_MB_LOCAL", None)
+        self.assertIsNotNone(self.mb_local.answer(WS + f"release/{R1}" + DETAIL))
+
+
+class Loc1BuildTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="loc1-build-"))
+        self.dump = self.tmp / "mbdump.tar.bz2"
+        loc1_dump().write(self.dump)
+        self.out = self.tmp / "release_index.sqlite"
+        self.data = self.tmp / "mb_data.sqlite"
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_loc1_without_the_flag_no_data_file(self):
+        ri.build_index(self.dump, self.out, progress=_quiet, decompressor="python")
+        self.assertTrue(self.out.is_file())
+        self.assertFalse(self.data.exists())
+        # (the index already built from this dump: asked with the data, it is built again)
+        st = ri.build_index(self.dump, self.out, progress=_quiet, decompressor="python", with_data=True)
+        self.assertFalse(st.get("skipped"))
+        self.assertTrue(self.data.is_file())
+        st = ri.build_index(self.dump, self.out, progress=_quiet, decompressor="python", with_data=True)
+        self.assertTrue(st.get("skipped"))
+
+    def test_loc1_interrupted_build_leaves_the_old_file(self):
+        import mb_local
+        ri.build_index(self.dump, self.out, progress=_quiet, decompressor="python", with_data=True)
+        before = self.data.read_bytes()
+        real = ri._DataWriter.finish
+
+        def stop(*a, **kw):
+            raise KeyboardInterrupt
+        ri._DataWriter.finish = stop
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                ri.build_index(self.dump, self.out, progress=_quiet, decompressor="python",
+                               with_data=True, force=True)
+        finally:
+            ri._DataWriter.finish = real
+        self.assertEqual(self.data.read_bytes(), before)
+        for p in (self.data, self.out):
+            for suffix in (".building", ".staging"):
+                self.assertFalse(Path(str(p) + suffix).exists(), suffix)
+        conn = mb_local.open_data(self.data)
+        self.assertEqual(conn.execute("SELECT count(*) FROM release").fetchone()[0], 2)
+        conn.close()
+
+    def test_loc1_missing_data_table_refused(self):
+        d = loc1_dump()
+        del d.rows["isrc"]
+        d.write(self.dump)
+        with self.assertRaises(ri.BuildError) as cm:
+            ri.build_index(self.dump, self.out, progress=_quiet, decompressor="python", with_data=True)
+        self.assertIn("isrc", str(cm.exception))
+        self.assertFalse(self.data.exists())
+        self.assertFalse(self.out.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

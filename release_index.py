@@ -107,6 +107,62 @@ _EXPECTED_NCOLS = {
 }
 REQUIRED_TABLES = frozenset(_COLS)
 
+# LOC-1 (mb_local.py): the tables of mb_data.sqlite, built in the same pass when asked
+# (build_index(with_data=True)). dump table -> (data table, constant leading values, columns);
+# a column is (position in the COPY row, kind): i integer, t text, g MBID (16 bytes), b boolean,
+# None a NULL. Positions from CreateTables.sql, schema sequence 31.
+_I, _T, _G, _B = "i", "t", "g", "b"
+_ENUM6 = [(0, _I), (1, _T), (5, _G)]               # (id, name, ..., gid: the *_type tables)
+DATA_SPEC = {
+    "release": ("release", (), [(0, _I), (1, _G), (2, _T), (3, _I), (4, _I), (5, _I), (6, _I),
+                                (7, _I), (8, _I), (9, _T), (10, _T), (12, _I)]),
+    "release_country": ("release_event", (), [(0, _I), (1, _I), (2, _I), (3, _I), (4, _I)]),
+    "release_unknown_country": ("release_event", (), [(0, _I), (None, None), (1, _I), (2, _I), (3, _I)]),
+    "area": ("area", (), [(0, _I), (1, _G), (2, _T), (13, _T)]),
+    "iso_3166_1": ("iso", (), [(0, _I), (1, _T)]),
+    "release_status": ("enum", ("status",), _ENUM6),
+    "release_packaging": ("enum", ("packaging",), _ENUM6),
+    "medium_format": ("enum", ("format",), [(0, _I), (1, _T), (7, _G)]),
+    "label_type": ("enum", ("label_type",), _ENUM6),
+    "artist_type": ("enum", ("artist_type",), _ENUM6),
+    "release_group_primary_type": ("enum", ("rg_primary",), _ENUM6),
+    "release_group_secondary_type": ("enum", ("rg_secondary",), _ENUM6),
+    "language": ("enum", ("language",), [(0, _I), (6, _T), (None, None)]),
+    "script": ("enum", ("script",), [(0, _I), (1, _T), (None, None)]),
+    "release_label": ("release_label", (), [(0, _I), (1, _I), (2, _I), (3, _T)]),
+    "label": ("label", (), [(0, _I), (1, _G), (2, _T), (9, _I), (10, _I), (12, _T)]),
+    "release_group": ("release_group", (), [(0, _I), (1, _G), (2, _T), (3, _I), (4, _I), (5, _T)]),
+    "release_group_secondary_type_join": ("rg_secondary", (), [(0, _I), (1, _I)]),
+    "medium": ("medium", (), [(0, _I), (8, _G), (1, _I), (2, _I), (3, _I), (4, _T)]),
+    "track": ("track", (), [(0, _I), (1, _G), (2, _I), (3, _I), (4, _I), (5, _T), (6, _T), (7, _I),
+                            (8, _I), (11, _B)]),
+    "recording": ("recording", (), [(0, _I), (1, _G), (2, _T), (3, _I), (4, _I), (5, _T), (8, _B)]),
+    "isrc": ("isrc", (), [(2, _T), (1, _I)]),
+    "cdtoc": ("cdtoc", (), [(0, _I), (1, _T), (3, _I), (4, _I), (5, _T)]),
+    "medium_cdtoc": ("medium_cdtoc", (), [(0, _I), (1, _I), (2, _I)]),
+    "artist_credit_name": ("acn", (), [(0, _I), (1, _I), (2, _I), (3, _T), (4, _T)]),
+    "artist": ("artist", (), [(0, _I), (1, _G), (2, _T), (3, _T), (10, _I), (11, _I), (13, _T)]),
+    "url": ("s_url", (), [(0, _I), (1, _G), (2, _T)]),              # (staged: only those linked kept)
+    "l_release_url": ("l_url", (0,), [(2, _I), (0, _I), (1, _I), (3, _I), (6, _I), (7, _T), (8, _T)]),
+    "l_release_group_url": ("l_url", (1,), [(2, _I), (0, _I), (1, _I), (3, _I), (6, _I), (7, _T), (8, _T)]),
+    "link": ("link", (), [(0, _I), (1, _I), (2, _I), (3, _I), (4, _I), (5, _I), (6, _I), (7, _I), (10, _B)]),
+    "link_type": ("link_type", (), [(0, _I), (3, _G), (6, _T)]),
+    "release_gid_redirect": ("redirect", (0,), [(0, _G), (1, _I)]),
+    "release_group_gid_redirect": ("redirect", (1,), [(0, _G), (1, _I)]),
+    "recording_gid_redirect": ("redirect", (2,), [(0, _G), (1, _I)]),
+    "artist_gid_redirect": ("redirect", (3,), [(0, _G), (1, _I)]),
+}
+DATA_TABLES = frozenset(DATA_SPEC)
+#: Column count of each data table in schema sequence 31 (checked against the real dump).
+_EXPECTED_NCOLS.update({
+    "release_country": 5, "release_unknown_country": 4, "area": 14, "iso_3166_1": 2,
+    "release_packaging": 6, "label_type": 6, "artist_type": 6, "release_group_primary_type": 6,
+    "release_group_secondary_type": 6, "release_group_secondary_type_join": 3, "language": 7,
+    "script": 5, "label": 16, "recording": 9, "isrc": 5, "artist_credit_name": 5, "artist": 19,
+    "l_release_group_url": 9, "release_gid_redirect": 3, "release_group_gid_redirect": 3,
+    "recording_gid_redirect": 3, "artist_gid_redirect": 3,
+})
+
 _DISCOGS_RELEASE_RE = re.compile(r"discogs\.com/(?:[^/]+/)?release/(\d+)")
 
 # --------------------------------------------------------------------------
@@ -443,6 +499,97 @@ class _TrackStore:
         return [v for v in vals if v >= 0], tc
 
 
+class _DataWriter:
+    """LOC-1: mb_data.sqlite written while the dump streams (DATA_SPEC), finished by finish()."""
+
+    def __init__(self, building: Path, staging: Path):
+        import mb_local
+        self.mb_local = mb_local
+        self.building, self.staging = building, staging
+        self.db = sqlite3.connect(building)
+        for pragma in ("journal_mode=OFF", "synchronous=OFF", "cache_size=-262144",
+                       "temp_store=FILE", "page_size=4096"):
+            self.db.execute("PRAGMA " + pragma)
+        self.db.executescript(mb_local.DDL)
+        self.db.execute("ATTACH DATABASE ? AS s", (str(staging),))
+        self.db.execute("PRAGMA s.journal_mode=OFF")
+        self.db.execute("PRAGMA s.synchronous=OFF")
+        self.db.execute("CREATE TABLE s.s_url (id INTEGER PRIMARY KEY, gid BLOB, url TEXT)")
+        self.sql: dict = {}
+        self.buf: dict = {}
+
+    def handler(self, table):
+        """f(raw fields) storing one COPY row of TABLE, or None when TABLE is not kept."""
+        spec = DATA_SPEC.get(table)
+        if spec is None:
+            return None
+        dest, const, cols = spec
+        dest = "s.s_url" if dest == "s_url" else dest
+        n = len(const) + len(cols)
+        verb = "INSERT OR IGNORE" if dest in ("isrc", "acn", "redirect", "enum") else "INSERT OR REPLACE"
+        sql = f"{verb} INTO {dest} VALUES ({','.join('?' * n)})"
+        buf = self.buf.setdefault(sql, [])
+
+        def conv(p, i, kind):
+            if i is None or i >= len(p) or p[i] == b"\\N":
+                return None
+            if kind == _I:
+                return int(p[i])
+            if kind == _B:
+                return int(p[i][:1] == b"t")
+            if kind == _G:
+                return bytes.fromhex(p[i].decode("ascii").replace("-", ""))
+            return _decode_field(p[i])
+
+        def put(p):
+            buf.append(const + tuple(conv(p, i, k) for i, k in cols))
+            if len(buf) >= _BATCH:
+                self.flush(sql)
+        return put
+
+    def flush(self, sql=None):
+        for s in ([sql] if sql else list(self.buf)):
+            if self.buf.get(s):
+                self.db.executemany(s, self.buf[s])
+                self.buf[s].clear()
+        self.db.commit()
+
+    def finish(self, meta: dict, progress) -> None:
+        self.flush()
+        t0 = time.monotonic()
+        self.db.execute("INSERT INTO url SELECT u.id, u.gid, u.url FROM s.s_url u "
+                        "WHERE u.id IN (SELECT url FROM l_url)")
+        self.db.commit()
+        self.db.execute("DETACH DATABASE s")
+        progress(f"  data: urls in {time.monotonic() - t0:.0f}s")
+        t0 = time.monotonic()
+        self.db.executescript(self.mb_local.INDEXES)
+        progress(f"  data: indexes in {time.monotonic() - t0:.0f}s")
+        t0 = time.monotonic()
+        self.db.executescript(self.mb_local.FINISH)
+        progress(f"  data: first release dates in {time.monotonic() - t0:.0f}s")
+        meta = {k: v for k, v in meta.items() if k in ("dump_timestamp", "schema_sequence",
+                                                       "replication_sequence")}
+        meta["data_schema_version"] = str(self.mb_local.DATA_SCHEMA_VERSION)
+        meta["built_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        self.db.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)", list(meta.items()))
+        self.db.commit()
+        self.db.execute("ANALYZE")
+        self.db.commit()
+        self.db.close()
+
+    def close(self):
+        try:
+            self.db.close()
+        except sqlite3.Error:
+            pass
+
+
+def default_data_path() -> Path:
+    """LOC-1: the data file beside the default index (mb_local.default_data_path)."""
+    return default_index_path().with_name("mb_data.sqlite")
+
+
 def _md5_file(path: Path, progress) -> str:
     h = hashlib.md5()
     size = path.stat().st_size or 1
@@ -555,7 +702,7 @@ def _open_tar_stream(dump: Path, decompressor: str):
 
 def build_index(dump_path, out_path=None, *, progress=print,
                 decompressor: str = "auto", check_md5: bool = True,
-                force: bool = False) -> dict:
+                force: bool = False, with_data: bool = False, data_out=None) -> dict:
     """Build the release index from ``mbdump.tar.bz2``.
 
     Writes to ``<out>.building`` (with a ``<out>.staging`` scratch database
@@ -563,6 +710,10 @@ def build_index(dump_path, out_path=None, *, progress=print,
     interrupted run leaves any previous index untouched; rerunning starts
     over cleanly.  Skips the work (returns ``{"skipped": True}``) when the
     existing index was built from the same dump TIMESTAMP, unless ``force``.
+
+    ``with_data`` (LOC-1): also write ``mb_data.sqlite`` (``data_out``, default beside ``out``;
+    mb_local.py) in the same pass, the same way: ``<data>.building`` renamed over it when
+    complete. An up-to-date index is rebuilt when the data file is missing or older.
 
     Returns a stats dict (rows per table, timings, size).
     """
@@ -583,7 +734,11 @@ def build_index(dump_path, out_path=None, *, progress=print,
 
     building = out.with_name(out.name + ".building")
     staging_path = out.with_name(out.name + ".staging")
-    for p in (building, staging_path):
+    data_path = (Path(data_out).expanduser() if data_out else out.with_name("mb_data.sqlite")) \
+        if with_data else None
+    data_building = data_path.with_name(data_path.name + ".building") if data_path else None
+    data_staging = data_path.with_name(data_path.name + ".staging") if data_path else None
+    for p in [building, staging_path] + ([data_building, data_staging] if data_path else []):
         for suffix in ("", "-journal", "-wal", "-shm"):
             q = Path(str(p) + suffix)
             if q.exists():
@@ -594,6 +749,8 @@ def build_index(dump_path, out_path=None, *, progress=print,
                    "temp_store=FILE"):
         staging.execute("PRAGMA " + pragma)
     staging.executescript(_STAGING_DDL)
+    data = _DataWriter(data_building, data_staging) if data_path else None
+    wanted = REQUIRED_TABLES | (DATA_TABLES if data else frozenset())
 
     def run() -> dict | None:
         meta: dict = {}
@@ -619,23 +776,43 @@ def build_index(dump_path, out_path=None, *, progress=print,
                           "REPLICATION_SEQUENCE": "replication_sequence"}[base]] = val
                     if base == "TIMESTAMP" and not force and out.is_file():
                         old = _read_meta(out)
+                        old_data = _read_meta(data_path) if data_path else {}
                         if old.get("dump_timestamp") == val and \
-                                old.get("index_schema_version") == str(INDEX_SCHEMA_VERSION):
+                                old.get("index_schema_version") == str(INDEX_SCHEMA_VERSION) and (
+                                    not data_path or (old_data.get("dump_timestamp") == val and
+                                                      old_data.get("data_schema_version") ==
+                                                      str(_data_version()))):
                             progress(f"index at {out} is already built from this dump "
                                      f"({val}); use --force to rebuild")
                             staging.close()
                             staging_path.unlink(missing_ok=True)
+                            if data:
+                                data.close()
+                                data_building.unlink(missing_ok=True)
+                                data_staging.unlink(missing_ok=True)
                             return {"skipped": True, **stats}
                     continue
                 if not member.isfile() or not member.name.startswith("mbdump/") \
-                        or base not in REQUIRED_TABLES:
+                        or base not in wanted:
                     continue
                 t0 = time.monotonic()
                 progress(f"[{pct()}] table {base} ({member.size / 1e6:,.0f} MB uncompressed)")
                 f = tf.extractfile(member)
                 rows = 0
                 ncols_checked = False
-                if base == "track":
+                keep = data.handler(base) if data else None
+                if base not in REQUIRED_TABLES:              # (LOC-1: a table of the data file only)
+                    for line in f:
+                        p = line.rstrip(b"\n").split(b"\t")
+                        if not ncols_checked:
+                            _check_ncols(base, len(p), progress)
+                            ncols_checked = True
+                        keep(p)
+                        rows += 1
+                        if rows % _PROGRESS_EVERY == 0:
+                            progress(f"[{pct()}]   {base}: {rows:,} rows")
+                    data.flush()
+                elif base == "track":
                     if tracks is None and "medium" in seen:
                         tracks = _TrackStore(staging)
                     c = _COLS["track"]
@@ -648,11 +825,13 @@ def build_index(dump_path, out_path=None, *, progress=print,
                             ncols_checked = True
                         ln = p[il]
                         length = 0 if ln == b"\\N" else int(ln)
-                        data = len(p) > idt and p[idt][:1] == b"t"
+                        is_data = len(p) > idt and p[idt][:1] == b"t"
+                        if keep:
+                            keep(p)
                         if tracks is not None:
-                            tracks.put(int(p[im]), int(p[ip]), length, data)
+                            tracks.put(int(p[im]), int(p[ip]), length, is_data)
                         else:
-                            buf.append((int(p[im]), int(p[ip]), length, int(data)))
+                            buf.append((int(p[im]), int(p[ip]), length, int(is_data)))
                             if len(buf) >= _BATCH:
                                 staging.executemany("INSERT INTO s_track VALUES (?,?,?,?)", buf)
                                 tracks_staged += len(buf)
@@ -673,11 +852,15 @@ def build_index(dump_path, out_path=None, *, progress=print,
                     for line in f:
                         rows += 1
                         if prefilter is not None and prefilter not in line:
+                            if keep:
+                                keep(line.rstrip(b"\n").split(b"\t"))
                             continue
                         p = line.rstrip(b"\n").split(b"\t")
                         if not ncols_checked:
                             _check_ncols(base, len(p), progress)
                             ncols_checked = True
+                        if keep:
+                            keep(p)
                         fields = [None] * len(p)
                         for i in need:
                             fields[i] = _decode_field(p[i])
@@ -695,6 +878,8 @@ def build_index(dump_path, out_path=None, *, progress=print,
                     if buf:
                         staging.executemany(sql, buf)
                     staging.commit()
+                    if data:
+                        data.flush()
                 seen.add(base)
                 stats["rows"][base] = rows
                 progress(f"[{pct()}]   {base}: {rows:,} rows in {time.monotonic() - t0:.0f}s")
@@ -719,7 +904,7 @@ def build_index(dump_path, out_path=None, *, progress=print,
             except Exception:  # noqa: BLE001
                 pass
 
-        missing = REQUIRED_TABLES - seen
+        missing = wanted - seen
         if missing:
             staging.close()
             raise BuildError("dump is missing tables: " + ", ".join(sorted(missing)))
@@ -738,7 +923,15 @@ def build_index(dump_path, out_path=None, *, progress=print,
         _write_index(staging, staging_path, building, tracks, meta, progress, stats)
         del tracks
         staging.close()
+        if data:
+            progress("writing data (LOC-1)")
+            data.finish(meta, progress)
         os.replace(building, out)
+        if data:
+            os.replace(data_building, data_path)
+            data_staging.unlink(missing_ok=True)
+            stats["data_out"] = str(data_path)
+            stats["data_size_bytes"] = data_path.stat().st_size
         stats["write_seconds"] = round(time.monotonic() - t1, 1)
         stats["meta"] = meta
         return None
@@ -750,7 +943,9 @@ def build_index(dump_path, out_path=None, *, progress=print,
             staging.close()
         except sqlite3.Error:
             pass
-        for p in (building, staging_path):
+        if data:
+            data.close()
+        for p in [building, staging_path] + ([data_building, data_staging] if data_path else []):
             Path(p).unlink(missing_ok=True)
         raise
     if skipped is not None:
@@ -767,8 +962,14 @@ def build_index(dump_path, out_path=None, *, progress=print,
     return stats
 
 
+def _data_version() -> int:
+    import mb_local
+    return mb_local.DATA_SCHEMA_VERSION
+
+
 def _check_ncols(table: str, n: int, progress) -> None:
-    need = max(_COLS[table].values()) + 1
+    need = max(list(_COLS.get(table, {}).values())
+               + [i for i, _k in DATA_SPEC.get(table, ("", (), []))[2] if i is not None]) + 1
     if table == "track":
         need = _COLS["track"]["length"] + 1  # is_data_track is optional
     if n < need:

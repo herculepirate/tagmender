@@ -3,6 +3,7 @@
 
     python3 tools/build_release_index.py --dump ~/.local/share/tagmender/dumps/<date>/mbdump.tar.bz2
     python3 tools/build_release_index.py --dump PATH --out PATH [--force] [--no-md5]
+    python3 tools/build_release_index.py --dump PATH --with-data     (LOC-1: mb_data.sqlite too)
 
 Streams the dump once and writes ``release_index.sqlite`` (default:
 ``$XDG_DATA_HOME/tagmender/release_index.sqlite``) to a temporary file that
@@ -10,6 +11,10 @@ replaces the old index only when complete, so it is safe to interrupt and
 rerun.  When ``MD5SUMS`` sits beside the dump the archive is checked first (an
 incomplete download is refused).  Prints progress lines, then the size and
 timings.  See ``release_index.py`` for the index layout and the queries.
+
+``--with-data`` also writes ``mb_data.sqlite`` beside the index (``--data-out``), in the same pass
+and the same safe way: the MusicBrainz answers TagMender gives itself before asking the network
+(mb_local.py, LOC-1).
 """
 import argparse
 import os
@@ -31,6 +36,9 @@ def main(argv=None) -> int:
     ap.add_argument("--no-md5", action="store_true", help="skip the MD5SUMS check")
     ap.add_argument("--decompressor", default="auto",
                     help="auto (lbzip2/pbzip2/bzip2 when installed), python, or a program")
+    ap.add_argument("--with-data", action="store_true",
+                    help="also write mb_data.sqlite: MusicBrainz answered from local data (LOC-1)")
+    ap.add_argument("--data-out", help="the data file's path (default: beside the index)")
     args = ap.parse_args(argv)
 
     def progress(msg):
@@ -39,7 +47,8 @@ def main(argv=None) -> int:
     try:
         stats = release_index.build_index(
             args.dump, args.out, progress=progress, decompressor=args.decompressor,
-            check_md5=not args.no_md5, force=args.force)
+            check_md5=not args.no_md5, force=args.force, with_data=args.with_data,
+            data_out=args.data_out)
     except release_index.BuildError as e:
         progress(f"error: {e}")
         return 1
@@ -54,6 +63,8 @@ def main(argv=None) -> int:
              f"{stats.get('track_anomalies', 0):,}")
     progress(f"index {stats['out']}: {stats['size_bytes'] / 1e6:,.0f} MB; "
              f"{stats['total_seconds']:.0f}s total")
+    if stats.get("data_out"):
+        progress(f"data {stats['data_out']}: {stats['data_size_bytes'] / 1e6:,.0f} MB")
     return 0
 
 

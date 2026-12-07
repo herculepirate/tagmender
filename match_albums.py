@@ -2491,6 +2491,27 @@ def generic_container(name) -> bool:
     return bool(_GENERIC_CONTAINER.fullmatch(str(name or "")))
 
 
+def best_split(parts, artist="", title="") -> int:
+    """FLD-4: where a folder name of three " - " parts or more ("A - B - C - Album") splits into its
+    artist and album: k, the artist parts[:k] and the album parts[k:]. The split whose album part
+    agrees best with the files' album TITLE (0.85 at least, better than the first split's), else
+    whose artist part agrees best with their ARTIST; else the first " - " (k = 1), as before."""
+    if len(parts) < 3 or not (title or artist):
+        return 1
+    ks = range(1, len(parts))
+    for sim, want, side in ((mc.title_sim, title, lambda k: mc.search_title(" - ".join(parts[k:]))),
+                            (mc.artist_sim, artist, lambda k: " - ".join(parts[:k]))):
+        if not want:
+            continue
+        got = {k: sim(side(k), want) for k in ks}
+        k = max(ks, key=lambda k: (got[k], -k))
+        if got[k] >= 0.85 and got[k] > got[1]:
+            return k
+        if got[1] >= 0.85:
+            return 1
+    return 1
+
+
 def folder_artist_of(album_folder, title) -> str:
     """ARU-1: the artist the album folder's own name gives ("Elena Costa - Red Shoes",
     "Band Q - Red Shoes (2007)" -> its head), "" when it gives none: one part once its years are
@@ -2501,7 +2522,7 @@ def folder_artist_of(album_folder, title) -> str:
     parts = [x for x in parts if not re.fullmatch(r"(?:19|20)\d\d", x)]
     if len(parts) < 2:
         return ""
-    head = parts[0]
+    head = " - ".join(parts[:best_split(parts, "", title)])           # (FLD-4)
     if (not re.search(r"[^\W\d_]", head) or mc.title_sim(head, title or "") >= 0.85 or generic_container(head)
             or re.fullmatch(r"(?i)(?:cd|disc|disk|dvd|side)\s*\w{0,3}", head)):
         return ""
@@ -6097,7 +6118,10 @@ def _folder_title_of(album_folder, title, artist="") -> str:
     name = re.sub(r"[\(\[\{]\s*(?:19|20)\d\d\s*[\)\]\}]", " ", spaced_name(album_folder))   # ("[1979] The Wall"; FLD-3)
     parts = [x.strip() for x in re.split(r"\s+[-\u2013]\s+", name) if x.strip()]
     parts = [x for x in parts if not re.fullmatch(r"(?:19|20)\d\d", x)]                  # ("Artist - 1979 - Album")
-    if len(parts) >= 2 and artist and mc.artist_sim(parts[0], artist) >= 0.85:
+    k = best_split(parts, artist, title)                                                 # (FLD-4: "A - B - C - Album")
+    if k > 1:
+        parts = parts[k:]
+    elif len(parts) >= 2 and artist and mc.artist_sim(parts[0], artist) >= 0.85:
         parts = parts[1:]                                                                # ("Pink Floyd - The Wall")
     ft = mc.search_title(" - ".join(parts)).strip()
     ft = re.sub(r"(?i)[\s,\-]*\b(?:cd|disc|disk)\s*\d{1,2}\s*$", "", ft).strip()           # ("The Wall CD1")

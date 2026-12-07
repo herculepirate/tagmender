@@ -6,6 +6,8 @@
 # their title and length alone ("4-Track 01" and "10-Track 01", 0.03 s apart: two discs' first
 # tracks named by number) - only the same audio (its checksum) makes them one; every file of the
 # folder is in the album or listed as a copy left out.
+# FLD-4: a folder name of several " - " parts ("A - B - C - Album") is split where its parts best
+# agree with the files' own artist and album tags, not always at its first " - ".
 # Synthetic silent files in temporary folders, made-up names; no network, no library.
 import shutil
 import subprocess
@@ -68,6 +70,28 @@ class FLD3_UnderscoreNames(unittest.TestCase):
         a = ma.read_album(d, d.parent.name, d.name)
         self.assertEqual(a["title"], "snake_case_title")
         self.assertEqual(a["folder_title"], "Red Shoes")
+
+
+class FLD4_BestSplit(unittest.TestCase):
+    NAME = "(2011) Singer A - Singer B - Singer C - Great Voices Of All Tim"
+
+    def test_FLD4_folder_title_split_where_the_tags_agree(self):
+        ft = ma._folder_title_of(self.NAME, "Great Voicess Of All Time", "Singer A / Singer B / Singer C")
+        self.assertEqual(ft, "Great Voices Of All Tim")
+
+    def test_FLD4_one_artist_tag_still_split_by_the_title(self):
+        self.assertEqual(ma._folder_title_of(self.NAME, "Great Voicess Of All Time", "Singer A"),
+                         "Great Voices Of All Tim")
+
+    def test_FLD4_folder_artist_split_where_the_title_agrees(self):
+        self.assertEqual(ma.folder_artist_of(self.NAME, "Great Voices Of All Time"),
+                         "Singer A - Singer B - Singer C")
+
+    def test_FLD4_first_split_when_nothing_tells(self):
+        # (no tag to compare: the first " - " as before; a title with " - " of its own stays whole)
+        self.assertEqual(ma.folder_artist_of("Band Q - Red Shoes - Live", ""), "Band Q")
+        self.assertEqual(ma._folder_title_of("Band Q - Red Shoes - Live", "Red Shoes - Live", "Band Q"), "")
+        self.assertEqual(ma._folder_title_of("Band Q - Part One - Part Two", "", "Band Q"), "Part One - Part Two")
 
 
 _READ_FILE = ma.read_file

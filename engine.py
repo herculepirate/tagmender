@@ -1326,11 +1326,31 @@ def _tying(h, least=3) -> bool:
     return n >= least and (h["covers"] or 2 * len(set(h["discs"].values())) > n)
 
 
-def index_ties(parent, least=3) -> dict:
+def _whole_tree_exactly(parent, h) -> bool:
+    """SET-0 (index_families): hypothesis H is one release holding every disc of every music folder
+    of PARENT, each disc track for track (nothing aligned), and every audio disc of that release is
+    there - the whole tree is that release, exactly."""
+    if not h.get("covers") or h.get("aligned"):
+        return False
+    every = []
+    try:
+        kids = [Path(e.path) for e in os.scandir(parent) if e.is_dir(follow_symlinks=False)
+                and not e.name.startswith(".")]
+    except OSError:
+        return False
+    for k in kids:
+        every += [d for d, _fs in (_kid_discs(k) or ())]
+    return bool(every) and set(h.get("discs") or ()) == set(every) and len(set(h["discs"].values())) == len(every)
+
+
+def index_ties(parent, least=3, whole=False) -> dict:
     """SET-0 (content): which music folders of PARENT one release of the local index holds together
     - {kid folder: {the other kid folders that release holds with it}} - from every disc's track
     lengths, in any order, whatever the folders' names (index_kid_sets; _tying: three discs or
-    more, all or most of them there). {} without an index."""
+    more, all or most of them there). {} without an index. WHOLE (the plan-wide check,
+    index_families): a release that is the whole tree exactly (_whole_tree_exactly) ties its
+    folders even when each is an album of its own in an artist's folder - an original-albums box
+    is joined or kept in place whole, never moved apart."""
     parent = Path(parent)
     ties = {}
     named_set = strong_box_name(parent.name) or bool(_ALBUM_FOLDER_NAME.match(parent.name))
@@ -1340,7 +1360,7 @@ def index_ties(parent, least=3) -> dict:
             continue
         artist_folder = bool(h.get("artist")) and _artist_folder(parent, str(h["artist"]))
         if (artist_folder or not (named_set or _names_release(parent.name, str(h.get("title") or "")))) and \
-                _kids_standalone(conn, h):
+                not (whole and _whole_tree_exactly(parent, h)) and _kids_standalone(conn, h):
             # (albums each a release of its own - an "Original Album Series" holds them too - in an
             # artist's folder or a folder not named as that set, an inbox: the albums they are. A
             # box's discs that are no release of their own stay tied wherever they are)
@@ -1354,8 +1374,9 @@ def index_ties(parent, least=3) -> dict:
 def index_families(parent) -> dict:
     """SET-0's plan-wide check (plan._sets_split): the music folders of PARENT one release of the
     local index holds together, as index_ties, a release of two discs included (both there, not
-    two albums of their own side by side): never filed apart, whatever identified each."""
-    return index_ties(parent, least=2)
+    two albums of their own side by side, unless that release is the whole tree exactly): never
+    filed apart, whatever identified each."""
+    return index_ties(parent, least=2, whole=True)
 
 
 def release_holds_folder(gid, folder) -> bool:
@@ -6391,6 +6412,7 @@ class Engine:
                               **({"disc_dirs": dict(discs)} if discs else {}))
         if discs:
             album = _renumbered(album, discs)
+            album["~set_discs"] = True                 # (_set_layer_tracks: each folder a medium)
         mine = {str(f) for f in g.files}
         files = [t["path"] for t in album["tracks"] if t.get("path") in mine] or [str(f) for f in g.files]
         base = dict(source_dir=str(g.folder), files=files, provider_errors={})
@@ -6603,6 +6625,11 @@ class Engine:
                 mb_down, rel = exc, None
                 self._note_mb_down(exc)
             full_rel = rel
+            if rel and not best.get("version_tracks") and (vt := _set_layer_tracks(album, rel, len(files))):
+                # MED-22c / DUP-1: a set joined by its folders (SET-1, DSC-10) holding both layers of a
+                # hybrid SACD, each in a folder of its own: each folder its own medium, every file
+                # kept - the layers numbered by the physical disc (_layer_copy), never one dropped
+                best = dict(best, version_tracks=vt)
             if rel and not best.get("version_tracks"):
                 # MED-22: a hybrid SACD's layers listed as media of their own are one disc: your
                 # copy's layer of each, numbered as the discs are (2 hybrid SACDs listed as 4
@@ -12597,6 +12624,27 @@ def _hires_folder(files) -> bool:
         if not ((getattr(info, "bits_per_sample", 0) or 0) > 16 or (getattr(info, "sample_rate", 0) or 0) > 48000):
             return False
     return True
+
+
+def _set_layer_tracks(album, rel, n):
+    """MED-22c / DUP-1: the [[medium position, track index]] of each track of a set joined by its
+    folders (album "~set_discs": _forced's DSC-10 / SET-1 discs, each folder read as the medium the
+    release index placed it on) when the release lists a hybrid SACD's layers as media of their own
+    and the folders hold every audio medium, layers included, track for track - else None (one
+    layer per disc, as mb_tags.one_layer numbers them)."""
+    if not album.get("~set_discs") or not any(len(g) > 1 for g in mb_tags.layer_groups(rel or {})):
+        return None
+    keys = mb_tags.track_keys(rel)
+    trs = album.get("tracks") or []
+    if len(keys) != n or len(trs) != n:
+        return None
+    try:
+        want = [(int(t.get("disc") or 0), int(t.get("num") or 0) - 1) for t in trs]
+    except (TypeError, ValueError):
+        return None
+    if len(set(want)) != n or set(want) != {(int(p), int(k)) for p, k in keys}:
+        return None
+    return [list(w) for w in want]
 
 
 def _layer_copy(rel, tags, vtracks=None) -> list:

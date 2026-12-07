@@ -1621,12 +1621,17 @@ def _drop_duplicate_copies(files, info, album_dir):
                 -sum(p.stat().st_size for p in g)) for k, g in groups.items()}
     keys = sorted(groups, key=lambda k: _natural_key(f"{k[0]}{k[1]}"))
     removed = []
+
+    def set_discs(k):
+        return {info[p].get("set_disc") for p in groups[k]} - {None, ""}
     for i, k1 in enumerate(keys):
         if k1 in removed:
             continue
         for k2 in keys[i + 1:]:
             if k2 in removed or not _same_copy(groups[k1], groups[k2], info):
                 continue
+            if set_discs(k1) and set_discs(k2) and set_discs(k1) != set_discs(k2):
+                continue                          # (DUP-1: two discs of a set, alike - a box holding one album twice)
             loser = k2 if rank[k1] <= rank[k2] else k1
             removed.append(loser)
             if loser == k1:
@@ -1832,8 +1837,13 @@ def _drop_duplicate_tracks(files, info):
             # (its checksum, by_title False) makes them one)
             return p.parent == k.parent and bool(info[p].get("num")) and bool(info[k].get("num")) and \
                 info[p]["num"] != info[k]["num"]
+        def other_set_disc(p, k):
+            # (DUP-1: two folders the index placed on two discs of the release - read_album's
+            # disc_dirs - are two discs, even of the same audio: a box holding one album twice)
+            sp, sk = info[p].get("set_disc"), info[k].get("set_disc")
+            return bool(sp and sk and sp != sk)
         for p in sorted(group, key=preference):
-            if any(close(p, k)
+            if any(close(p, k) and not other_set_disc(p, k)
                    and not (by_title and (_other_disc(p, k, info) or _other_audio(p, k, info) or other_number(p, k)))
                    for k in kept):
                 gone.append(p)
@@ -2708,6 +2718,12 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
         for p, i in infos:
             i["disc_eff"], i["num"] = split[p]
             i["disc"] = split[p][0]
+    if disc_dirs and not versions and all(i.get("set_disc") for _p, i in infos):
+        # (DUP-1 / SET-1: folders the index placed on a release's discs each are that disc, whatever
+        # disc tag their files carry - two folders alike, a box holding one album twice, or a hybrid
+        # SACD's two layers, are never one disc read from two folders)
+        for p, i in infos:
+            i["disc_eff"] = i["disc"] = int(i["set_disc"])
     # (or, filed already as discs of their release, by the layout each disc's tags name)
     if versions:
         found = {(folder_disc.get(d, 1) if folder_disc else 1): v for d, v in versions.items()}

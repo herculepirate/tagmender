@@ -511,3 +511,21 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    Discogs-only sets, one album in no database with lying tags that only real titles expose),
    wrong joins 0, wrong moves 0, idempotent 99.4 %, unreachable 70. From here the gate is the real
    mode (`--real`), the plain mode kept for comparison with earlier runs.
+22. **Step 5 plan: one decide by strangling, not rewriting (mine, 2026-12-07, open to the owner):**
+   the plugin already scores with TagMender's match_core (score_candidate, code_twins, classify);
+   it disagrees mostly because its own post-classify chain is stricter than REL-2 - in 12 of the 18
+   Discogs disagreements its best IS TagMender's release, refused for a catalogue number shared
+   although the copy's disc ID proves it. REL-2 as TagMender implements it is canonical. Steps,
+   each gated (replay, the real benchmark, the alignment run): (1) the alignment check compares
+   release, tier, pressing label and proof rank, a case with recording misses is inconclusive, and a
+   gate test with a known-differences list that may only shrink blocks a release on a new
+   disagreement (decision 4); (2) TagMender's final verdict (match_albums' tail after the searches)
+   becomes a pure decide.py, its I/O results passed in - no behaviour change, the benchmark and
+   replay unchanged; (3) DGL-1: beside a proven MusicBrainz release, its Discogs release is written
+   only when MusicBrainz links exactly that one among the candidates with nothing of the copy
+   against it, or the copy's own code of equal rank proves it - never by similarity, never the
+   master's original unlinked; (4) the plugin calls the vendored decide after gathering evidence
+   (on its worker thread, never the UI thread) and its stricter chain goes; (5) the plugin's real
+   evidence extensions (matrix on scans, printed marks, codeless picks) move into match_core
+   under rule IDs, never dropped; (6) the plugin switches Picard's release only on disc-ID or
+   barcode proof.

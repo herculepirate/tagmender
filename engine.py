@@ -2121,27 +2121,9 @@ CONTENT_MIN_TRACKS = 6            # (IDX-1: the fewest tracks an album is identi
                                   # random real lengths of five tracks find an aligned hit 40% of the time)
 CONTENT_EXACT_MIN_TRACKS = 7      # (IDX-1: an exact hit taken by its lengths alone, no names agreeing: random
                                   # real lengths of six tracks find one ~1.3% of the time; review 2026-12-07)
-CONTENT_WIDE_MIN_TRACKS = 8       # (IDX-1: an aligned hit taken album-wide by its lengths alone, no names
-                                  # agreeing: 6 tracks find one by chance 7.5-10%, 7 about 1%; review 2026-12-07)
-CONTENT_RIP_REL = 0.015           # (IDX-1: a rip's track off its release's by at most this share of itself, the
-CONTENT_RIP_SLACK_MS = 300        # disc's speed taken out (a vinyl rip), and this much: proportional drift)
-
-
-def _off_rip_noise(pairs) -> int:
-    """IDX-1: how many tracks of PAIRS (release_index.paired_lengths: per disc [(file's length, the
-    release's)]) are further from the release's than a rip of it is - once the disc's speed is taken
-    out (a turntable's, proportional), each within CONTENT_RIP_REL of itself and CONTENT_RIP_SLACK_MS.
-    Another performance of the tracklist - each track seconds off either way - leaves several out."""
-    off = 0
-    for disc in pairs:
-        ref = sum(r for _q, r in disc)
-        if not disc or ref <= 0:
-            continue
-        speed = sum(q for q, _r in disc) / ref
-        off += sum(1 for q, r in disc if abs(q - speed * r) > CONTENT_RIP_REL * r + CONTENT_RIP_SLACK_MS)
-    return off
-
-
+CONTENT_WIDE_MIN_TRACKS = 8       # (IDX-1: discs told by their file names only taken album-wide by lengths alone,
+                                  # no names agreeing: 6 tracks find one by chance 7.5-10%, 7 about 1%; an aligned
+                                  # hit needs agreeing names or its release ID whatever its count: decision 17)
 # (IDX-1: the refusals of the release's own read of the files an aligned or name-numbered hit is taken
 # album-wide for - its track count, its numbering; any other doubt leaves the album as it was)
 CONTENT_WIDE_REFUSALS = ("the release you chose does not fit the files: the matched release's tracks could not be read",
@@ -3583,13 +3565,13 @@ class Engine:
                           "not taken (IDX-1)", g.folder, h.get("title"), gid, sum(map(len, lengths)))
             return None
         if aligned and gid not in named and not self._names_agree(g, h):
-            off = _off_rip_noise(release_index.paired_lengths(conn, h, lengths))
-            if off:
-                # (IDX-1: a track missing or a file too many is one doubt already; another
-                # performance of the tracklist - each track seconds off either way - is no rip of it)
-                self.log.info("%s: its lengths are '%s' (%s) aligned, %d track(s) beyond a rip's noise and nothing "
-                              "of its names agreeing: not taken (IDX-1)", g.folder, h.get("title"), gid, off)
-                return None
+            # (IDX-1, decision 17: a track missing or a file too many - no length tolerance tells a
+            # rip of the release from another performance of its tracklist: the files' or folder's
+            # names agreeing, or the files carrying its release ID, on every path - _forced, album
+            # only, album-wide)
+            self.log.info("%s: its lengths are '%s' (%s) with a track missing or a file too many and nothing "
+                          "of its names agreeing: not taken (IDX-1)", g.folder, h.get("title"), gid)
+            return None
         extras = {str(discs[i][1][al["extra"]]): ("first" if al["extra"] == 0 else "last")
                   for i, al in (h.get("aligned") or {}).items() if "extra" in al}
         by_dir = len({d for d, _fs in discs if d is not None}) == len(discs) and len(discs) > 1
@@ -3623,11 +3605,13 @@ class Engine:
                           h.get("title"), gid, got.reason or "its track lengths do not all agree")
             if (aligned or by_names) and not h["missing"] and not alts and \
                     str(got.reason or "") in CONTENT_WIDE_REFUSALS and \
-                    (sum(map(len, lengths)) >= CONTENT_WIDE_MIN_TRACKS or self._names_agree(g, h)):
+                    (gid in named or self._names_agree(g, h) or
+                     (not aligned and sum(map(len, lengths)) >= CONTENT_WIDE_MIN_TRACKS)):
                 # (IDX-1: a disc aligned with a track missing, or discs told apart by their file
                 # names only, which the release's own read of the files turns away for its count or
                 # numbering: the album at album level - its original release, never this pressing's -
-                # when its own names agree with it or enough lengths do: review 2026-12-07)
+                # when its own names agree with it or the files carry its release ID; discs told by
+                # names only, when enough lengths do: review 2026-12-07, decision 17)
                 return self._content_album_wide(g, files, extras, h, gid)
             return None
         if extras:

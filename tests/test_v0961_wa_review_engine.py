@@ -1,9 +1,10 @@
 """Review of accuracy wave A's engine changes (2026-12-07): a wrong album written is worse than an
 unresolved one (ARCHITECTURE_V2 1b, 3.8b).
 IDX-1: an index hit by lengths alone that the release's own read of the files turns away is written
-album-wide only when the files' or folder's album and artist agree with it, or eight tracks or more
-were compared; five tracks prove nothing (CONTENT_MIN_TRACKS 6, measured: random real lengths of five
-tracks find an aligned hit 40% of the time); never when the profile accepts no Partial.
+album-wide only when the files' or folder's album and artist agree with it (an aligned hit, whatever
+its count: decision 17 - eight tracks or more no longer enough); five tracks prove nothing
+(CONTENT_MIN_TRACKS 6, measured: random real lengths of five tracks find an aligned hit 40% of the
+time); never when the profile accepts no Partial.
 ORN-1: the lengths are compared from the candidates' own tracklists (a track missing or one too
 many), the group chosen by its lengths first; a release listing no lengths and another track count
 needs the year too.
@@ -97,18 +98,25 @@ class IDX1ChanceHits(IDXBase):
         self.assertEqual(a["files"][0]["changes"].get("musicbrainz_releasegroupid"), [idx.index_group(gid)])
         self.assertTrue(p.kept_in_place)
 
-    def test_IDX1_eight_aligned_untagged_tracks_are_written_album_wide(self):
+    def test_IDX1_eight_aligned_untagged_tracks_no_names_write_nothing(self):
+        # (decision 17: an aligned hit needs agreeing names or its release ID, whatever its count)
         gid, p, a = self.one_missing(self.lib / "Stuff" / "unknown rip", NINE)
+        self.assertNothingWritten(gid, p, a)
+
+    def test_IDX1_eight_aligned_tracks_whose_folder_names_the_album_are_written_album_wide(self):
+        gid, p, a = self.one_missing(self.lib / "Stuff" / "Miles Davis - Pieces", NINE)
         self.assertEqual((p.status, p.tier, p.release_id), ("identified", "album_only", ""), (p.reason, p.why))
         self.assertEqual(a["files"][0]["changes"].get("musicbrainz_releasegroupid"), [idx.index_group(gid)])
 
     def test_IDX1_album_wide_never_when_the_profile_takes_no_partial(self):
-        gid, p, a = self.one_missing(self.lib / "Stuff" / "unknown rip", NINE,
+        # (named, so the profile is what refuses it: decision 17)
+        gid, p, a = self.one_missing(self.lib / "Stuff" / "Miles Davis - Pieces", NINE,
                                      unresolved={"action": "mark", "move_to": "", "allow_partial": False})
         self.assertNothingWritten(gid, p, a)
 
     def test_IDX1_album_wide_never_when_the_profile_accepts_exact_only(self):
-        gid, p, a = self.one_missing(self.lib / "Stuff" / "unknown rip", NINE, identification={"accept": "exact"})
+        gid, p, a = self.one_missing(self.lib / "Stuff" / "Miles Davis - Pieces", NINE,
+                                     identification={"accept": "exact"})
         self.assertNothingWritten(gid, p, a)
 
     def test_IDX1_five_tracks_prove_nothing(self):
@@ -231,7 +239,7 @@ class WAT2IndexKeptInPlace(IDXBase, twf.DropBase):
         super().tearDown()
 
     def test_WAT2_an_album_written_album_wide_from_an_aligned_index_hit_is_tagged_where_it_is(self):
-        d = self.inbox / "unknown rip"
+        d = self.inbox / "Miles Davis - Pieces"     # (named: an aligned hit needs it, decision 17)
         mine = NINE[:4] + NINE[5:]
         for i, s in enumerate(mine):
             flac(d, f"Track {i + 1:02d}.flac", s, freq=300 + 20 * i)

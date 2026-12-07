@@ -2,10 +2,9 @@
 (ARCHITECTURE_V2 6 decision 14).
 IDX-1: an index hit by lengths alone, no names agreeing with it, is taken only when chance cannot
 explain it - an exact hit of fewer than seven tracks (random real lengths of six tracks find an exact
-hit ~1.3% of the time on the real index) or an aligned hit of fewer than eight needs the files' or
-folder's album and artist to agree (Engine._names_agree); and every compared track within a rip's
-noise of the release's (a speed off - a vinyl rip, proportional drift - allowed), never each track
-seconds off either way as another performance of the same tracklist is.
+hit ~1.3% of the time on the real index) needs the files' or folder's album and artist to agree
+(Engine._names_agree); an aligned hit needs them whatever its count (decision 17, which withdrew the
+rip-noise tolerance: tests/test_v0964_idx1_aligned_needs_names.py).
 Synthetic albums, mocked providers."""
 import os
 import sys
@@ -86,7 +85,7 @@ def nine_of(lens, shift):
     return [round(s + shift(i, s), 3) for i, s in enumerate(mine)]
 
 
-class IDX1RipNoise(IDXProof):
+class IDX1AlignedOtherPerformance(IDXProof):
     folder = property(lambda self: self.lib / "Stuff" / "unknown rip")
 
     def test_IDX1_aligned_tracks_each_seconds_off_either_way_write_nothing(self):
@@ -94,16 +93,6 @@ class IDX1RipNoise(IDXProof):
         files = nine_of(TEN, lambda i, s: 1.9 if i % 2 else -1.9)
         _gid, p, a = self.run_case(self.folder, files, TEN)
         self.assertNothingWritten(p, a)
-
-    def test_IDX1_aligned_tracks_at_another_speed_are_still_taken(self):
-        # (a vinyl rip: every track 1.2% long - proportional, a turntable's speed)
-        gid, p, _a = self.run_case(self.folder, nine_of(TEN, lambda i, s: 0.012 * s), TEN)
-        self.assertTaken(gid, p)
-
-    def test_IDX1_aligned_tracks_drifting_within_a_rips_noise_are_still_taken(self):
-        # (a rip's drift: each track 0.8% off, either way)
-        gid, p, _a = self.run_case(self.folder, nine_of(TEN, lambda i, s: (0.008 if i % 2 else -0.008) * s), TEN)
-        self.assertTaken(gid, p)
 
     def test_IDX1_aligned_tracks_seconds_off_whose_folder_names_the_album_are_taken(self):
         files = nine_of(TEN, lambda i, s: 1.9 if i % 2 else -1.9)

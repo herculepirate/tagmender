@@ -5,7 +5,7 @@
 # artist's folder joins a release's discs when their folders are named as its discs, never a
 # self-titled twofer of two albums of their own. Found by tools/run_gen_benchmark.py (no album
 # named): untagged albums, discs with a hidden track, "Disc 1 - Title" folders in the artist's own
-# folder, "Khanate/" holding the albums the twofer "Khanate" also holds. Synthetic.
+# folder, a self-titled twofer's artist folder holding its two albums. Synthetic.
 import os as _prf_os  # noqa: E402
 
 

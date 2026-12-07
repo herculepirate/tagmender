@@ -22,7 +22,7 @@ import unittest  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_engine as te  # noqa: E402,F401  (isolates XDG dirs and Picard.ini first)
+import test_engine as te  # noqa: E402,F401  (isolates XDG dirs first)
 from test_version_folders import SetHttp, release  # noqa: E402
 from test_release_index import FakeDump, _quiet  # noqa: E402
 import engine  # noqa: E402

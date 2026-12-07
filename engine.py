@@ -1370,8 +1370,8 @@ def kids_one_release(parent, kids) -> bool:
 
 def _disc_standalone(conn, lengths, rg=None) -> bool:
     """SET-1: a disc's track lengths are by themselves a one-disc release (an album of its own a
-    twofer or a three-album set also holds - in the set's own release group or another: "Jackie's
-    Pal" issued on one disc twice and on two). RG is not asked any more (2026-12-06)."""
+    twofer or a three-album set also holds - in the set's own release group or another: an album
+    issued on one disc twice and on two). RG is not asked any more (2026-12-06)."""
     import release_index
     rels = {m["release"] for m in release_index.media_for_disc(conn, lengths, loose=True)}
     for k in range(0, len(rels), 900):
@@ -1498,7 +1498,7 @@ def _index_set_groups(eng, groups, found, path) -> list:
             if not whole_albums or not (h["covers"] or near):
                 continue
             in_artist = artist_dir or bool(h.get("artist") and _artist_folder(parent, h["artist"]))
-            # (a self-titled release names its artist's folder too: "Khanate/" holds the albums)
+            # (a self-titled release names its artist's folder too: the artist's folder holds the albums)
             named = strong_box_name(parent.name) or bool(_ALBUM_FOLDER_NAME.match(parent.name)) or \
                 (_names_release(parent.name, h.get("title") or "") and not in_artist)
             said = _set_said([members[gi] for gi in mine], h)

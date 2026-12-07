@@ -132,15 +132,15 @@ class PlanWide(unittest.TestCase):
         self.assertEqual(set(got), {0, 1})
 
     def test_SET0_an_inbox_of_unrelated_albums_files_each_on_its_own_merits(self):
-        # (Queen album known, ABBA proven, one unidentified, Prince album known: no set said)
-        dq, fq = self.folder("New folder", "Queen - Greatest Hits")
-        da, fa = self.folder("New folder", "ABBA - Gold")
+        # (one album known, one proven, one unidentified, one known: four artists, no set said)
+        dq, fq = self.folder("New folder", "Band Q - Greatest Hits")
+        da, fa = self.folder("New folder", "Band A - Gold")
         du, fu = self.folder("New folder", "unknown")
-        dp, fp = self.folder("New folder", "Prince - Hits")
-        got = self.split([(prop(dq, fq, tier="album_only", album="Greatest Hits", artist="Queen"), entry(fq, "Q")),
-                          (prop(da, fa, rid="mb-abba", album="Gold", artist="ABBA"), entry(fa, "A")),
+        dp, fp = self.folder("New folder", "Band P - Hits")
+        got = self.split([(prop(dq, fq, tier="album_only", album="Greatest Hits", artist="Band Q"), entry(fq, "Q")),
+                          (prop(da, fa, rid="mb-gold", album="Gold", artist="Band A"), entry(fa, "A")),
                           (prop(du, fu, status="unresolved"), entry(fu)),
-                          (prop(dp, fp, tier="album_only", album="Greatest Hits", artist="Prince"), entry(fp, "P"))])
+                          (prop(dp, fp, tier="album_only", album="Greatest Hits", artist="Band P"), entry(fp, "P"))])
         self.assertEqual(got, {})
 
     def test_SET0_one_album_title_and_artist_tagged_on_both_folders(self):
@@ -148,7 +148,7 @@ class PlanWide(unittest.TestCase):
         d1, f1 = self.folder("New folder", "Fest")
         d2, f2 = self.folder("New folder", "Panique")
         with mock.patch.object(plan, "_first_album_tag", lambda p: "fest + panique"), \
-                mock.patch.object(plan, "_own_artist_tag", lambda p: "Manau"):
+                mock.patch.object(plan, "_own_artist_tag", lambda p: "Band M"):
             got = self.split([(prop(d1, f1, tier="album_only"), entry(f1, "Fest")),
                               (prop(d2, f2, status="unresolved"), entry(f2))])
         self.assertEqual(set(got), {0, 1})

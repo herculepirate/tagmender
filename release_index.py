@@ -736,6 +736,8 @@ def build_index(dump_path, out_path=None, *, progress=print,
     staging_path = out.with_name(out.name + ".staging")
     data_path = (Path(data_out).expanduser() if data_out else out.with_name("mb_data.sqlite")) \
         if with_data else None
+    if data_path:
+        data_path.parent.mkdir(parents=True, exist_ok=True)
     data_building = data_path.with_name(data_path.name + ".building") if data_path else None
     data_staging = data_path.with_name(data_path.name + ".staging") if data_path else None
     for p in [building, staging_path] + ([data_building, data_staging] if data_path else []):

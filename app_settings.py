@@ -75,6 +75,9 @@ DEFAULTS = {
         "refresh_days": 30,
         "store_country": "auto",                  # auto (your region, else US) | a country code
         "wikipedia_language": "auto",             # auto (the app's language, then English) | a code
+        # LOC-1: MusicBrainz answered from local data built from its dump (mb_data.sqlite, when
+        # built) before the network; TAGMENDER_NO_MB_LOCAL=1 switches it off too
+        "musicbrainz_local": True,
     },
     "ocr": {"languages": [], "effort": "standard"},   # [] = English plus your language; quick|standard|thorough
     # Advanced
@@ -331,7 +334,8 @@ def validate(data: dict, libraries=None) -> list[str]:
         v = _value(d, name)
         if isinstance(v, bool) or v not in allowed:
             p.append(f"{name} must be one of {', '.join(map(str, allowed))}")
-    for name in ("backups.auto_clean", "network.offline", "logs.detailed", "diagnostics.hide_names",
+    for name in ("backups.auto_clean", "network.offline", "network.musicbrainz_local", "logs.detailed",
+                 "diagnostics.hide_names",
                  "notifications.finished", "notifications.watch"):
         if not isinstance(_value(d, name), bool):
             p.append(f"{name} must be true or false")

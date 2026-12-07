@@ -5172,6 +5172,8 @@ class Http:
                     db.rollback()
         self.max_age = None
         self.run_failures, self.run_ok, self.run_errors = Counter(), set(), {}
+        # (LOC-1: the run's MusicBrainz answers from local data, shared with the clones)
+        self.mb_local_stats = {"answers": 0, "dump": "", "lock": threading.Lock()}
         self._mb_base = max(1.0, float(cfg.get("mb_delay") or 1.0))  # mb_delay recovers toward this
 
     def _health(self, host, error=None):
@@ -5371,15 +5373,59 @@ class Http:
         self._check_stop(host)
         row = self.db.execute("SELECT body, ts FROM http_cache WHERE url=?", (key,)).fetchone()
         if row and not (self.max_age and time.time() - float(row[1] or 0) > self.max_age):
+            if host == "mb":                             # (LOC-1: a saved answer older than the dump)
+                local = self._mb_local(url, float(row[1] or 0))
+                if local is not None:
+                    return local
             return row[0]
         if host == "mb" and self._missing(key):
             return None                                  # (SPD-10: MusicBrainz said none, today)
+        if host == "mb" and not row:                     # (LOC-1; a saved answer too old: asked live)
+            local = self._mb_local(url, None)
+            if local is not None:
+                return local
         trial = self._breaker_gate(host)
         try:
             return self._fetch(url, host, key, headers, 1 if trial else attempts, trial)
         finally:
             if trial:
                 self._breaker_trial_done(host)
+
+    # LOC-1 (mb_local.py): MusicBrainz answered from the local data built from its dump, before
+    # the network - not kept in http_cache, no pacing slot, never the host's health or busy
+    # state, never an http_missing "none" (a local miss is not MusicBrainz's). A saved answer
+    # newer than the dump wins; a saved answer older than --recheck-days (max_age) is asked live.
+    # Off with TAGMENDER_NO_MB_LOCAL=1 or network.musicbrainz_local false.
+    def _mb_local(self, url, saved_ts):
+        """The local answer to URL, or None (none there, switched off, or SAVED_TS - the time of
+        the answer in the cache - newer than the dump)."""
+        if type(self).get_text is not Http.get_text:
+            return None                     # (a stand-in Http answering by itself: a replay)
+        try:
+            import mb_local
+            info = mb_local.dump_info()
+            if info is None or (saved_ts is not None and saved_ts >= info[0]):
+                return None
+            text = mb_local.answer(url)
+        except Exception:                   # noqa: BLE001 - the data unreadable: the network
+            return None
+        if text is not None:
+            stats = self.__dict__.setdefault("mb_local_stats", {"answers": 0, "dump": "",
+                                                                "lock": threading.Lock()})
+            with stats["lock"]:
+                stats["answers"] += 1
+                stats["dump"] = info[1]
+        return text
+
+    def mb_local_has(self, url) -> bool:
+        """LOC-1: would get_text answer URL locally (nothing saved for it)?"""
+        if type(self).get_text is not Http.get_text:
+            return False
+        try:
+            import mb_local
+            return mb_local.dump_info() is not None and mb_local.has(url)
+        except Exception:                   # noqa: BLE001
+            return False
 
     # A clone for one more thread (thread_clone): it shares the pacing (last request times),
     # the down/breaker state and the run's health records with the Http it came from, and has
@@ -5614,8 +5660,13 @@ def outage_notes(http):
     otherwise show only as missing evidence (engine's provider_notes, validate's notes)."""
     fails, ok = getattr(http, "run_failures", None) or {}, getattr(http, "run_ok", None) or set()
     errs = getattr(http, "run_errors", None) or {}
-    return {h: f"outage: every {h} call failed this run ({n}x, last: {errs.get(h, '?')})"
-            for h, n in fails.items() if n and h not in ok}
+    out = {h: f"outage: every {h} call failed this run ({n}x, last: {errs.get(h, '?')})"
+           for h, n in fails.items() if n and h not in ok}
+    local = getattr(http, "mb_local_stats", None)
+    if isinstance(local, dict) and local.get("answers"):      # (LOC-1: the run's count, said once)
+        out["musicbrainz (local)"] = (f"{local['answers']} answers from the local MusicBrainz data "
+                                      f"(dump {local.get('dump') or '?'})")
+    return out
 
 
 def q(s):
@@ -5969,7 +6020,10 @@ def _fresh_in_cache(http, url):
     except Exception:
         return False
     max_age = getattr(http, "max_age", None)
-    return bool(row) and not (max_age and time.time() - float(row[0] or 0) > max_age)
+    if row:
+        return not (max_age and time.time() - float(row[0] or 0) > max_age)
+    has = getattr(http, "mb_local_has", None)            # (LOC-1: answered from the local data)
+    return callable(has) and has(url) is True
 
 
 def browse_group_details(http, rg, listing, ids):
@@ -10418,7 +10472,29 @@ def process(row, http, cfg, dm, args):
                 flat_layout(row.get("LayoutDir") or row["FullPath"], row.get("AlbumArtistFolder")))
     if flat:
         first["FolderReading"] = True
+    local_before = _mb_local_answers()
     out = _process(first, http, cfg, dm, args, full_cfg)
+    out = _process_other_reading(out, row, first, flat, http, cfg, dm, args, full_cfg)
+    if _mb_local_answers() > local_before:
+        # LOC-1: said once in the album's evidence (a clue for the reviewer, never a reason)
+        import mb_local
+        said = mb_local.note()
+        if said not in (out.get("reading_notes") or ()):
+            out["reading_notes"] = list(out.get("reading_notes") or []) + [said]
+    return out
+
+
+def _mb_local_answers() -> int:
+    """LOC-1: the MusicBrainz answers this thread was given from the local data so far."""
+    try:
+        import mb_local
+        return mb_local.thread_answers()
+    except Exception:                                # noqa: BLE001
+        return 0
+
+
+def _process_other_reading(out, row, first, flat, http, cfg, dm, args, full_cfg):
+    """process's FLD-2 second reading of the folder name, when the first was not sure."""
     best_other = 3 if flat else 2               # (what the other reading can reach)
     if out.pop("_other_reading", False) and out.get("status") not in ("auto", "error", "moved", "ignored",
                                                                       "skipped") \

@@ -166,6 +166,8 @@ def _rdate(y, m, d):
 
 _TL = threading.local()
 _SETTING = {"at": 0.0, "on": True}
+#: Another data file than the default (tools/mb_local_oracle.py --data); None: the default.
+DATA_PATH = None
 
 
 def open_data(path=None) -> sqlite3.Connection | None:
@@ -205,7 +207,7 @@ def _conn():
     after a minute when absent, and reopened when a new build replaced it."""
     if not enabled():
         return None
-    p = default_data_path()
+    p = Path(DATA_PATH) if DATA_PATH else default_data_path()
     now = time.time()
     st = getattr(_TL, "state", None)
     if st and st["path"] == p and now - st["at"] < 60:

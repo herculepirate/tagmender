@@ -1298,9 +1298,10 @@ def _set_total(prop) -> int:
 
 def _proven(prop) -> bool:
     """DSC-12: an album proven exactly - never a pick only the closest of pressings alike (guessed_pick), a
-    tie-break's suggestion, album known. A pressing PRS-1 inferred from the copy's clues counts (ARCHITECTURE_V2
+    tie-break's suggestion, album known. A pressing PRS-1 inferred from the copy's clues counts here (ARCHITECTURE_V2
     1b, decided 2026-12-06: the album is identified, only which of its pressings rests on clues), as a TIE-1
-    pick written in full does: MOV-5b files it; SET-0, DSC-12 and MOV-4 guard it as any album."""
+    pick written in full does; MOV-5b alone (asked_to_file) still files it below the organize score only when
+    proven."""
     return prop.status == "identified" and tier_of(prop) == "exact" and not getattr(prop, "guessed_pick", False) \
         and not getattr(prop, "suggested", None) and not getattr(prop, "held", "")   # (DSC-12a: a held box disc)
 
@@ -2829,11 +2830,13 @@ class Planner:
         files every album whatever its score - but never a Partial one (PARTIAL: no release proven)
         nobody asked for, and (2026-12-06) only an album proven exactly (_proven: never an album
         whose pressing is only the closest of several alike or a tie-break's suggestion, or "album
-        only"; a pressing PRS-1 inferred is identified, ARCHITECTURE_V2 1b): a move needs a proven
-        match."""
+        only"; nor, below the organize score, a pressing PRS-1 inferred - filed over that score as
+        any identified album, ARCHITECTURE_V2 1b, but a move below it needs a proven match: a disc
+        of a set, its pressing inferred alone, was otherwise filed apart from its set)."""
         if self.file_anyway is True:
             return True
-        if not partial and getattr(self, "file_below_score", False) and _proven(prop):
+        if not partial and getattr(self, "file_below_score", False) and _proven(prop) and \
+                not (getattr(prop, "guessed", None) or {}).get("inferred"):
             return True                    # (SET-0 / MOV-5b: unasked, only a release proven exactly)
         return bool(self.file_anyway and prop.files) and all(
             os.path.realpath(str(f)) in self.file_anyway for f in prop.files)

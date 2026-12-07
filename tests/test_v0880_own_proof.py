@@ -428,17 +428,21 @@ class DSC14b_TheBoxTheNameNames(te.Base):
         return out
 
     def test_DSC14b_named_box_proven_by_some_disc_ids_joins_held(self):
-        # (discs 1, 2 ride along by their lengths, their IDs on their own volumes: one album, held -
-        # never exact while unticked; the note says where every disc ID is)
+        # (discs 1, 2 ride along by their lengths, their IDs on their own volumes: one album, the
+        # closest - never proven; the note says where every disc ID is)
+        # (ARCHITECTURE_V2 1b, 2026-12-06: no hold for tags - the box is written as the release, the
+        # closest, without a tick, marked Partial and tagged in place; the note says why)
         plan = self.plan("Band Q - Band Q Medicine Show-The Brick [2012] [FLAC]", self.on())
         self.assertEqual([(a["identification"]["release_id"], len(a["files"])) for a in plan["albums"]],
                          [("mb-set", 12)], [a.get("notes") for a in plan["albums"]])
         a = plan["albums"][0]
-        self.assertTrue(planmod.held(a))
+        self.assertFalse(planmod.held(a))
+        self.assertNotIn("held", a)
         self.assertLess(a["identification"]["confidence"], 90)
         self.assertIn("'Disc 1' (disc 1): its disc ID is on 'Medicine Show 1' (Medicine Show 1); the box's disc 1 "
-                      "lists no disc ID, the same lengths", a["held"])
-        self.assertIn("Ticked, each folder is written as its disc of", a["held"])
+                      "lists no disc ID, the same lengths", said(a))
+        self.assertIn("Each folder is written as its disc of", said(a))
+        self.assertEqual({f["dst"] for f in a["files"]}, {f["src"] for f in a["files"]})     # (never filed on it)
         note = next(x for x in a["notes"] if "the folder's name names it" in x)
         self.assertIn("disc IDs on it at their own place: discs 3, 4 (disc 3 also on 'Medicine Show 3' "
                       "(Medicine Show 3); disc 4 also on 'Medicine Show 4' (Medicine Show 4)); on other releases "
@@ -458,9 +462,11 @@ class DSC14b_TheBoxTheNameNames(te.Base):
         on[4] = []
         plan = self.plan("Band Q - Band Q Medicine Show-The Brick [2012] [FLAC]", on)
         [a] = plan["albums"]
-        self.assertTrue(planmod.held(a))
+        # (ARCHITECTURE_V2 1b, 2026-12-06: no hold for tags - the box is written as the release, the
+        # closest, without a tick, marked Partial and tagged in place; the note says why)
+        self.assertFalse(planmod.held(a))
         self.assertIn("'Disc 4' (disc 4): no disc ID of it on any release; only its lengths are the box's disc 4",
-                      a["held"])
+                      said(a))
 
     def test_DSC14b_a_disc_on_its_own_release_whose_box_disc_differs_stays_apart(self):
         # (disc 2's ID on its own volume only; the box's disc 2 is other tracks)
@@ -493,11 +499,13 @@ class DSC14b_TheBoxTheNameNames(te.Base):
                 t["length"] += 40000
         plan = self.plan("Band Q - Band Q Medicine Show-The Brick [2012] [FLAC]", on, tweak=longer)
         [a] = [a for a in plan["albums"] if len(a["files"]) == 12]
-        self.assertTrue(planmod.held(a), a.get("notes"))
+        self.assertFalse(planmod.held(a), a.get("notes"))
         self.assertIn("'Disc 4' (disc 4): no disc ID of it on any release, and its track lengths are not the box's "
-                      "disc 4: 3 of 3 tracks off, by up to 40 s", a["held"])
+                      "disc 4: 3 of 3 tracks off, by up to 40 s", said(a))
         self.assertEqual(a["identification"]["reason_codes"], ["disc_not_proven"])
-        # (ticked, each folder is its disc n of 4 - never the volumes' own "1 of 1" kept)
+        # (ARCHITECTURE_V2 1b, 2026-12-06: no hold for tags - the box is written as the release, the
+        # closest, without a tick, marked Partial and tagged in place; the note says why)
+        # (each folder is its disc n of 4 - never the volumes' own "1 of 1" kept)
         got = {(Path(f["src"]).parent.name, (f["changes"].get("discnumber") or ["kept"])[0],
                 (f["changes"].get("totaldiscs") or ["kept"])[0]) for f in a["files"]}
         self.assertEqual(got, {(f"Disc {k}", str(k), "4") for k in range(1, 5)}, got)
@@ -513,7 +521,7 @@ class DSC14b_TheBoxTheNameNames(te.Base):
         plan = self.plan("Band Q - Band Q Medicine Show-The Brick [2012] [FLAC]", on, tweak=other)
         [a] = [a for a in plan["albums"] if len(a["files"]) == 12]
         self.assertIn("'Disc 4' (disc 4): its disc ID is on no release, and the box's disc 4 carries another disc "
-                      "ID - another pressing of it; 1 of 3 tracks off, by up to 18 s", a["held"])
+                      "ID - another pressing of it; 1 of 3 tracks off, by up to 18 s", said(a))
 
     def test_DSC14b_the_folders_own_title_must_be_the_releases(self):
         self.assertTrue(engine._own_title_is("Madlib - Madlib Medicine Show-The Brick [2012] [FLAC]",
@@ -664,11 +672,12 @@ class DSC16_LengthsProveNoDisc(te.Base):
         self.assertEqual(len(joined), 1, [(a["status"], len(a["files"])) for a in plan["albums"]])
         a = joined[0]
         self.assertEqual(a["identification"]["release_id"], "mb-box")
-        self.assertTrue(planmod.held(a), a.get("notes"))
+        # (ARCHITECTURE_V2 1b: written without a tick, marked Partial, tagged in place)
+        self.assertFalse(planmod.held(a), a.get("notes"))
         self.assertIn("disc_not_proven", a["identification"]["reason_codes"])
         self.assertIn("'2 - Beta' (disc 2): its disc ID is on another pressing, Beta (mb-other), not on this "
-                      "release - ticking writes it as disc 2 of this release although its disc ID is that "
-                      "pressing's", a["held"])
+                      "release - it is written as disc 2 of this release although its disc ID is that "
+                      "pressing's", said(a))
 
 
 # ---- DSC-12a -------------------------------------------------------------------------------
@@ -837,9 +846,15 @@ class DSC14_AlbumKnownKeepsDiscNumbers(unittest.TestCase):
         self.assertNotIn("discnumber", mc.album_only_tags(tags, tied))
 
 
+def said(a) -> str:
+    """Every note of a planned album, one text (what a hold's own words were before 1b)."""
+    return " | ".join(str(x) for x in a.get("notes") or [])
+
+
 class HeldSetsWriteTheRelease(te.Base):
-    """A held box or disc (DSC-12a / 14b / 16) is written as the release when ticked - its disc n of
-    N over the old "1 of 1", its reason "filed because you asked"; WEB-1's held web album still only
+    """A box not every disc of which is proven (DSC-14b / 16) is written as the release without a
+    tick (ARCHITECTURE_V2 1b, 2026-12-06: no hold for tags) - its disc n of N over the old "1 of 1",
+    marked Partial with its reason disc_not_proven, tagged in place; a web album (WEB-1) still only
     fills what your tags lack."""
 
     def folder(self):
@@ -855,24 +870,24 @@ class HeldSetsWriteTheRelease(te.Base):
         base.update(kw)
         return planmod.Proposal(**base)
 
-    def test_set_hold_is_written_as_the_release_when_ticked(self):
+    def test_set_hold_is_written_as_the_release_without_a_tick(self):
         d = self.folder()
-        p = self.prop(d, tier="exact", provider="musicbrainz", release_id="mb-box", held="One album of 'Box' ...",
-                      reason_codes=["disc_not_proven"],
+        p = self.prop(d, tier="exact", provider="musicbrainz", release_id="mb-box", guessed_pick=True,
+                      reason="disc_not_proven: One album of 'Box' ...", reason_codes=["disc_not_proven"],
                       targets=[{"album": ["Box"], "title": [f"T{i}"], "discnumber": ["2"], "totaldiscs": ["3"],
                                 "tracknumber": [str(i + 1)], "musicbrainz_albumid": ["mb-box"]} for i in range(3)])
         self.assertTrue(planmod._set_hold(p))
         a = planmod.build([p], self.engine(te.FakeHttp()).profile)["albums"][0]
-        self.assertTrue(planmod.held(a))
+        self.assertFalse(planmod.held(a))
         ch = a["files"][0]["changes"]
         self.assertEqual((ch.get("discnumber"), ch.get("totaldiscs"), ch.get("album")), (["2"], ["3"], ["Box"]), ch)
-        self.assertEqual(ch.get("tagmender"), ["Resolved"])
-        self.assertTrue(ch["tagmender_reason"][0].startswith("filed because you asked: disc_not_proven: "), ch)
+        self.assertEqual(ch.get("tagmender"), ["Partial"])
+        self.assertTrue(ch["tagmender_reason"][0].startswith("disc_not_proven: "), ch)
+        self.assertEqual(a["files"][0]["dst"], a["files"][0]["src"])        # (never filed on it unasked)
 
     def test_a_held_web_album_still_only_fills_what_is_empty(self):
         d = self.folder()
-        p = self.prop(d, tier="partial", provider="web:Deezer", held="held: found on Deezer, but Unresolved is set to "
-                      "\"leave\" in this profile", reason_codes=[],
+        p = self.prop(d, tier="partial", provider="web:Deezer", reason_codes=[],
                       targets=[{"album": ["Web Album"], "title": [f"W{i}"], "genre": ["Jazz"]} for i in range(3)])
         self.assertFalse(planmod._set_hold(p))
         a = planmod.build([p], self.engine(te.FakeHttp()).profile)["albums"][0]

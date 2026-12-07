@@ -171,24 +171,38 @@ class Proposal:
     # DSC-20: a set its own notes list, proposed from your copy: its disc subtitles (each part
     # folder's own name) are written though the album is Partial
     noted_set: bool = False
-    # WEB-1: why the album is planned but held (unresolved.action "leave": a web album found
-    # is shown, unticked, and applied only when you tick it); "" when it is not held
+    # WEB-1 (retired, ARCHITECTURE_V2 1b, 2026-12-06: no hold for tags): why the album was planned
+    # but held for your tick. Nothing sets it now; a saved plan or proposal may still carry it
     held: str = ""
 
 
 SET_HOLD_CODES = ("disc_not_proven", "disc_id_box_disc", "lengths_box_disc")
-# (what a ticked set hold writes as its reason: your choice, CHG-1 - match_albums reads it back)
+# (what a ticked set hold wrote as its reason before ARCHITECTURE_V2 1b: your choice, CHG-1 -
+# match_albums reads it back from older jobs)
 HELD_FILED = "filed because you asked"
 
 
 def _set_hold(prop) -> bool:
-    """DSC-12a / DSC-14b / DSC-16: a held proposal of a box or one of its discs - its reason one of
-    SET_HOLD_CODES, or an exact match held - whose row is written as the release when ticked."""
-    if not getattr(prop, "held", ""):
-        return False
-    prov = str(getattr(prop, "provider", "") or "")
-    return bool(set(getattr(prop, "reason_codes", None) or ()) & set(SET_HOLD_CODES)) or (
-        tier_of(prop) == "exact" and prov.startswith(("musicbrainz", "discogs")))
+    """DSC-14b / DSC-16: a box whose discs are not all proven by your copy (reason
+    disc_not_proven) - written as the release, the closest, without a tick (ARCHITECTURE_V2 1b:
+    no hold for tags), its disc n of N from the set's folders included, marked Partial, and never
+    filed on it. Before 1b such a proposal was held for your tick (Proposal.held)."""
+    return getattr(prop, "status", "") == "identified" and \
+        "disc_not_proven" in (getattr(prop, "reason_codes", None) or ())
+
+
+# OUT-2 / OUT-3: the reason codes of an album left Unresolved only because MusicBrainz or Discogs
+# was busy or did not answer (no verdict on it)
+BUSY_CODES = frozenset({"musicbrainz_unavailable", "discogs_unavailable", "rate_limited"})
+
+
+def _busy(prop) -> bool:
+    """OUT-3: PROP is Unresolved only because a database was busy - looked up again by itself
+    (the watcher's provider_error schedule, the app's own retry); ARCHITECTURE_V2 1b: no tick waits
+    for it - what is known is written (the Unresolved mark on files that carry no TagMender mark
+    yet), a mark an earlier run left stays as it is, and it is never moved aside."""
+    return getattr(prop, "status", "") == "unresolved" and \
+        bool(set(getattr(prop, "reason_codes", None) or ()) & BUSY_CODES)
 
 
 def held(entry: dict) -> bool:
@@ -2779,13 +2793,11 @@ class Planner:
                 entry = self._album(prop)
             finally:
                 self._in_place_note = None
-            if dup.attention:                    # (DSC-12: for your decision)
+            if dup.attention:                    # (DSC-12: listed afterwards for your decision)
                 entry["attention"] = list(entry.get("attention") or []) + [dup.attention]
                 entry["attention_decide"] = True
-                if entry.get("status") == "ready" and has_work(entry):
-                    # (held, WEB-1: applied only once you tick it - never by the watcher or an
-                    # unattended run; the report lists it for your decision)
-                    entry["held"] = f"{dup.attention}: tick it to tag it where it is"
+                # (ARCHITECTURE_V2 1b, 2026-12-06: tagged where it is without a tick - only the move
+                # waits; the report lists the second copy afterwards, never a stop)
             return entry
 
     # (the placement state a trial planner starts from, copied: _would_file)
@@ -2950,12 +2962,10 @@ class Planner:
             conf = max(conf, _threshold(p, "replace_min_confidence"))
         set_hold = ""
         if identified and _set_hold(prop):
-            code = next((c for c in getattr(prop, "reason_codes", None) or () if c in SET_HOLD_CODES), "")
-            set_hold = f"{HELD_FILED}: " + (f"{code}: {reasons.CODES.get(code, '')}" if code else "held")
-            # (a held box or disc - DSC-12a, DSC-14b, DSC-16 - is applied only when you tick it: its row
-            # is what ticking writes, its disc n of N from the set's folders included, never the old
-            # "1 of 1" kept for a confidence held below the threshold on purpose. Not WEB-1's held web
-            # album: ticked, it still only fills what your tags lack)
+            set_hold = reasons.encode(str(prop.reason or ""), ["disc_not_proven"])
+            # (DSC-14b / DSC-16, ARCHITECTURE_V2 1b: the box is written as the release without a tick,
+            # its disc n of N from the set's folders included, never the old "1 of 1" kept for a
+            # confidence below the threshold; marked Partial, tagged where it is, never filed on it)
             conf = max(conf, _threshold(p, "replace_min_confidence"))
         tag_conf = conf                    # (the custom tags' gate: the score, or TAG-3's raise)
         organize_ok = identified and not partial and conf >= _threshold(p, "organize_min_confidence")
@@ -2984,6 +2994,11 @@ class Planner:
             entry["split_with"] = list(vsplit.get("others") or [])
         if not identified:
             ua = "move" if getattr(prop, "quality_move", False) else p["unresolved"]["action"]
+            if ua == "leave":
+                ua = "mark"                 # (ARCHITECTURE_V2 1b: no album is left unwritten for a tick)
+            if ua == "move" and _busy(prop):
+                ua = "mark"                 # (OUT-3: a busy database is no verdict: never moved aside)
+                entry["notes"].append("a database did not answer: marked where it is, looked up again later")
             entry["status"] = "unresolved"
             entry["label"] = "Unresolved"
             if ua == "move" and self.file_anyway is not True and self.asked_to_file(prop, partial=True):
@@ -2992,7 +3007,7 @@ class Planner:
                 entry["notes"].append("you asked for it to be filed, but no release could be had for it: "
                                       "marked where it is, not moved to the unresolved folder")
                 ua = "mark"
-            if (ua == "leave" or op == "copy") and not (getattr(prop, "restore", None) and op != "copy"):
+            if op == "copy" and not (getattr(prop, "restore", None) and op != "copy"):
                 for f in kept:
                     entry["files"].append({"src": str(f), "dst": str(f), "op": "none", "changes": {}, "diff": [],
                                            "fingerprint": _fp(f)})
@@ -3013,6 +3028,17 @@ class Planner:
                 entry["status"] = "skipped"
                 entry["label"] = "Skipped"
                 return entry
+        elif op in ("copy", "move") and set_hold and not self.asked_to_file(prop, partial=True):
+            # DSC-14b / DSC-16 (ARCHITECTURE_V2 1b): a box not every disc of which your copy proves is
+            # tagged as the release where it is - filing waits for proof (or for your ask)
+            entry["notes"].append("not every disc of the set is proven by your copy: "
+                                  + ("not copied" if op == "copy" else "tagged in place, not moved"))
+            entry["set_kept"] = {"sibling": "", "total": _set_total(prop)}
+            if op == "copy":
+                entry["status"] = "skipped"
+                entry["label"] = "Skipped"
+                return entry
+            op = "in_place"
         elif op in ("copy", "move") and not self.asked_to_file(prop, partial=True) and \
                 (self.__dict__.get("_set_kept") or {}).get(id(prop)):
             # SET-0, the plan-wide check (_sets_split): filed, this album would be split from the
@@ -3384,12 +3410,16 @@ class Planner:
                 if not before.get("tagmender_reason"):
                     target.setdefault("tagmender_reason", [])
             if identified and set_hold and target.get("tagmender"):
-                # (a held box or disc is written only when you tick it: said so - your choice, which a
-                # later run keeps as it keeps a release you chose (CHG-1), never proof of the copy)
+                # (ARCHITECTURE_V2 1b: a box not every disc of which is proven, written without a tick -
+                # Partial with its reason, so a later run, the watcher and `tagmender unresolved` try it
+                # again; never proof of the copy)
+                target["tagmender"] = ["Partial"]
                 target["tagmender_reason"] = [set_hold]
-            if not identified and p["unresolved"]["action"] in ("mark", "move"):
+            if not identified and p["unresolved"]["action"] in ("leave", "mark", "move"):
                 target = {"tagmender": ["Unresolved"], "tagmender_reason": [entry["identification"]["reason"]]}
-            removals = ["tagmender_reason"] if identified and not (partial or album_only or guessed) and \
+                if _busy(prop) and before.get("tagmender"):
+                    target = {}             # (OUT-3: an earlier run's mark stays while a database is busy)
+            removals = ["tagmender_reason"] if identified and not (partial or album_only or guessed or set_hold) and \
                 before.get("tagmender_reason") and \
                 str((before.get("tagmender") or [""])[0]).lower() in ("unresolved", "partial") else []
             if identified and not (partial or album_only or guessed or unproven) and before.get("discogs_pressing"):

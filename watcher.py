@@ -26,9 +26,9 @@ An album is processed when:
     pass until it is filed.
 
 An interrupted job found at start is recovered first. An `unattended` profile applies an
-album when every part of it is Ready - a Partial or album-known album too, marked Partial, unless
-the profile's Unresolved is "leave", which holds it; one held or unresolved is planned and waits,
-as every album of a profile that is not `unattended` does: the plans wait in ~/.local/state/tagmender/plans/ for approval
+album when every part of it is planned - a Partial or album-known album too, marked Partial, and an
+Unresolved one marked where it is (ARCHITECTURE_V2 1b: no hold for tags; "leave" reads as "mark");
+every album of a profile that is not `unattended` is planned and waits: the plans wait in ~/.local/state/tagmender/plans/ for approval
 (`tagmender watch --approve`, or Apply on the app's Watched folders page).
 """
 from __future__ import annotations
@@ -986,11 +986,12 @@ class Watcher:
                 for w in x.get("attention") or ():
                     self.log.info("%s: %s (DSC-12)", x.get("source_dir"), w)
             res = None
-            # "File albums without asking" files what it identified - a Partial or album-known album
-            # too, marked Partial, unless the profile's Unresolved is "leave" (then it is held and
-            # waits for your approval); an Unresolved album waits
-            # (DSC-12: another copy of an album you have, kept where it is, is yours to decide)
-            sure = all(x["status"] == "ready" and not x.get("attention_decide")
+            # "File albums without asking" applies what it planned - a Partial or album-known album
+            # too, marked Partial, and an Unresolved one marked where it is (ARCHITECTURE_V2 1b: every
+            # record is tagged without a tick; only filing waits: an Unresolved album its profile
+            # would move aside waits for your approval). DSC-12: another copy of an album you have is
+            # tagged where it is and listed for your decision afterwards. A conflict or a failure waits.
+            sure = all(x["status"] == "ready" or (x["status"] == "unresolved" and not planmod._moves_a_file(x))
                        for x in plan["albums"] if planmod.has_work(x))
             has_work = any(planmod.has_work(x) for x in plan["albums"])    # (none: no job to record)
             # (only a proven release: an album-known result never takes the place of a filed one)

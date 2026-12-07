@@ -1258,7 +1258,7 @@ SETTINGS = [
               "left untouched.")),
     # Albums nothing identified
     S("unresolved.action", N_("Albums nothing identified"), "popup", "unres", attr="unres",
-      choices=tuple((k, UNRESOLVED_WORDS[k]) for k in pf.UNRESOLVED_ACTIONS), enable=_not_on_copy,
+      choices=tuple((k, UNRESOLVED_WORDS[k]) for k in pf.UNRESOLVED_CHOICES), enable=_not_on_copy,
       foot=N_("Mark Unresolved: TAGMENDER=Unresolved is written, and the album is listed under Needs "
               "attention and tried again later. Move aside: moved to the folder below.")),
     S("unresolved.move_to", N_("Move to"), "folder", "unres", personal=True,

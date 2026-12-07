@@ -70,6 +70,9 @@ RETIRED_WEB_ENGINES = ("searxng",)
 TRADITIONS = ("popular", "western_classical", "indian_classical", "folk")
 COMPAT = ("linux", "windows")
 UNRESOLVED_ACTIONS = ("leave", "mark", "move")
+# (ARCHITECTURE_V2 1b, 2026-12-06: every record is tagged without a tick - "leave", which held an
+# album's tags for your tick, is read as "mark"; still accepted in a profile written before)
+UNRESOLVED_CHOICES = ("mark", "move")
 LOSSY = ("mp3", "opus", "ogg", "oga", "m4a", "aac", "wma", "mpc")
 LOSSLESS = ("flac", "wav", "aiff", "aif", "wv", "ape", "alac", "dsf", "dff")
 # "formats" may also name a kind, decided by the codec: an .m4a holds AAC (lossy) or ALAC
@@ -1424,6 +1427,10 @@ def _from_dict(data: dict, *, check=True, sv=None) -> Profile:
     base = _picard_defaults(DEFAULTS) if data.get("follow_tagger_settings",
                                                   DEFAULTS["follow_tagger_settings"]) else DEFAULTS
     full = _merge(base, data)
+    ur = full.get("unresolved")
+    if isinstance(ur, dict) and ur.get("action") == "leave":
+        # (1b: no hold for tags - an album nothing proves is marked where it is, never held unwritten)
+        full["unresolved"] = dict(ur, action="mark")
     if check:
         problems = validate(full)
         if problems:

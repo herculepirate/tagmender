@@ -1070,9 +1070,6 @@ class Overview(QWidget):
     def apply_selected(self, chosen=None):
         """Apply only the selected albums: the others are left out of this Apply (not of the list)."""
         chosen = [a for a in (self.selected_albums() if chosen is None else chosen) if can_apply(a)]
-        if len(chosen) > 1:                                 # (OUT-3: one a busy database held: only by its own
-            from .common import busy_held                   # tick, or chosen alone)
-            chosen = [a for a in chosen if a.get(PlanModel.BUSY_OK) or not busy_held(a)]
         if not chosen:
             return
         ids = {id(a) for a in chosen}

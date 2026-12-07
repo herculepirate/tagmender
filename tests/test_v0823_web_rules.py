@@ -1,5 +1,6 @@
-# Tests for WEB-1 (the web is searched also with Unresolved "leave"; what it finds is held:
-# shown, unticked, applied only when ticked, never by a watched folder) and GNU-1 (gnudb's
+# Tests for WEB-1 (the web is searched also with Unresolved "leave"; since ARCHITECTURE_V2 1b,
+# 2026-12-06, "leave" is read as "mark" and what the web finds is written without a tick, like any
+# Partial album - holds are for filing only) and GNU-1 (gnudb's
 # exact match for a one-disc album's table of contents is a web album: Partial tags only).
 # Rule IDs: docs/MATCHING_RULES.md. Mocked answers, generated audio only.
 import os as _os, tempfile as _tempfile  # noqa: E402
@@ -129,18 +130,17 @@ class WEB1_LeaveStillSearchesTheWeb(Base):
                           providers={"web": {"enabled": True, "shops": False, "gnudb": False}})
         return eng, eng.identify(eng.albums_in(d)[0])
 
-    def test_leave_holds_what_the_web_finds(self):
+    # (ARCHITECTURE_V2 1b, 2026-12-06: no hold for tags - "leave" is read as "mark", so what the
+    # web establishes is planned, ticked and applied as under "mark"; these tests assert that)
+    def test_leave_writes_what_the_web_finds_without_a_hold(self):
         eng, p = self.found(LEAVE)
         self.assertEqual((p.status, p.tier, p.provider), ("identified", "partial", "web:Deezer"))
-        self.assertIn("leave", p.held)
+        self.assertEqual(p.held, "")
         a = pl.build([p], eng.profile)["albums"][0]
         self.assertEqual(a["status"], "ready")
-        self.assertTrue(pl.held(a))
-        self.assertEqual(a["notes"][0], p.held)
-        self.assertIn("[HELD]", pl.preview(dict(pl.build([p], eng.profile), albums=[a])))
-        # ticked: no longer held
-        a["held_ok"] = True
         self.assertFalse(pl.held(a))
+        self.assertNotIn("held", a)
+        self.assertNotIn("[HELD]", pl.preview(dict(pl.build([p], eng.profile), albums=[a])))
 
     def test_mark_applies_it_as_before(self):
         eng, p = self.found(MARK)
@@ -155,27 +155,26 @@ class WEB1_LeaveStillSearchesTheWeb(Base):
         eng = self.engine(http, unresolved=LEAVE,
                           providers={"web": {"enabled": True, "shops": False, "gnudb": False}})
         eng._disc_alone = True             # (as _per_disc and _version_alone set it)
-        self.assertEqual(eng.identify(eng.albums_in(d)[0]).status, "unresolved")
+        p = eng.identify(eng.albums_in(d)[0])
+        self.assertFalse(p.held)
 
     def test_allow_partial_off_still_writes_nothing(self):
         _eng, p = self.found(dict(LEAVE, allow_partial=False))
         self.assertEqual(p.status, "unresolved")
 
-    def test_a_held_album_is_never_applied_unticked(self):
+    def test_it_is_applied_unticked(self):
         eng, p = self.found(LEAVE)
         a = pl.build([p], eng.profile)["albums"][0]
-        ex = executor.Executor.__new__(executor.Executor)
-        status, label, detail = ex.album(0, a)
-        self.assertEqual((status, label), ("skipped", "Held"))
-        self.assertIn("leave", detail)
+        self.assertFalse(pl.held(a))
+        self.assertTrue(pl.has_work(a))
 
-    def test_the_watcher_keeps_it_unresolved(self):
+    def test_the_watcher_records_it_partial(self):
         eng, p = self.found(LEAVE)
         a = pl.build([p], eng.profile)["albums"][0]
         w = watcher.Watcher.__new__(watcher.Watcher)
-        self.assertEqual(w._status_of(a, p, "skipped", eng.profile), "unresolved")
+        self.assertEqual(w._status_of(a, p, "done", eng.profile), "partial")
 
-    def test_ticking_it_in_the_preview_applies_it(self):
+    def test_its_row_in_the_preview_is_ticked(self):
         from PySide6.QtWidgets import QApplication
         from gui.models import PlanModel
         _app = QApplication.instance() or QApplication([])
@@ -183,13 +182,11 @@ class WEB1_LeaveStillSearchesTheWeb(Base):
         a = pl.build([p], eng.profile)["albums"][0]
         m = PlanModel()
         m.set_plan({"albums": [a]})
+        self.assertFalse(PlanModel.left_out(a))
+        m.set_left_out([a], True)                  # (unticked by you: left out, as any album)
         self.assertTrue(PlanModel.left_out(a))
         m.set_left_out([a], False)
         self.assertFalse(PlanModel.left_out(a))
-        self.assertFalse(pl.held(a))
-        m.set_left_out([a], True)
-        self.assertTrue(PlanModel.left_out(a))
-        self.assertTrue(pl.held(a))
 
 
 def mc_album(lens, **kw):

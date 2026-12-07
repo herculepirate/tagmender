@@ -306,19 +306,21 @@ class Partial(Base):
         self.assertFalse(any("/ws/2/release" in u for _h, u in http.calls))
         self.assertTrue(pf.default()["unresolved"]["allow_partial"])            # on by default
 
-    def test_unresolved_action_leave_holds_the_partial_tags(self):
-        # LVE-1 (2026-11-19; they were computed and thrown away before): with "leave", the album's
-        # own facts are planned but held - shown, unticked, written only when you tick it
+    def test_unresolved_action_leave_writes_the_partial_tags_without_a_tick(self):
+        # LVE-1 retired (ARCHITECTURE_V2 1b, 2026-12-06: every record is tagged without a tick, holds
+        # are for filing only): "leave" is read as "mark" - the album's own facts are planned and
+        # applied like any Partial album, not held for a tick
         http = FakeHttp(mb=[mb_release("mb-a")])
         d = self.album()
         eng = self.engine(http, unresolved={"action": "leave", "move_to": ""})
+        self.assertEqual(eng.profile["unresolved"]["action"], "mark")
         with mock.patch.object(ma, "process", return_value=review(MB_BEST)):
             plan = eng.plan(d)
         a = plan["albums"][0]
         self.assertEqual(a["identification"]["tier"], "partial")
-        self.assertIn("leave", a["held"])
-        self.assertTrue(pl.held(a))                                 # (not applied unless ticked)
-        self.assertTrue(any(f["changes"] for f in a["files"]))    # (what ticking it writes, shown)
+        self.assertFalse(a.get("held"))
+        self.assertFalse(pl.held(a))                                # (applied, no tick asked)
+        self.assertTrue(any(f["changes"] for f in a["files"]))    # (what it writes)
 
     def test_an_error_is_retried_not_partial(self):
         http = FakeHttp(mb=[mb_release("mb-a")])

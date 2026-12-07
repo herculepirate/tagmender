@@ -4005,19 +4005,21 @@ class Engine:
             said, loose = self._box_discs_said(fits[0], order, per, parts)
             how = f"the folder's name names it; {said}"
             if prop.status == "identified" and (loose or not self._sure(prop)):
-                # DSC-14b / DSC-16: auto only when every disc is proven by your copy - its disc ID on
+                # DSC-14b / DSC-16: proven only when every disc is proven by your copy - its disc ID on
                 # the box at its place, or the box's own codes in its files; a rider (its disc ID on
-                # other releases only) or a disc only lengths fit: the album held, each disc named
+                # other releases only) or a disc only lengths fit: the closest, each disc named -
+                # tagged without a tick, marked Partial, never filed on it (ARCHITECTURE_V2 1b)
                 box = getattr(self, "_disc_id_titles", {}).get(fits[0]) or fits[0]
                 why = "; ".join(f"'{d.name}' (disc {i}): {text}" for i, d, text in loose) or \
                     f"the match is not sure ({float(prop.confidence or 0):.1f})"
-                held = (f"One album of '{box}' ({n} discs), but not every disc is proven by your copy: {why}. "
-                        f"Ticked, each folder is written as its disc of '{box}' ({names}).")
+                said = (f"One album of '{box}' ({n} discs), but not every disc is proven by your copy: {why}. "
+                        f"Each folder is written as its disc of '{box}' ({names}), tagged where it is.")
                 thr = planmod._threshold(self.profile, "auto_min_confidence")
                 prop.confidence = min(float(prop.confidence or 0), max(0.0, float(thr) - 0.1))
-                prop.held = held
+                prop.guessed_pick = True
+                prop.notes = list(prop.notes or []) + [said]
                 prop.reason_codes = ["disc_not_proven"]
-                prop.reason = reasons.encode(held, ["disc_not_proven"])
+                prop.reason = reasons.encode(said, ["disc_not_proven"])
         else:
             how = (f"its {n} disc IDs all on MusicBrainz release {fits[0]}" if len(fits) == 1 else
                    f"its {n} disc IDs all on {len(fits)} pressings of one set")
@@ -4560,8 +4562,8 @@ class Engine:
             # DSC-16: the folder named as the release, every folder one of its discs, some discs
             # proven by their copy and the others fitted by lengths only (Joy Division - 1977-1980 -
             # 1991: "Unknown Pleasures" ripped from another pressing, its disc ID on POCD-1879;
-            # "Still" its disc ID on none): one album of it, held - proposed, never written unticked;
-            # never each folder planned alone as a box disc of its own
+            # "Still" its disc ID on none): one album of it, the closest - written without a tick and
+            # never filed on it (ARCHITECTURE_V2 1b); never each folder planned alone as a box disc of its own
             def said(d):
                 # (its rip log's exact disc ID on another release only: your disc is that pressing's,
                 # against this release - said, with what ticking writes)
@@ -4570,17 +4572,19 @@ class Engine:
                 if rels and str(key[1]) not in rels:
                     names = getattr(self, "_disc_id_titles", {})
                     them = ", ".join(f"{names.get(r) or r} ({r})" if names.get(r) else r for r in sorted(rels)[:2])
-                    return (f"its disc ID is on another pressing, {them}, not on this release - ticking writes "
-                            f"it as disc {mapping[d]} of this release although its disc ID is that pressing's")
+                    return (f"its disc ID is on another pressing, {them}, not on this release - it is written "
+                            f"as disc {mapping[d]} of this release although its disc ID is that pressing's")
                 return unproven.get(d) or "not proven by its copy"
             why = "; ".join(f"'{d.name}' (disc {mapping[d]}): {said(d)}"
                             for d in sorted(set(mapping) - set(proven), key=lambda d: mapping[d]))
+            # (ARCHITECTURE_V2 1b: the closest, tagged without a tick, marked Partial, never filed on it)
             note = (f"One album of '{c.get('title') or rid}' ({len(mapping)} discs), but not every disc is proven "
-                    f"by your copy: {why}. Tick to tag the folder as this release.")
+                    f"by your copy: {why}. The folder is tagged as this release where it is.")
             thr = planmod._threshold(self.profile, "auto_min_confidence")
             prop.confidence = min(max(float(prop.confidence or 0), float(claimer.confidence or 0)),
                                   max(0.0, float(thr) - 0.1))
-            prop.held = note
+            prop.guessed_pick = True
+            prop.notes = list(prop.notes or []) + [note]
             prop.reason_codes = ["disc_not_proven"]
             prop.reason = reasons.encode(note, ["disc_not_proven"])
             self.log.info("%s: %s", folder, note)
@@ -5225,10 +5229,6 @@ class Engine:
                         p.notes = list(p.notes or []) + [
                             f"the release's tracks did not line up with your files ({exc}); the album's "
                             "own facts are written, not the release's (FBK-3)"]
-                        if ur.get("action") == "leave":       # (LVE-1)
-                            p.held = ("held: the album is established, its release's tracks do not line up; "
-                                      "Unresolved is set to \"leave\" in this profile: nothing is written "
-                                      "unless you tick it and apply")
                         if (out or {}).get("own_disproved"):
                             p.restore = self._withdraw_own(p.files, out, title=True, errors=errors)
                         return p
@@ -5299,19 +5299,13 @@ class Engine:
             p = self._single(Path(files[0]), base)
             if p:
                 return p
-        # (unresolved.action "leave" writes nothing on an album whose release is not proven
-        # unless you tick it: WEB-1 below)
+        # (WEB-1 / LVE-1 retired, ARCHITECTURE_V2 1b: unresolved.action "leave" is read as "mark"
+        # (profiles._from_dict) - what the databases or the web establish is written without a tick)
         ur = self.profile["unresolved"]
-        partial_ok = ur.get("allow_partial", True) and ur.get("action") != "leave" and \
+        partial_ok = ur.get("allow_partial", True) and \
             self._accepts("partial")                     # (OUT-1: also while a database did not answer)
-        # WEB-1: with unresolved.action "leave" the web is still searched; what it establishes
-        # is planned but held - shown in the preview, unticked, never applied unless you tick
-        # it (a watched folder never applies it). Never for one disc or version of a set (a
-        # held part must not let the set's other parts be filed)
-        hold = (not partial_ok and ur.get("action") == "leave" and ur.get("allow_partial", True)
-                and not _provider_failed(errors) and self._accepts("partial") and not alone)
         disc_partial = alone and partial_ok and getattr(self, "_disc_partial_ok", False)    # (FBK-9)
-        if (partial_ok or hold) and (not alone or disc_partial) and out and out.get("status") in PARTIAL_FROM \
+        if partial_ok and (not alone or disc_partial) and out and out.get("status") in PARTIAL_FROM \
                 and out.get("best"):
             # the album is established though its release is not: what every pressing shares
             # (never while MusicBrainz or Discogs failed: the album is retried, it may be matched
@@ -5325,28 +5319,17 @@ class Engine:
             except Exception as exc:                      # never more than the fallback it is
                 self.log.warning("partial tags for %s failed: %s", g.folder, exc)
                 p = None
-            if p and partial_ok:
+            if p:
                 if (out or {}).get("own_disproved"):
                     # (Partial on files that name TagMender's withdrawn pick: its writes go, not kept)
                     p.restore = self._withdraw_own(p.files, out, title=True, errors=errors)
                 return p
-            if p:
-                # LVE-1: "leave" in this profile - the album's own facts are planned but held: shown,
-                # unticked, written only when you tick it (never by the watcher); the web, which would
-                # only rival that album, is not asked
-                p.held = ("held: the album is established on " + (p.provider or "the databases") +
-                          ", its release not proven; Unresolved is set to \"leave\" in this profile: "
-                          "nothing is written unless you tick it and apply")
-                return p
         # the album on the web only (MusicBrainz and Discogs established nothing): Partial. (A
         # web-only EP holding a track and its remix is matched here, before the folder is
         # called two versions mixed, below)
-        if (partial_ok or hold) and self.web_partial_on() and album["tracks"]:
+        if partial_ok and self.web_partial_on() and album["tracks"]:
             p = self._web(out, album, files, base, by_lengths=alone)
             if p:
-                if hold:
-                    p.held = (f"held: found on {p.provider.split(':', 1)[-1]}, but Unresolved is set to "
-                              f"\"leave\" in this profile: nothing is written unless you tick it and apply")
                 return p
         if noted:
             # DSC-20: nothing the databases or the web gave is usable for the set its own notes list
@@ -5389,15 +5372,10 @@ class Engine:
         live = self._live_show(out, files, base, errors) if partial_ok and not alone and not names else None
         if live:
             return live
-        leave = ur.get("action") == "leave" and ur.get("allow_partial", True) and not _provider_failed(errors) \
-            and self._accepts("partial")
-        if (partial_ok or leave) and not alone and not names and len(files) > 1:
+        if partial_ok and not alone and not names and len(files) > 1:
             # FBK-4: no release and no album established: each file's recording, by its fingerprint
             rp = self._recordings(files, base, errors)
             if rp:
-                if not partial_ok:                        # (LVE-1: held, as any fallback under "leave")
-                    rp.held = ("held: recordings identified by fingerprint, no album; Unresolved is set to "
-                               "\"leave\" in this profile: nothing is written unless you tick it and apply")
                 return rp
         prop = self._unresolved(out, files, base, errors)
         if (out or {}).get("own_disproved"):
@@ -8826,9 +8804,6 @@ class Engine:
                 p.notes = list(p.notes or []) + [
                     f"its parts carry the years {years[0]} to {years[-1]}: each keeps its own date tag; "
                     f"filed, the set's folder is named by {years[0]} (DSC-20)"]
-        if ur.get("action") == "leave":                  # (LVE-1: planned, held until you tick it)
-            p.held = ("held: a set its own notes list, no release fits; Unresolved is set to \"leave\" in this "
-                      "profile: nothing is written unless you tick it and apply")
         self.log.info("%s: %s", g.folder, words)
         return p
 

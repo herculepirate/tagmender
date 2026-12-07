@@ -344,16 +344,19 @@ class DSC12KeptApart(Base):
         self.assertEqual(a["attention"], [f"another copy of an album you have (disc 1 already filed in '{album.name}')"])
         self.assertTrue(a.get("attention_decide"))
         self.assertTrue(any("MOV-4, DSC-12" in n for n in a["notes"]), a["notes"])
-        self.assertTrue(pl.held(a))                      # (applied only once you tick it)
+        # (ARCHITECTURE_V2 1b: tagged where it is without a tick, listed for your decision - never held)
+        self.assertFalse(pl.held(a))
         res = executor.Executor(plan).run()
-        self.assertEqual([r["status"] for r in res["albums"]], ["skipped"])
+        self.assertEqual([r["status"] for r in res["albums"]], ["done"])
         self.assertEqual(sorted(p.name for p in album.rglob("*.flac")), ["101.A.flac", "102.B.flac", "103.C.flac"])
         self.assertEqual(len(list(full.rglob("*.flac"))), 6)
         # (the report lists it for your decision, as the app does)
         import report
-        for got in (report.rows_of(a), report.rows_of(a, res["albums"][0], applied=True)):
-            self.assertEqual([r["section"] for r in got], ["decide"], got)
-            self.assertIn("another copy of an album you have", got[0]["issue"])
+        self.assertEqual([r["section"] for r in report.rows_of(a)], ["decide"])
+        # (1b: applied, it is listed as done and still for your decision)
+        got = report.rows_of(a, res["albums"][0], applied=True)
+        self.assertEqual([r["section"] for r in got], ["decide", "done"], got)
+        self.assertIn("another copy of an album you have", got[0]["issue"])
 
     def test_DSC12_discs_two_and_three_where_disc_two_is_filed_are_kept_apart_whole(self):
         # (a renamed album found by its IDs: discs 2 and 3 of 3 arriving where discs 1 and 2 are
@@ -420,7 +423,7 @@ class DSC12Review(Base):
         [a] = plan["albums"]
         self.assertNotIn("joins", a)
         self.assertTrue(all(fe["dst"] == fe["src"] for fe in a["files"]), pl.preview(plan))
-        self.assertTrue(a.get("attention_decide") and pl.held(a), a)
+        self.assertTrue(a.get("attention_decide") and not pl.held(a), a)      # (ARCHITECTURE_V2 1b: tagged where it is without a tick, listed for your decision - never held)
         self.assertIn("holds other audio where disc 2 would go", a["attention"][0])
         executor.Executor(plan).run()
         self.assertEqual(len(list((mine / "Disc 02").glob("*.flac"))), 3)
@@ -449,7 +452,8 @@ class DSC12Review(Base):
         [a] = plan["albums"]
         self.assertNotIn("joins", a)
         self.assertTrue(all(fe["dst"] == fe["src"] for fe in a["files"]), pl.preview(plan))
-        self.assertTrue(pl.held(a), a)
+        self.assertFalse(pl.held(a), a)          # (ARCHITECTURE_V2 1b: tagged where it is without a tick, listed for your decision - never held)
+        self.assertTrue(a.get("attention_decide"), a)
         executor.Executor(plan).run()
         self.assertEqual(len(list(folder.glob("*.flac"))), 3)
         self.assertFalse([p for p in folder.parent.rglob("*~*")])
@@ -477,7 +481,7 @@ class DSC12Review(Base):
         self.assertNotIn("joins", a)
         self.assertTrue(all(fe["dst"] == fe["src"] for fe in a["files"]), pl.preview(plan))
         self.assertIn("holds music of another release or pressing", a["attention"][0])
-        self.assertTrue(pl.held(a))
+        self.assertFalse(pl.held(a))             # (ARCHITECTURE_V2 1b: tagged where it is without a tick, listed for your decision - never held)
 
     def test_DSC12_a_shared_id_beside_a_conflicting_one_is_another_pressing(self):
         # (the filed disc 1: MusicBrainz "other" + Discogs 55; disc 2: MusicBrainz "rel" + Discogs 55)
@@ -652,7 +656,9 @@ class DSC12Watched(Base):
         self.assertEqual(len(list(two.glob("*.flac"))), 3, "the undone join was done again by the watcher")
         self.assertEqual(len(list(album.rglob("*.flac"))), 3)
 
-    def test_DSC12_a_copy_for_your_decision_waits_for_your_approval(self):
+    def test_DSC12_a_copy_for_your_decision_is_tagged_in_place_and_listed(self):
+        # (ARCHITECTURE_V2 1b, 2026-12-06: no hold for tags - the second copy is tagged where it is
+        # without waiting for your approval; only the move waits; its row lists it for your decision)
         w, patched, logs = self.watch()
         self.disc(self.inbox / "Double CD1", 1)
         self.age()
@@ -665,15 +671,13 @@ class DSC12Watched(Base):
             self.age()
             jobs = len(executor.jobs(50))
             done = w.tick()
-        # (held for you, WEB-1's way: a plan waiting for your approval, never applied unattended)
         import watcher
-        self.assertIn(done.get(str(full)), ("planned", "unresolved"), (done, logs))
+        self.assertNotIn(done.get(str(full)), ("planned",), (done, logs))
         waiting = [watcher.planmod.load(p) for p in watcher.plans_dir().glob("*.json")]
-        self.assertTrue(any(x.get("attention_decide") and x["source_dir"] == str(full)
-                            for p in waiting for x in p["albums"]), waiting)
-        self.assertEqual(len(executor.jobs(50)), jobs, "applied without asking")
+        self.assertFalse(any(x["source_dir"] == str(full) for p in waiting for x in p["albums"]), waiting)
+        self.assertEqual(len(executor.jobs(50)), jobs + 1, "not applied")
         self.assertEqual(len(list(album.rglob("*.flac"))), 3)
-        self.assertEqual(len(list(full.rglob("*.flac"))), 6)
+        self.assertEqual(len(list(full.rglob("*.flac"))), 6)            # (tagged where it is, not moved)
         self.assertTrue(any("another copy of an album you have" in m for m in logs), logs)
 
     def test_DSC12_a_lone_disc_waits_a_day_then_is_filed(self):
@@ -770,7 +774,7 @@ class DSC12Layers(LayerBase):
         [a] = plan["albums"]
         self.assertNotIn("joins", a)
         self.assertTrue(all(fe["dst"] == fe["src"] for fe in a["files"]), pl.preview(plan))
-        self.assertTrue(pl.held(a))
+        self.assertFalse(pl.held(a))             # (ARCHITECTURE_V2 1b: tagged where it is without a tick, listed for your decision - never held)
         executor.Executor(plan).run()
         self.assertEqual(len(list(own.glob("*.flac"))), 3)
 

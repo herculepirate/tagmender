@@ -230,7 +230,9 @@ class OWN_Withdrawn(te.Base):
         self.assertIsNone(ch.get("musicbrainz_albumid", "kept"))
         self.assertIsNone(ch.get("catalognumber", "kept"))
         self.assertIsNone(ch.get("media", "kept"))
-        self.assertNotIn("tagmender", ch, "Unresolved \"leave\": nothing new is written")
+        # (ARCHITECTURE_V2 1b: "leave" is read as "mark" - the album is marked where it is, never left
+        # unwritten for a tick)
+        self.assertEqual(ch.get("tagmender"), ["Unresolved"])
         self.assertEqual(ch.get("album"), ["Album I (Instrumental)"], "the title TagMender's job wrote goes back")
         self.assertEqual(a["files"][0]["dst"], a["files"][0]["src"], "a held album is never renamed or moved")
 

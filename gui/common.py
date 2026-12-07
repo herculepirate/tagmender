@@ -56,7 +56,7 @@ def notify(win, setting, title, body="") -> bool:
 
 
 # OUT-3: the reason codes of an album held because a database was busy or not answering
-BUSY_CODES = frozenset({"musicbrainz_unavailable", "discogs_unavailable", "rate_limited"})
+BUSY_CODES = planmod.BUSY_CODES
 _BUSY_KINDS = ("outage", "rate_limited", "invalid_response")
 _DATABASES = {"musicbrainz": "MusicBrainz", "mb": "MusicBrainz", "discogs": "Discogs"}
 

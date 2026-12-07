@@ -225,7 +225,8 @@ class FBK3_ExactPathFails(Base):
 
 
 class LVE1_LeaveHolds(Base):
-    def test_LVE1_recordings_are_held_under_leave(self):
+    def test_LVE1_recordings_are_written_under_leave_without_a_hold(self):
+        # (ARCHITECTURE_V2 1b: no hold for tags - "leave" is read as "mark", the recordings written)
         out = {"status": "nomatch", "why": ["no candidates"], "best": None, "alts": [], "margin": None}
         eng = self.engine(FakeHttp(), unresolved={"action": "leave", "move_to": ""})
 
@@ -237,7 +238,7 @@ class LVE1_LeaveHolds(Base):
                 mock.patch.object(type(eng), "_recording_of", rec_of):
             p = eng.identify(eng.albums_in(self.album())[0])
         self.assertEqual(p.tier, "recording")
-        self.assertIn("leave", p.held)
+        self.assertFalse(p.held)
 
 
 class FBK9_DiscsEachTheirAlbum(Base):

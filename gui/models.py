@@ -235,10 +235,10 @@ def busy_reason(a) -> str:
     c = closest_found(a)
     found = tr(" The closest found so far is {0} (score {1:.0f}).").format(
         candidate_words(c), float(c.get("score") or 0)) if c else ""
-    return tr("Held, not decided: {0} did not answer (busy) while this album was looked up.").format(
+    return tr("Not decided: {0} did not answer (busy) while this album was looked up.").format(
         " / ".join(busy)) + found + " " + \
-        tr("It is looked up again by itself when this look-up ends; Look Up Again asks now. Unticked, Apply "
-           "leaves it as it is.")
+        tr("It is looked up again by itself when this look-up ends; Look Up Again asks now. Apply marks it "
+           "Unresolved only if it carries no TagMender mark yet, and never moves it.")
 
 
 def unresolved_reason(a, action="") -> str:
@@ -433,8 +433,8 @@ class PlanModel(QAbstractTableModel):
         album with nothing to apply where it is but its filing offered: until you tick it (MOV-6)."""
         if offered(a):                     # (MOV-6: its tick is the ask to file it, changes or not)
             return not a.get(cls.ASKED)
-        if a.get("status") == "unresolved" and not a.get(cls.BUSY_OK) and busy_held(a):
-            return True                    # (OUT-3: no verdict - its unresolved action only if you tick it)
+        # (OUT-3 / ARCHITECTURE_V2 1b: an album a busy database left Unresolved is ticked like any
+        # other - its plan keeps an earlier mark and never moves it - and looked up again by itself)
         return bool(a.get(cls.LEAVE_OUT)) or planmod.held(a)
 
     @classmethod

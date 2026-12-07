@@ -398,3 +398,22 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    (independent review). Safe one-unit filing (step 4's last words) was superseded by WAT-2.
    Gate at 56c5219 (same settings as the 61ec039 baseline): right album 86.4 %, 0 held, 0 wrong joins,
    14 wrong moves, 3 false identifications, idempotent 99.5 % - unchanged.
+12. **Step 2, measurement (mine, 2026-12-07; RPL-1):** the replay marks a "not idempotent" result
+   whose recording lacks answers as inconclusive, never pass or fail; `tools/replay_capture.py
+   --recapture-missing` asks only what a replay missed, through TagMender's own paced client, never
+   with local MusicBrainz answers, and never records a busy or down answer (the case keeps its gap
+   and is asked again later - the first live recapture met MusicBrainz busy). Baseline replay (111
+   cases): 74 pass every variant (101 as tagged); 83 recordings stale. First alignment
+   (tools/align_run.py, the plugin's decision path driven offline on the same recorded answers, 167
+   albums, partly incomplete recordings): MusicBrainz release agree 124, disagree 7, plugin only 9,
+   neither 27; Discogs release agree 80, disagree 18, plugin only 49 (largely TagMender not writing
+   a Discogs release beside a proven MusicBrainz one - e.g. the plugin's matrix proof from scans),
+   TagMender only 2. These disagreements are step 5's work list.
+13. **The 99 % target (owner, 2026-12-07: "make sure the code is good, tested and hits our 99 %
+   tagging requirement").** Measured gap: right album 86.6 % on the generated benchmark; clean files
+   98 %; the loss is perturbed files (drift, lying tags, missing/extra tracks, vinyl, lossy), 153 of
+   176 failures left unidentified. Root causes in seven classes (the largest: the names agree, a
+   count/length gate says no and no original-release fallback exists - 1b's own rule), fixed as
+   classes on evidence, each gated on the benchmark (false identifications not above 3, wrong
+   joins 0, held 0, idempotence not below 99.5 %). The analysis puts fixes 1-7 at about 97 %; the
+   rest needs content data the offline benchmark lacks (recording / fingerprint search: steps 3, 6).

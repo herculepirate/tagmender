@@ -3638,6 +3638,22 @@ def _date_key(cand):
     return tuple(parts + [99] * (3 - len(parts)))
 
 
+def _box_discs_aside(pool):
+    """TIE-9: POOL without its box-set discs of another title (disc 11 of "Definitive Collection"
+    for "In Through the Out Door") when it holds the album's own releases too; POOL otherwise."""
+    own = [s for s in pool if not (s["cand"].get("box_disc") and
+                                   title_sim(s["cand"].get("title") or "", s["cand"].get("box_title") or "") < 0.85)]
+    return own if own and len(own) < len(pool) else pool
+
+
+def _own_release_pick(pool, aside):
+    """TIE-9: the album's one own release left when the box discs of another title are set aside."""
+    c = aside[0]["cand"]
+    return aside[0], {"original pressing": f"the album's own release ({c.get('id')}); the others tied with it are "
+                                          f"discs of box sets of other titles; nothing about your copy tells "
+                                          f"the pressings apart"}
+
+
 def earliest_entry(tied):
     """TIE-1's last tie-break (decided 2026-11-20): between pressings of one album that nothing of
     your copy, your country order, the original date or your release types tell apart, the
@@ -3647,6 +3663,10 @@ def earliest_entry(tied):
     pressings, both TE070, no longer leave the pressing unpicked. None for fewer than two, other
     albums, entries of both databases mixed, or a pressing your copy argues against."""
     pool = [s for s in tied if not s.get("clues_against")]
+    aside = _box_discs_aside(pool)                  # TIE-9: the album's own releases, a box's disc aside
+    if len(aside) == 1 and len(pool) > 1:
+        return _own_release_pick(pool, aside)
+    pool = aside
     if len(pool) < 2 or not same_album(pool):
         return None
     sources = {s["cand"].get("source") for s in pool}
@@ -3675,6 +3695,10 @@ def prefer_original(tied):
     if any(s.get("pressing_year") for s in tied):
         return None                       # the folder names an edition year: not the original
     pool = [s for s in tied if not s.get("clues_against")]
+    aside = _box_discs_aside(pool)                  # TIE-9: the album's own releases, a box's disc aside
+    if len(aside) == 1 and len(pool) > 1:
+        return _own_release_pick(pool, aside)
+    pool = aside
     if len(pool) < 2:
         return None
     on_year = [s for s in pool if not s.get("year_off")]

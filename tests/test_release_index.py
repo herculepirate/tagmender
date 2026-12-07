@@ -610,7 +610,52 @@ def loc1_dump():
     d.put("l_release_group_url", {0: 3, 1: 12, 2: 200, 3: 802, 6: 0, 7: "", 8: "Wiki"})
     d.put("release_gid_redirect", {0: R_OLD, 1: 1000})
     d.put("release_group_gid_redirect", {0: RG_OLD, 1: 200})
+    loc1_order_rows(d)
     return d
+
+
+R3, R4, RG2 = _g("b", 5), _g("b", 6), _g("d", 202)
+ISRC_ORDER = "XXA012222222"
+DISC_E, DISC_D, DISC_LOW = ("SynthDiscIdEEEEEEEEEEEEEEE5-", "SynthDiscIdDDDDDDDDDDDDDDD4-",
+                            "synthDiscIdAAAAAAAAAAAAAAA6-")
+
+
+def loc1_order_rows(d):
+    """MusicBrainz's orders (LOC-1 oracle): two more releases of another group, stored in
+    another order than MusicBrainz gives them - labels, release events, disc IDs, the releases
+    of a disc ID, the recordings of an ISRC - and an artist from a town in a country."""
+    t = "f"
+    for a, name, code in ((13, "Côte d'Ivoire", "CI"), (14, "Croatia", "HR"), (15, "[Worldwide]", "XW"),
+                          (16, "Freedonia City", None), (17, "Old Town", None)):
+        d.put("area", {0: a, 1: _g("1", a), 2: name, 3: 1, 12: t, 13: ""})
+        if code:
+            d.put("iso_3166_1", {0: a, 1: code})
+    d.put("link_type", {0: 4, 3: _g("2", 904), 6: "part of"})
+    d.put("link", {0: 13, 1: 4, 10: "f"})
+    d.put("l_area_area", {0: 1, 1: 13, 2: 10, 3: 16})       # Freedonia City is part of Freedonia
+    d.put("l_area_area", {0: 2, 1: 13, 2: 16, 3: 17})       # Old Town is part of Freedonia City
+    d.put("artist", {0: 102, 1: _g("3", 102), 2: "Towny", 3: "Towny", 11: 17, 13: "", 16: t})
+    d.put("artist_credit", {0: 52, 1: "Towny"})
+    d.put("artist_credit_name", {0: 52, 1: 0, 2: 102, 3: "Towny", 4: ""})
+    d.put("label", {0: 301, 1: _g("8", 301), 2: "Beta Music", 15: t})
+    d.put("label", {0: 302, 1: _g("8", 302), 2: "Zeta", 15: t})
+    d.put("release_group", {0: 202, 1: RG2, 2: "Order Album", 3: 52, 5: ""})
+    for rid, gid in ((1002, R3), (1003, R4)):
+        d.put("release", {0: rid, 1: gid, 2: "Order Album", 3: 52, 4: 202, 9: "", 10: "", 12: -1})
+    for rl, catno, label in ((3, None, 301), (4, "ZZ-9", 302), (5, "AB-1", 302), (6, "AB-1", 301)):
+        d.put("release_label", {0: rl, 1: 1002, 2: label, 3: catno})
+    for area in (15, 14, 13):
+        d.put("release_country", {0: 1002, 1: area, 2: 2025, 3: 2, 4: 7})
+    d.put("medium", {0: 2003, 1: 1002, 2: 1, 3: 1, 4: "", 7: 0, 8: _g("9", 2003)})
+    d.put("medium", {0: 2004, 1: 1003, 2: 1, 3: 1, 4: "", 7: 0, 8: _g("9", 2004)})
+    for cid, discid in ((701, DISC_E), (702, DISC_D), (703, DISC_LOW)):
+        d.put("cdtoc", {0: cid, 1: discid, 3: 1, 4: 20000, 5: "{150}"})
+    for mc, medium, cid in ((4, 2004, 701), (5, 2003, 703), (6, 2003, 701), (7, 2003, 702)):
+        d.put("medium_cdtoc", {0: mc, 1: medium, 2: cid})
+    for rec, name in ((5005, "Zebra Song"), (5006, "Ábaco")):
+        d.put("recording", {0: rec, 1: _g("6", rec), 2: name, 3: 52, 4: 1000, 5: "", 8: t})
+    d.put("isrc", {0: 4, 1: 5005, 2: ISRC_ORDER})
+    d.put("isrc", {0: 5, 1: 5006, 2: ISRC_ORDER})
 
 
 ZED = {"id": _g("3", 100), "name": "Zed Alpha", "sort-name": "Alpha, Zed", "disambiguation": "synthetic",
@@ -857,6 +902,38 @@ class Loc1DataTest(Loc1Case):
                 self.assertFalse(self.mb_local.has(url))
         self.assertTrue(self.mb_local.has(WS + f"release/{R1}" + DETAIL))
 
+    def test_loc1_label_info_by_catalogue_number_then_label_name(self):
+        got = self.ask(WS + f"release/{R3}?inc=labels&fmt=json")
+        self.assertEqual([(i["catalog-number"], (i["label"] or {}).get("name")) for i in got["label-info"]],
+                         [("AB-1", "Beta Music"), ("AB-1", "Zeta"), ("ZZ-9", "Zeta"), (None, "Beta Music")])
+
+    def test_loc1_release_events_by_date_then_collated_country_name(self):
+        got = self.ask(WS + f"release/{R3}?inc=labels&fmt=json")
+        self.assertEqual([e["area"]["name"] for e in got["release-events"]],
+                         ["[Worldwide]", "Côte d'Ivoire", "Croatia"])
+        self.assertEqual((got["country"], got["date"]), ("XW", "2025-02-07"))
+
+    def test_loc1_discs_by_disc_id_and_disc_id_releases_by_release(self):
+        got = self.ask(WS + f"release/{R3}?inc=discids&fmt=json")
+        self.assertEqual([d["id"] for d in got["media"][0]["discs"]], [DISC_D, DISC_E, DISC_LOW])
+        got = self.ask(WS + f"discid/{DISC_E}?toc=1+1+20000+150&cdstubs=no&fmt=json")
+        self.assertEqual([r["id"] for r in got["releases"]], [R3, R4])
+
+    def test_loc1_isrc_recordings_by_collated_title(self):
+        got = self.ask(WS + f"isrc/{ISRC_ORDER}?inc=releases&fmt=json")
+        self.assertEqual([r["title"] for r in got["recordings"]], ["Ábaco", "Zebra Song"])
+
+    def test_loc1_artist_country_through_the_areas_it_is_part_of(self):
+        got = self.ask(WS + f"release/{R3}?inc=artist-credits&fmt=json")
+        self.assertEqual(got["artist-credit"][0]["artist"]["country"], "FD")   # (Old Town < City < FD)
+        self.assertEqual(AC50[0]["artist"]["country"], "EL")                  # (its own area's code)
+
+    def test_loc1_collate_key(self):
+        words = ["Zeta", "zeta", "Ábaco", "Abaco", "[Worldwide]", "10", "9 x", "Croatia", "Côte d'Ivoire", ""]
+        self.assertEqual(sorted(words, key=self.mb_local.collate_key),
+                         ["", "[Worldwide]", "10", "9 x", "Abaco", "Ábaco", "Côte d'Ivoire", "Croatia",
+                          "zeta", "Zeta"])
+
     def test_loc1_switched_off(self):
         os.environ["TAGMENDER_NO_MB_LOCAL"] = "1"
         try:
@@ -909,7 +986,7 @@ class Loc1BuildTest(unittest.TestCase):
             for suffix in (".building", ".staging"):
                 self.assertFalse(Path(str(p) + suffix).exists(), suffix)
         conn = mb_local.open_data(self.data)
-        self.assertEqual(conn.execute("SELECT count(*) FROM release").fetchone()[0], 2)
+        self.assertEqual(conn.execute("SELECT count(*) FROM release").fetchone()[0], 4)
         conn.close()
 
     def test_loc1_missing_data_table_refused(self):

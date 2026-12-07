@@ -31,6 +31,9 @@ import mb_local  # noqa: E402
 #: Keys the recorded answers have that the local data does not reproduce and the engine does not
 #: read: the Cover Art Archive's own counts (another database).
 IGNORED = frozenset({"cover-art-archive"})
+#: Keys the local data does not reproduce that the engine (match_albums, engine, mb_tags,
+#: match_core) does not read either: left out too with --engine.
+NOT_READ = frozenset({"iso-3166-2-codes", "iso-3166-3-codes"})
 #: Lists whose order MusicBrainz does not define for the engine (compared sorted).
 UNORDERED = {"relations": lambda r: (str(r.get("type")), str((r.get("url") or {}).get("resource")))}
 
@@ -62,14 +65,14 @@ def _norm(path: str) -> str:
     return re.sub(r"\[\d+\]", "[]", path)
 
 
-def compare(local, recorded, path: str = "") -> list[tuple[str, str]]:
+def compare(local, recorded, path: str = "", ignored=IGNORED) -> list[tuple[str, str]]:
     """[(path, kind)] where LOCAL differs from RECORDED: kind "value" (another value or list
     length), "missing" (recorded has the key, local not) or "extra" (local has it, recorded
     not). IGNORED keys are left out; UNORDERED lists compared sorted. [] when they agree."""
     out: list[tuple[str, str]] = []
     if isinstance(local, dict) and isinstance(recorded, dict):
         for k in recorded.keys() | local.keys():
-            if k in IGNORED:
+            if k in ignored:
                 continue
             p = f"{path}.{k}" if path else k
             if k not in local:
@@ -80,13 +83,13 @@ def compare(local, recorded, path: str = "") -> list[tuple[str, str]]:
                 a, b = local[k], recorded[k]
                 if k in UNORDERED and isinstance(a, list) and isinstance(b, list):
                     a, b = sorted(a, key=UNORDERED[k]), sorted(b, key=UNORDERED[k])
-                out += compare(a, b, p)
+                out += compare(a, b, p, ignored)
         return out
     if isinstance(local, list) and isinstance(recorded, list):
         if len(local) != len(recorded):
             return [(path, "value")]
         for i, (a, b) in enumerate(zip(local, recorded)):
-            out += compare(a, b, f"{path}[{i}]")
+            out += compare(a, b, f"{path}[{i}]", ignored)
         return out
     return [] if local == recorded else [(path, "value")]
 
@@ -110,7 +113,7 @@ def cases(root: Path):
             yield url, body
 
 
-def run(root: Path, out=print, top_paths: int = 15, only: str = "") -> dict:
+def run(root: Path, out=print, top_paths: int = 15, only: str = "", engine: bool = False) -> dict:
     """Compare; print the table; return {shape: Counter(agree/drift/missing/...)}."""
     counts: dict = defaultdict(Counter)
     drift_paths: dict = defaultdict(Counter)
@@ -128,7 +131,7 @@ def run(root: Path, out=print, top_paths: int = 15, only: str = "") -> dict:
         if body is None:
             counts[key]["drift (MusicBrainz had none)"] += 1
             continue
-        diffs = compare(json.loads(got), body)
+        diffs = compare(json.loads(got), body, ignored=IGNORED | NOT_READ if engine else IGNORED)
         if diffs:
             counts[key]["drift"] += 1
             for p, kind in {(_norm(p), kind) for p, kind in diffs}:
@@ -151,6 +154,8 @@ def main(argv=None) -> int:
     ap.add_argument("--data", help="the data file (default: TagMender's own)")
     ap.add_argument("--paths", type=int, default=15, help="drifting fields shown per shape")
     ap.add_argument("--shape", default="", help="only the shapes holding this text")
+    ap.add_argument("--engine", action="store_true",
+                    help="leave out the fields the engine does not read (NOT_READ) as well")
     a = ap.parse_args(argv)
     if a.data:
         mb_local.DATA_PATH = a.data
@@ -160,7 +165,7 @@ def main(argv=None) -> int:
               "or TAGMENDER_NO_MB_LOCAL is set", file=sys.stderr)
         return 1
     print(f"local data: dump {info[1]}; cases: {a.cases}")
-    run(Path(a.cases).expanduser(), top_paths=a.paths, only=a.shape)
+    run(Path(a.cases).expanduser(), top_paths=a.paths, only=a.shape, engine=a.engine)
     return 0
 
 

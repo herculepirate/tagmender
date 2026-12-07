@@ -120,6 +120,7 @@ DATA_SPEC = {
     "release_unknown_country": ("release_event", (), [(0, _I), (None, None), (1, _I), (2, _I), (3, _I)]),
     "area": ("area", (), [(0, _I), (1, _G), (2, _T), (13, _T)]),
     "iso_3166_1": ("iso", (), [(0, _I), (1, _T)]),
+    "l_area_area": ("area_link", (), [(1, _I), (2, _I), (3, _I)]),     # (link, entity0: the parent, entity1)
     "release_status": ("enum", ("status",), _ENUM6),
     "release_packaging": ("enum", ("packaging",), _ENUM6),
     "medium_format": ("enum", ("format",), [(0, _I), (1, _T), (7, _G)]),
@@ -155,7 +156,7 @@ DATA_SPEC = {
 DATA_TABLES = frozenset(DATA_SPEC)
 #: Column count of each data table in schema sequence 31 (checked against the real dump).
 _EXPECTED_NCOLS.update({
-    "release_country": 5, "release_unknown_country": 4, "area": 14, "iso_3166_1": 2,
+    "release_country": 5, "release_unknown_country": 4, "area": 14, "iso_3166_1": 2, "l_area_area": 9,
     "release_packaging": 6, "label_type": 6, "artist_type": 6, "release_group_primary_type": 6,
     "release_group_secondary_type": 6, "release_group_secondary_type_join": 3, "language": 7,
     "script": 5, "label": 16, "recording": 9, "isrc": 5, "artist_credit_name": 5, "artist": 19,

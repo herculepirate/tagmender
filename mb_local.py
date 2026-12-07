@@ -32,12 +32,16 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 import urllib.parse
 import uuid
 from pathlib import Path
 
-#: Version of the data file's layout; :func:`open_data` refuses other versions.
-DATA_SCHEMA_VERSION = 1
+#: Version of the data file's layout (2: area_link, an artist's country through the areas its
+#: area is part of). :func:`open_data` refuses versions not in READABLE_VERSIONS (a version 1
+#: file is read: an artist's country is then its own area's code only).
+DATA_SCHEMA_VERSION = 2
+READABLE_VERSIONS = frozenset({"1", "2"})
 FILE_NAME = "mb_data.sqlite"
 #: A browse page with tracklists stops before this many tracks (MusicBrainz's own limit).
 BROWSE_TRACKS = 500
@@ -58,6 +62,7 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
 CREATE TABLE enum (kind TEXT, id INTEGER, name TEXT, gid BLOB, PRIMARY KEY (kind, id)) WITHOUT ROWID;
 CREATE TABLE area (id INTEGER PRIMARY KEY, gid BLOB, name TEXT, comment TEXT);
 CREATE TABLE iso (area INTEGER, code TEXT);
+CREATE TABLE area_link (link INTEGER, parent INTEGER, child INTEGER);
 CREATE TABLE release (id INTEGER PRIMARY KEY, gid BLOB, name TEXT, ac INTEGER, rg INTEGER,
     status INTEGER, packaging INTEGER, language INTEGER, script INTEGER, barcode TEXT,
     comment TEXT, quality INTEGER);
@@ -107,6 +112,7 @@ CREATE INDEX medium_cdtoc_cdtoc ON medium_cdtoc (cdtoc);
 CREATE INDEX medium_cdtoc_medium ON medium_cdtoc (medium);
 CREATE INDEX l_url_entity ON l_url (kind, entity);
 CREATE INDEX iso_area ON iso (area);
+CREATE INDEX area_link_child ON area_link (child);
 """
 
 # A date as one sortable number: year * 10000 + month * 100 + day, an unknown month or day 99
@@ -160,6 +166,38 @@ def _rdate(y, m, d):
     return _pdate(y, m, d) or None
 
 
+def collate_key(s):
+    """A sort key for S close to MusicBrainz's database collation (Unicode's, ICU root): letters
+    compared without their accents and case first, spaces before punctuation before symbols
+    before digits before letters ("[Worldwide]" before "Afghanistan", "Côte d'Ivoire" before
+    "Croatia"); then the accents; then the case, small letters first ("xcd" before "XCD")."""
+    s = unicodedata.normalize("NFKD", s or "")
+    prim, sec, ter = [], [], []
+    for ch in s:
+        if unicodedata.combining(ch):
+            if sec:
+                sec[-1] += ch
+            continue
+        cat = unicodedata.category(ch)
+        low = ch.casefold()
+        if ch.isspace() or cat in ("Zs", "Cc"):
+            cls = 0
+        elif cat[0] == "P":
+            cls = 1
+        elif cat == "Sc":
+            cls = 3
+        elif cat[0] == "S":
+            cls = 2
+        elif cat[0] == "N" and unicodedata.digit(ch, None) is not None:
+            cls, low = 4, str(unicodedata.digit(ch))
+        else:
+            cls = 5
+        prim.append((cls, low))
+        sec.append("")
+        ter.append(0 if ch == low else 1)
+    return prim, sec, ter
+
+
 # --------------------------------------------------------------------------
 # The connection (per thread), the switch and the dump's date
 # --------------------------------------------------------------------------
@@ -181,7 +219,7 @@ def open_data(path=None) -> sqlite3.Connection | None:
         row = conn.execute("SELECT value FROM meta WHERE key='data_schema_version'").fetchone()
     except sqlite3.Error:
         return None
-    if not row or row[0] != str(DATA_SCHEMA_VERSION):
+    if not row or row[0] not in READABLE_VERSIONS:
         conn.close()
         return None
     return conn
@@ -420,11 +458,9 @@ def _discid(conn, discid, params, probe):
                        (discid,)).fetchone()
     if not row:
         return None                     # (MusicBrainz would look for the TOC too: the network)
-    rels = []
-    for (rid,) in conn.execute("SELECT m.release FROM medium_cdtoc mc JOIN medium m ON m.id = mc.medium "
-                               "WHERE mc.cdtoc=? ORDER BY mc.id", (row[0],)):
-        if rid not in rels:
-            rels.append(rid)
+    # (MusicBrainz's order: by the release's internal id - 33 recorded answers of several releases)
+    rels = [r[0] for r in conn.execute("SELECT DISTINCT m.release FROM medium_cdtoc mc JOIN medium m "
+                                       "ON m.id = mc.medium WHERE mc.cdtoc=? ORDER BY m.release", (row[0],))]
     if not rels:
         return None
     if probe:
@@ -439,11 +475,14 @@ def _isrc(conn, code, params, probe):
     incs = _incs(params, frozenset({"releases"}))
     if incs is None or params or not _ISRC_RE.match(code):
         return None
-    recs = [r[0] for r in conn.execute("SELECT recording FROM isrc WHERE isrc=? ORDER BY recording", (code,))]
+    recs = conn.execute("SELECT i.recording, r.name FROM isrc i LEFT JOIN recording r ON r.id = i.recording "
+                        "WHERE i.isrc=? ORDER BY i.recording", (code,)).fetchall()
     if not recs:
         return None
     if probe:
         return True
+    # (MusicBrainz's order: by title; recordings of one title in an order it does not keep)
+    recs = [r for r, _name in sorted(recs, key=lambda x: collate_key(x[1]))]
     b = _Builder(conn)
     # (asked with inc=releases, MusicBrainz lists the recordings only: 241 recorded answers)
     return {"isrc": code, "recordings": [b.recording(r, set()) for r in recs]}
@@ -482,6 +521,24 @@ class _Builder:
                 "iso-3166-1-codes": self.area_codes(area), "type": None, "type-id": None}
         return self._area[area]
 
+    def country(self, area):
+        """An artist's country as MusicBrainz gives it: its area's ISO 3166-1 code, else that of
+        the nearest area it is part of (London: GB)."""
+        seen = set()
+        while area is not None and area not in seen and len(seen) < 12:
+            seen.add(area)
+            codes = self.area_codes(area)
+            if codes:
+                return codes[0]
+            try:
+                row = self.c.execute("SELECT a.parent FROM area_link a JOIN link k ON k.id = a.link "
+                                     "JOIN link_type lt ON lt.id = k.link_type WHERE a.child=? "
+                                     "AND lt.name='part of' ORDER BY a.parent LIMIT 1", (area,)).fetchone()
+            except sqlite3.OperationalError:              # (a version 1 file: no area_link)
+                return None
+            area = row[0] if row else None
+        return None
+
     def artist(self, aid):
         if aid not in self._artist:
             row = self.c.execute("SELECT gid, name, sort_name, type, area, comment FROM artist WHERE id=?",
@@ -490,10 +547,9 @@ class _Builder:
                 self._artist[aid] = None
             else:
                 tname, tgid = self.enum("artist_type", row[3])
-                codes = self.area_codes(row[4])
                 self._artist[aid] = {"id": gid_text(row[0]), "name": row[1], "sort-name": row[2],
                                      "disambiguation": row[5] or "", "type": tname, "type-id": tgid,
-                                     "country": codes[0] if codes else None}
+                                     "country": self.country(row[4])}
         return self._artist[aid]
 
     def credit(self, ac):
@@ -524,7 +580,8 @@ class _Builder:
         evs = []
         for area, y, m, d in rows:
             a = self.area(area) if area is not None else None
-            evs.append(((y is None, y or 0, m is None, m or 0, d is None, d or 0, (a or {}).get("name") or ""),
+            evs.append(((y is None, y or 0, m is None, m or 0, d is None, d or 0,
+                         collate_key((a or {}).get("name") or "")),
                         {"date": _pdate(y, m, d), "area": a}))
         return [e for _k, e in sorted(evs, key=lambda x: x[0])]
 
@@ -583,7 +640,7 @@ class _Builder:
             out["discs"] = [{"id": d, "sectors": lead, "offset-count": n, "offsets": _offsets(offs)}
                             for d, n, lead, offs in self.c.execute(
                                 "SELECT c.discid, c.track_count, c.leadout, c.offsets FROM medium_cdtoc mc "
-                                "JOIN cdtoc c ON c.id = mc.cdtoc WHERE mc.medium=? ORDER BY mc.id", (mid,))]
+                                "JOIN cdtoc c ON c.id = mc.cdtoc WHERE mc.medium=? ORDER BY c.discid", (mid,))]
         return out
 
     def release(self, rid, incs):
@@ -610,8 +667,12 @@ class _Builder:
         if "artist-credits" in incs:
             out["artist-credit"] = self.credit(ac)
         if "labels" in incs:
-            out["label-info"] = [self.label_info(lab, catno) for lab, catno in self.c.execute(
-                "SELECT label, catno FROM release_label WHERE release=? ORDER BY id", (rid,))]
+            # (MusicBrainz's order: by catalogue number, none last, then label name - 187 of 235
+            # recorded releases with several labels; the rest in an order it does not keep)
+            rows = self.c.execute("SELECT rl.label, rl.catno, l.name FROM release_label rl LEFT JOIN label l "
+                                  "ON l.id = rl.label WHERE rl.release=? ORDER BY rl.id", (rid,)).fetchall()
+            rows.sort(key=lambda r: (r[1] is None, collate_key(r[1]), r[2] is None, collate_key(r[2])))
+            out["label-info"] = [self.label_info(lab, catno) for lab, catno, _n in rows]
         if "release-groups" in incs and rg is not None:
             out["release-group"] = self.release_group(rg, incs)
         if incs & {"media", "recordings", "discids"}:

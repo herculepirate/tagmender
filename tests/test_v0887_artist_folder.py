@@ -217,6 +217,15 @@ class FileBelowScore(Base):
         a = p["albums"][0]
         self.assertEqual({str(Path(fe["dst"]).parent) for fe in a["files"]}, {str(self.album)})
 
+    def test_MOV5b_PRS1_an_inferred_pressing_below_the_score_is_not_filed_unasked(self):
+        # (ARCHITECTURE_V2 1b, 2026-12-06: identified, filed over the score as any album; below it a
+        # move unasked needs a proven pressing)
+        d = {"name": "t", "sources": [{"path": str(self.lib)}], "operation": "move", "destination": str(self.dest)}
+        prop = self.proposal(conf=91.0)
+        prop.guessed = {"id": "x", "inferred": True}
+        a = pl.build([prop], pf.from_dict(d))["albums"][0]
+        self.assertEqual({str(Path(fe["dst"]).parent) for fe in a["files"]}, {str(self.album)})
+
     def test_MOV5b_the_setting_must_be_true_or_false(self):
         self.assertIn("file_below_score must be true or false", pf.validate({"name": "t", "file_below_score": "yes"}))
 

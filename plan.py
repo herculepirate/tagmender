@@ -150,6 +150,12 @@ class Proposal:
     # TIE-1 (2026-11-20): the pressing a tie-break picked and the plan writes in full, marked
     # Partial "pressing guessed" (same keys as suggested); {} when the pressing is proven
     guessed: dict = field(default_factory=dict)
+    # PRS-1 (ARCHITECTURE_V2 1b item 4): how the pressing written was decided - "proven" (a code
+    # of your copy), "inferred" (every clue scored, pressing_infer), "original" (nothing
+    # separated the pressings: the original in your copy's format stands in) - and the notes of
+    # that decision (its runner-up and deciding clues); "" when not decided here (pressing_tier_of)
+    pressing_tier: str = ""
+    pressing_notes: str = ""
     # VIN-10: "vinyl" when the copy's own evidence says it is a vinyl rip (match_albums
     # _media_hint: its folder name, rip notes, source tag, sides), whatever release is written
     copy_media: str = ""
@@ -1311,7 +1317,11 @@ def _set_total(prop) -> int:
 
 
 def _proven(prop) -> bool:
-    """DSC-12: an album proven exactly - never a pressing guessed, a tie-break's suggestion, album known."""
+    """DSC-12: an album proven exactly - never a pick only the closest of pressings alike (guessed_pick), a
+    tie-break's suggestion, album known. A pressing PRS-1 inferred from the copy's clues counts here (ARCHITECTURE_V2
+    1b, decided 2026-12-06: the album is identified, only which of its pressings rests on clues), as a TIE-1
+    pick written in full does; MOV-5b alone (asked_to_file) still files it below the organize score only when
+    proven."""
     return prop.status == "identified" and tier_of(prop) == "exact" and not getattr(prop, "guessed_pick", False) \
         and not getattr(prop, "suggested", None) and not getattr(prop, "held", "")   # (DSC-12a: a held box disc)
 
@@ -2837,11 +2847,14 @@ class Planner:
         files you asked for were grouped with since). MOV-5b: the profile's file_below_score
         files every album whatever its score - but never a Partial one (PARTIAL: no release proven)
         nobody asked for, and (2026-12-06) only an album proven exactly (_proven: never an album
-        whose pressing is a tie-break's guess or suggestion, or "album only"): a move needs a proven
-        match."""
+        whose pressing is only the closest of several alike or a tie-break's suggestion, or "album
+        only"; nor, below the organize score, a pressing PRS-1 inferred - filed over that score as
+        any identified album, ARCHITECTURE_V2 1b, but a move below it needs a proven match: a disc
+        of a set, its pressing inferred alone, was otherwise filed apart from its set)."""
         if self.file_anyway is True:
             return True
-        if not partial and getattr(self, "file_below_score", False) and _proven(prop):
+        if not partial and getattr(self, "file_below_score", False) and _proven(prop) and \
+                not (getattr(prop, "guessed", None) or {}).get("inferred"):
             return True                    # (SET-0 / MOV-5b: unasked, only a release proven exactly)
         return bool(self.file_anyway and prop.files) and all(
             os.path.realpath(str(f)) in self.file_anyway for f in prop.files)
@@ -3445,6 +3458,20 @@ class Planner:
                         entry["notes"].append(line)
                     target.pop("tagmender", None)
                     target.pop("tagmender_reason", None)
+            if identified and not held and target.get("tagmender"):
+                # PRS-1 (ARCHITECTURE_V2 1b item 4): the pressing's tier - proven, inferred, or the
+                # original standing in - and what decided it (the runner-up, the clues)
+                # (written whenever the pressing is inferred; "proven" and "original" - already told by
+                # TAGMENDER=Resolved and TAGMENDER=Partial with DISCOGS_PRESSING=unproven - only where
+                # the file holds another tier, so no file is rewritten for the mark alone)
+                ptier = pressing_tier_of(prop)
+                had = str((before.get("tagmender_pressing") or [""])[0])
+                if ptier and (ptier == "inferred" or (had and had != ptier)):
+                    target["tagmender_pressing"] = [ptier]
+                if getattr(prop, "pressing_notes", ""):
+                    target["tagmender_notes"] = [prop.pressing_notes]
+                elif before.get("tagmender_notes") and str((before.get("tagmender_notes") or [""])[0]).startswith("pressing "):
+                    target["~remove"] = list(target.get("~remove") or []) + ["tagmender_notes"]
             if not identified and p["unresolved"]["action"] in ("leave", "mark", "move"):
                 target = {"tagmender": ["Unresolved"], "tagmender_reason": [entry["identification"]["reason"]]}
                 if _busy(prop) and before.get("tagmender"):
@@ -5660,6 +5687,31 @@ def tier_of(prop) -> str:
     if t in TIERS:
         return t
     return "unresolved" if prop.status == "unresolved" else "exact"
+
+
+PRESSING_TIERS = ("proven", "inferred", "original")
+
+
+def pressing_tier_of(prop) -> str:
+    """PRS-1 (ARCHITECTURE_V2 1b item 4): TAGMENDER_PRESSING of an identified album - "proven"
+    when its exact release is your copy's by a code (the matcher's PRF-1 proof, a disc ID, a
+    release you chose), "inferred" when it was scored from clues (pressing_infer, a tie-break's
+    pick written in full, the closest of pressings alike by lengths), "original" when nothing
+    separated its pressings (album only, Partial: ORG-1's original in your copy's format); ""
+    for an album not identified as one (a recording only)."""
+    if prop.status != "identified":
+        return ""
+    t = getattr(prop, "pressing_tier", "") or ""
+    if t in PRESSING_TIERS:
+        return t
+    tier = tier_of(prop)
+    if tier in ("album_only", "partial"):
+        return "original"
+    if tier != "exact":
+        return ""
+    if getattr(prop, "guessed", None) or getattr(prop, "guessed_pick", False) or getattr(prop, "suggested", None):
+        return "inferred"
+    return "proven"
 
 
 def build(proposals, profile, job_id=None, **kw) -> dict:

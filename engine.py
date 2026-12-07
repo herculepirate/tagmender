@@ -5348,6 +5348,11 @@ class Engine:
                 if out.get("own_disproved"):
                     # (TagMender's own earlier pick lost its standing: its writes go, TAG-1)
                     ao.restore = self._withdraw_own(ao.files, out, errors=errors)
+                if ao.status == "identified":
+                    # PRS-1: nothing separates the pressings - the original in your copy's format
+                    # stands in (ORG-1); what was weighed goes to the notes
+                    ao.pressing_tier = "original"
+                    ao.pressing_notes = pressing_note(out.get("pressing_inference"))
                 guess = (out.get("best") or {}).get("tie_guess")
                 if guess and ao.status == "identified":
                     # TIE-1 (amended by PRF-1, 2026-12-02): the pressing a tie-break chose is only
@@ -7102,6 +7107,18 @@ class Engine:
             return p
         sg = suggestion_of(guess, (out or {}).get("best") or {})
         p.guessed = dict(sg)
+        inferred = ((out or {}).get("best") or {}).get("pressing_inferred")
+        if inferred:
+            # PRS-1 (ARCHITECTURE_V2 1b item 4): the pressing inferred from the copy's clues -
+            # written in full at the tier "pressing inferred", its runner-up and deciding clues
+            # in the notes; as TIE-1's guess, never taken for proof by a later run
+            p.guessed["inferred"] = True
+            p.pressing_tier = "inferred"
+            p.pressing_notes = pressing_note(inferred)
+            words = f"pressing inferred: {inferred.get('why')} (PRS-1)"
+            p.why = list(p.why) + [words]
+            p.notes = list(getattr(p, "notes", None) or []) + [words]
+            return p
         n = 1 + len(sg.get("others") or [])
         # (VIN-9: a record pressing left alone by your folder name's country, or the only one listed)
         told = (f"nothing of your copy tells these {n} pressings apart" if n > 1
@@ -11023,6 +11040,38 @@ def release_url(source, rid) -> str:
     """The page of a MusicBrainz or Discogs release."""
     return (f"https://musicbrainz.org/release/{rid}" if source in ("mb", "musicbrainz")
             else f"https://www.discogs.com/release/{rid}")
+
+
+def _pressing_words(f) -> str:
+    """One pressing's facts in a few words: "musicbrainz <id> (CD, GB, 1999, ABC 123)"."""
+    if not f:
+        return ""
+    src = "musicbrainz" if f.get("source") == "mb" else f.get("source") or ""
+    bits = [", ".join(f.get("formats") or ()), f.get("country") or "", str(f.get("year") or ""),
+            ", ".join(f.get("catnos") or ())]
+    bits = [b for b in bits if b]
+    return f"{src} {f.get('id')}" + (f" ({'; '.join(bits)})" if bits else "")
+
+
+def pressing_note(account) -> str:
+    """PRS-1: the album's notes tag (TAGMENDER_NOTES) of a pressing inferred or not separated: the
+    tier, the pick, its runner-up, the margin and the deciding clues (match_albums.infer_pressing's
+    account) - so a later run, or you, can revisit it."""
+    a = account or {}
+    if not a.get("pick"):
+        return ""
+    tier = "pressing inferred" if a.get("tier") == "inferred" else "pressing not separated (original stands in)"
+    out = f"{tier}: {_pressing_words(a['pick'])}"
+    if a.get("runner_up"):
+        out += f"; runner-up {_pressing_words(a['runner_up'])}"
+    if a.get("margin") is not None:
+        out += f"; margin {a['margin']}"
+    if a.get("why"):
+        out += f"; {a['why']}"
+    clues = [str(v) for k, v in a.get("clues") or () if k == "clue"]
+    if clues:
+        out += f"; clues: {', '.join(clues)}"
+    return out[:1000]
 
 
 def suggestion_of(guess, best) -> dict:

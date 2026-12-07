@@ -78,7 +78,8 @@ ID3_FREETEXT = {
     "replaygain_reference_loudness": "REPLAYGAIN_REFERENCE_LOUDNESS",
     # TagMender's own (upper case, as tag_albums.py has always written them)
     "tagmender": "TAGMENDER", "tagmender_reason": "TAGMENDER_REASON", "tagmender_source": "TAGMENDER_SOURCE",
-    "tagmender_missing": "TAGMENDER_MISSING",
+    "tagmender_missing": "TAGMENDER_MISSING", "tagmender_pressing": "TAGMENDER_PRESSING",
+    "tagmender_notes": "TAGMENDER_NOTES",
 }
 _ID3_TEXT_R = {v: k for k, v in ID3_TEXT.items()}
 _ID3_FREE_R = {v.lower(): k for k, v in ID3_FREETEXT.items()}
@@ -116,7 +117,8 @@ MP4_FREE = {
     "subtitle": "SUBTITLE", "discsubtitle": "DISCSUBTITLE", "mood": "MOOD", "script": "SCRIPT",
     "language": "LANGUAGE", "artists": "ARTISTS", "albumartists": "ALBUMARTISTS", "key": "initialkey",
     "tagmender": "TAGMENDER", "tagmender_reason": "TAGMENDER_REASON", "tagmender_source": "TAGMENDER_SOURCE",
-    "tagmender_missing": "TAGMENDER_MISSING",
+    "tagmender_missing": "TAGMENDER_MISSING", "tagmender_pressing": "TAGMENDER_PRESSING",
+    "tagmender_notes": "TAGMENDER_NOTES",
     "musicip_puid": "MusicIP PUID", "replaygain_album_gain": "REPLAYGAIN_ALBUM_GAIN",
     "replaygain_album_peak": "REPLAYGAIN_ALBUM_PEAK", "replaygain_album_range": "REPLAYGAIN_ALBUM_RANGE",
     "replaygain_track_gain": "REPLAYGAIN_TRACK_GAIN", "replaygain_track_peak": "REPLAYGAIN_TRACK_PEAK",
@@ -144,6 +146,7 @@ APE = {"albumartist": "Album Artist", "albumartists": "ALBUMARTISTS", "remixer":
        "replaygain_track_peak": "REPLAYGAIN_TRACK_PEAK", "replaygain_track_range": "REPLAYGAIN_TRACK_RANGE",
        "replaygain_reference_loudness": "REPLAYGAIN_REFERENCE_LOUDNESS", "tagmender": "TAGMENDER", "tagmender_reason": "TAGMENDER_REASON",
        "tagmender_source": "TAGMENDER_SOURCE", "tagmender_missing": "TAGMENDER_MISSING",
+       "tagmender_pressing": "TAGMENDER_PRESSING", "tagmender_notes": "TAGMENDER_NOTES",
        "itunescompilation": "ITUNESCOMPILATION", "comp": "COMP"}
 _APE_R = {v.lower(): k for k, v in APE.items()}
 # what Picard never writes to an APEv2 tag (picard/formats/apev2.py UNSUPPORTED_TAGS)

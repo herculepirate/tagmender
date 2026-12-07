@@ -11228,7 +11228,9 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
         # PRS-1 (ARCHITECTURE_V2 1b item 4): the pressing inferred from every clue of the copy;
         # only when nothing separates the pressings does the album stay album only (ORG-1)
         cut = sorted(album.get("pool_cut") or ())
-        if provider_errors or any("failed" in str(n) for n in source_notes) or lost:
+        if any(k in ("musicbrainz", "discogs", "mb") for k in provider_errors or ()) \
+                or any(str(n).startswith(("MusicBrainz lookup", "Discogs lookup")) and "failed" in str(n)
+                       for n in source_notes) or lost:
             cut.append("a lookup failed")             # (OUT-1: a pressing may be one never scored)
         infer_pressing(out, final, mb_res, dg_res, album, full_cfg, incomplete=cut)
     out["copy_barcode"] = copy_barcode(album)                           # PRF-1 (D)

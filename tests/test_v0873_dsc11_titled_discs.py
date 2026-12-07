@@ -82,10 +82,12 @@ class DSC11WordsNaming(DSC11Base):
         x, plan = self.planned("$left(%album%,1)/%albumartist%/%album%/Disc %discnumber%/%tracknumber%. %title%")
         self.assertEqual(x["status"], "ready", pl.preview(plan))
 
-    def test_DSC11_a_letter_folder_and_no_album_folder_is_held(self):
+    def test_DSC11_HLD1_a_letter_folder_and_no_album_folder_is_tagged_in_place(self):
+        # (HLD-1: tagged where it is, nothing moved; this test asserted the album blocked)
         x, plan = self.planned("$left(%album%,1)/%albumartist%/%album% CD %discnumber%/%tracknumber%. %title%")
-        self.assertEqual(x["status"], "blocked", pl.preview(plan))
-        self.assertTrue(any("DSC-11" in c for c in x["conflicts"]), x["conflicts"])
+        self.assertEqual((x["status"], x["conflicts"]), ("ready", []), pl.preview(plan))
+        self.assertEqual([fe["dst"] for fe in x["files"]], [fe["src"] for fe in x["files"]])
+        self.assertTrue(any("DSC-11" in n and "(HLD-1)" in n for n in x["notes"]), x["notes"])
 
 
 if __name__ == "__main__":

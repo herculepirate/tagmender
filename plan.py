@@ -2088,7 +2088,7 @@ def _split_together(albums):
 # destination missing, a tagger script or plugin failing, a link written through or a lossy suspect held
 # by quality_action are no filing conflicts and still block.
 _FILING_CONFLICT = re.compile(r"\((?:MED-22c|DSC-11)\)|are split together or not at all|"
-                              r"too long for Windows' path length")
+                              r"too long for Windows' path length|the versions are not split into it")
 
 
 def _filing_only(conflicts) -> bool:

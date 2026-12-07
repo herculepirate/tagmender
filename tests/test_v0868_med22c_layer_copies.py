@@ -336,8 +336,12 @@ class MED22c_Filed(Base):
         album_dir = {Path(fe["dst"]).parent.parent for fe in a["files"]}.pop()
         with unittest.mock.patch.object(pl, "_layer_dir", lambda dst, label, disc, compat, **k: dst):
             b, plan2 = self.plan_of(self.layers_copy(multichannel=False))
-        self.assertNotEqual(b["status"], "ready", pl.preview(plan2))
-        self.assertTrue(any("another layer of disc 1" in c for c in b["conflicts"]), b["conflicts"])
+        # (HLD-1: the second layer's copy is tagged where it is, never put beside the first; this
+        # test asserted it held)
+        self.assertEqual((b["status"], b["conflicts"]), ("ready", []), pl.preview(plan2))
+        self.assertEqual([fe["dst"] for fe in b["files"]], [fe["src"] for fe in b["files"]])
+        self.assertTrue(any("another layer of disc 1" in n and "(HLD-1)" in n for n in b["notes"]), b["notes"])
+        executor.Executor(plan2).run()
         self.assertEqual(len(list((album_dir / "Disc 01").iterdir())), 3)
 
 

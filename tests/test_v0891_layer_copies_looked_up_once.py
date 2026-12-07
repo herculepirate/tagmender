@@ -211,17 +211,19 @@ class DiscogsAlone(m.Copies):
                 with mock.patch.object(engine, "_own_layer", lambda p, g: p, create=True), \
                         mock.patch.object(pl, "build", build):
                     plan = self.plan(top)
+                # (HLD-1: the first keeps the folder; the others are tagged where they are - never
+                # mixed into it, never held; this test asserted them held)
                 into = [a for a in plan["albums"]
                         if any(Path(fe["dst"]).parent.name == "2024 - Piano Man" for fe in a["files"])]
-                self.assertEqual(len(into), 3, pl.preview(plan))
-                held = [a for a in into if any("another layer of disc 1" in c for c in a.get("conflicts") or ())]
-                self.assertEqual(len(held), 2, pl.preview(plan))
-                # (the plain folder is the CD layer's copy's, in either order)
-                free = [a for a in into if a not in held]
-                self.assertEqual({Path(fe["src"]).parent.name for a in free for fe in a["files"]}, {"Disc 01"})
-                self.assertEqual([a["status"] for a in free], ["ready"])
-                for a in held:
-                    self.assertEqual(a["status"], "blocked", pl.preview(plan))
+                self.assertEqual(len(into), 1, pl.preview(plan))
+                self.assertEqual({Path(fe["src"]).parent.name for a in into for fe in a["files"]}, {"Disc 01"})
+                kept = [a for a in plan["albums"] if any("another layer of disc 1" in n and "(HLD-1)" in n
+                                                          for n in a["notes"])]
+                self.assertEqual(len(kept), 2, pl.preview(plan))
+                for a in into + kept:
+                    self.assertEqual((a["status"], a["conflicts"]), ("ready", []), pl.preview(plan))
+                for a in kept:
+                    self.assertEqual([fe["dst"] for fe in a["files"]], [fe["src"] for fe in a["files"]])
 
     def test_MED22c_a_copy_aimed_at_the_cd_layers_medium_keeps_its_own_layer(self):
         """MusicBrainz's match aiming the stereo copy at the CD layer's medium: its own files

@@ -353,7 +353,8 @@ class DSC11Review(DSC11Base):
         self.assertIn("Front.jpg", {Path(c["dst"]).name for c in x["companions"]
                                     if Path(c["dst"]).parent.name == "Piano Man"})
 
-    def test_DSC11_a_naming_with_no_album_folder_above_its_disc_folders_is_held(self):
+    def test_DSC11_HLD1_a_naming_with_no_album_folder_above_its_disc_folders_is_tagged_in_place(self):
+        # (HLD-1: tagged where it is, nothing moved; this test asserted the album blocked)
         for template in ("%albumartist%/%album% CD %discnumber%/%tracknumber%. %title%",
                          "%albumartist%/%album% - Disc %discnumber%/%tracknumber%. %title%"):
             with self.subTest(template):
@@ -363,9 +364,10 @@ class DSC11Review(DSC11Base):
                 self.both()
                 plan = self.named(template).plan(self.artist())
                 [x] = plan["albums"]
-                self.assertEqual(x["status"], "blocked", pl.preview(plan))
-                self.assertTrue(any("DSC-11" in c for c in x["conflicts"]), x["conflicts"])
-                self.assertFalse(x["companions"])
+                self.assertEqual((x["status"], x["conflicts"]), ("ready", []), pl.preview(plan))
+                self.assertEqual([fe["dst"] for fe in x["files"]], [fe["src"] for fe in x["files"]])
+                self.assertTrue(any("DSC-11" in n and "(HLD-1)" in n for n in x["notes"]), x["notes"])
+                self.assertFalse([c for c in x["companions"] if c.get("dst") != c.get("src")])
 
     def test_DSC11_a_layers_copy_in_version_folders_joins(self):
         for names in (("2.0", "5.1"), ("Stereo", "Multichannel")):
@@ -390,12 +392,16 @@ class DSC11Review(DSC11Base):
         self.assertEqual(x["status"], "ready", pl.preview(plan))
         self.assertIn("disc 01 (sacd stereo)", {Path(fe["dst"]).parent.name for fe in x["files"]})
 
-    def test_DSC11_folders_the_naming_files_apart_are_held(self):
+    def test_DSC11_HLD1_folders_the_naming_files_apart_are_tagged_in_place(self):
+        # (HLD-1, ARCHITECTURE_V2 1b item 5: a filing conflict holds the filing only - the album is
+        # tagged where it is, nothing moved; this test asserted the album blocked)
         self.both(extras=False)
         plan = self.named("%albumartist%/%album% [%media%]/%tracknumber%. %title%").plan(self.artist())
         [x] = plan["albums"]
-        self.assertEqual(x["status"], "blocked", pl.preview(plan))
-        self.assertTrue(any("DSC-11" in c for c in x["conflicts"]), x["conflicts"])
+        self.assertEqual((x["status"], x["conflicts"]), ("ready", []), pl.preview(plan))
+        self.assertEqual([fe["dst"] for fe in x["files"]], [fe["src"] for fe in x["files"]])
+        self.assertTrue(any("DSC-11" in n and "tagged in place, not moved (HLD-1)" in n for n in x["notes"]),
+                        x["notes"])
 
     def test_DSC11_filed_and_read_again_it_is_one_album_unchanged(self):
         import executor

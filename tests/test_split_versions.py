@@ -179,8 +179,14 @@ class Split(Folders):
         top = self.mixed_folder()
         (top.parent / "1994 - Album M (Remix 2024)").mkdir()
         p = self.planned(top)
-        self.assertEqual([a["status"] for a in p["albums"]], ["blocked", "blocked"], pl.preview(p))
-        self.assertIn("is there already", pl.preview(p))
+        # (HLD-1: the split waits for that folder; both versions are tagged where they are - this
+        # test asserted both blocked)
+        self.assertEqual([(a["status"], a["conflicts"]) for a in p["albums"]], [("ready", []), ("ready", [])],
+                         pl.preview(p))
+        self.assertTrue(any("is there already" in n and "(HLD-1)" in n for a in p["albums"] for n in a["notes"]),
+                        pl.preview(p))
+        for a in p["albums"]:
+            self.assertEqual([fe["dst"] for fe in a["files"]], [fe["src"] for fe in a["files"]])
         executor.Executor(p).run()
         self.assertEqual(len(list(top.rglob("*.flac"))), 8)
 

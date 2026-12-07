@@ -384,3 +384,15 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    answer: the network is asked first and the dump used only when MusicBrainz is busy or down (1b
    item 6). On by default where the file exists; it is installed on this computer only after the
    oracle comparison with the recorded real answers shows no drift the engine reads.
+11. **Step 4, confidence tier and holds (mine, 2026-12-07, open to the owner; TIR-1, HLD-1):** the 1d
+   tier is read from the tags already written, no new tag: pressing proven = TAGMENDER=Resolved with
+   TAGMENDER_PRESSING proven (or a catalogue number naming one release); album proven = Partial with
+   original; closest = Partial with inferred or a closest's reason. A guessed pick (an unticked DSC-12a
+   box disc, a country-order or "pressings alike" pick) is Partial "pressing guessed", never
+   Resolved, and stays so on a later run (settles 9(d)). A filing conflict - layers of one disc
+   (MED-22c), a naming that files a release's folders apart (DSC-11), versions split together or not
+   at all, a version's folder there already, a Windows path too long - holds the filing only: the
+   album is tagged where it is with the conflict in its notes. Still blocked: an unmounted
+   destination (retried), a tagger script error, a plugin failure, a lossy hold the profile asks
+   for, linked tracks. Six tests that asserted the old hold were rewritten to the HLD-1 outcome
+   (independent review). Safe one-unit filing (step 4's last words) was superseded by WAT-2.

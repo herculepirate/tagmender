@@ -6174,8 +6174,6 @@ def mb_search(http, album, cfg):
                if (r.get("release-group") or {}).get("id")), None)
     group = {}
     rg2_info, data2 = None, None
-    if not rg and chosen:
-        pool_cut(album, "mb")            # (PRS-1: no release group named - its other versions never listed)
     if rg:
         data = http.get_json(f"https://musicbrainz.org/ws/2/release?release-group={rg}"
                              f"&inc=media+labels&limit=100&fmt=json", "mb")
@@ -6185,11 +6183,6 @@ def mb_search(http, album, cfg):
         exact = [v for v in versions if _mb_track_total(v) == n_files]
         exact.sort(key=prio)
         chosen += [{"id": v["id"]} for v in exact[:4 if same else 8]]
-        # (PRS-1: the album's pressings not all compared - its listing cut short, versions of
-        # your track count left unfetched - infer none)
-        if int((data or {}).get("release-count") or 0) > len((data or {}).get("releases") or ()) \
-                or len(exact) > (4 if same else 8):
-            pool_cut(album, "mb")
         have = {r["id"] for r in chosen}
         chosen += [{"id": v["id"]} for v in sorted((v for v in versions if v["id"] not in have
                                                      and prio(v)[:2] != (1, 1)), key=prio)[:4]]
@@ -6251,13 +6244,6 @@ def mb_search(http, album, cfg):
                 det = dict(det, **{"release-group": groups[det["id"]]})
             out.append(dict(mb_candidate(det), **group.get(det["id"], {})))
     return out
-
-
-def pool_cut(album, source):
-    """PRS-1: SOURCE's pressings of the album were not all compared (a listing cut short, versions
-    past a fetch cap): no pressing is inferred. (A lookup giving nothing is no release - a database
-    not answering raises ProviderUnavailable, OUT-1, and is counted as a failed lookup.)"""
-    album.setdefault("pool_cut", set()).add(source)
 
 
 def _group_relations(http, rg, cfg, need_date=False):
@@ -6945,7 +6931,6 @@ def discogs_search(http, album, cfg, dm):
     # a download among them: the master's listing tells whether it is the only one (R7)
     has_download = any(c.get("formats") == {"digital"} for c in out)
     data = None
-    compared = {str(c["id"]) for c in out}     # (PRS-1: the master's versions compared)
     if master and (has_download or not (found_count and found_catno and found_format and found_year)):
         data = http.get_json(f"https://api.discogs.com/masters/{master}/versions?per_page=100", "discogs")
     if master and not (found_count and found_catno and found_format and found_year):
@@ -6962,13 +6947,10 @@ def discogs_search(http, album, cfg, dm):
         # has your catalogue number, so every pressing that shares it is still compared.
         barcodes = {mc.barcode_key(b) for b in album["barcodes"]} - {""}
         found = False
-        cap = MASTER_VERSIONS_WITH_CODES if (barcodes or mine) else MASTER_VERSIONS
-        pages = (data or {}).get("pagination") or {}
-        for i, v in enumerate(versions[:cap]):
+        for i, v in enumerate(versions[:MASTER_VERSIONS_WITH_CODES if (barcodes or mine) else MASTER_VERSIONS]):
             if found and i >= MASTER_VERSIONS and vprio(v)[0]:
                 break
             det = http.get_json(f"https://api.discogs.com/releases/{v['id']}", "discogs")
-            compared.add(str(v.get("id")))
             if det:
                 cand = discogs_candidate(det, dm)
                 code = bool((mine & set(cand["catnos"]))
@@ -6998,16 +6980,6 @@ def discogs_search(http, album, cfg, dm):
                     cand = discogs_candidate(det, dm)
                     if len(cand["tracks"]) == n_files:
                         out.append(cand)
-    # (PRS-1: a master whose versions were not all compared, or results of the album past the fetch
-    # cap left unfetched - pressings never scored: none is inferred)
-    got = {str(c["id"]) for c in out}
-    pages = (data or {}).get("pagination") or {}
-    master_full = data is not None and int(pages.get("pages") or 1) <= 1 and \
-        {str(v.get("id")) for v in (data or {}).get("versions") or ()} <= compared | got
-    skipped = [r for r in results if str(r.get("id")) not in got and pre(r) >= 0.7
-               and not (master_full and str(r.get("master_id") or "") == str(master))]
-    if (master and not master_full) or skipped:
-        pool_cut(album, "discogs")
     counts = _digital_count(data, "versions", None,
                             lambda v: v.get("major_formats") or [v.get("format") or ""])
     out = [dict(c, **counts.get(str(c["id"]), {})) for c in out]
@@ -11219,6 +11191,8 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
             # database's link or the format are no proof - the album is tagged as unproven (ORG-1)
             rank, scored_all = pressing_proof(final, mb_res, dg_res)
             out["proof"] = rank
+            if rank:
+                out["proof_facts"] = mc.pressing_facts(final["best"])     # (REL-2: the notes of a catalogue pick)
             if not rank:
                 ao = mc.unproven_album_only(final, scored_all, cfg, tie_source(album, final))
                 if ao:
@@ -11227,122 +11201,53 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
                     twin = album_only_twin(final, mb_res, ao, album, cfg)
                     if twin and out.get("best") and not out["best"].get("mb_id"):
                         out["best"]["mb_id"] = twin["mb_id"]
+                    if catalogue_pick(out, final, ao):
+                        ao = None
         if ao and ao.get("unproven"):
             # (PRF-1: the album is as sure as before - "auto" for the matcher's lists -, only its
             # pressing is not proven: the engine tags it as album only)
             out["album_only"] = ao
         elif ao:
             out["album_only"], out["status"] = ao, "review"
-    if out.get("album_only") and final.get("best") and not lost_hold:
-        # PRS-1 (ARCHITECTURE_V2 1b item 4): the pressing inferred from every clue of the copy;
-        # only when nothing separates the pressings does the album stay album only (ORG-1)
-        cut = sorted(album.get("pool_cut") or ())
-        if any(k in ("musicbrainz", "discogs", "mb") for k in provider_errors or ()) \
-                or any(str(n).startswith(("MusicBrainz lookup", "Discogs lookup")) and "failed" in str(n)
-                       for n in source_notes) or lost:
-            cut.append("a lookup failed")             # (OUT-1: a pressing may be one never scored)
-        infer_pressing(out, final, mb_res, dg_res, album, full_cfg, incomplete=cut)
     out["copy_barcode"] = copy_barcode(album)                           # PRF-1 (D)
     if out.get("album_only") is not None:
         out["album_only"]["copy_barcode"] = out["copy_barcode"]
     return out
 
 
-def _same_album_pressing(s, best) -> bool:
-    """PRS-1: scored candidate S is a pressing of BEST's album: the same database, its release
-    group (MusicBrainz) or master (Discogs) when both name one, its title the pick's and its
-    artist yours (TIE-8); nothing of it in conflict with your files, no other version."""
-    c, b = s["cand"], best["cand"]
-    if c.get("source") != b.get("source") or s.get("conflict") or s.get("other_version") or \
-            s.get("unproven_media") or bool(c.get("unofficial")) != bool(b.get("unofficial")):
-        return False
-    key = "release_group" if c.get("source") == "mb" else "master_id"
-    if c.get(key) and b.get(key) and str(c[key]) != str(b[key]):
-        return False
-    return mc.title_sim(c.get("title") or "", b.get("title") or "") >= 0.85 and mc.tie_artist_ok(s)
+CODE_WORDS = {1: "catalogue number", 2: "barcode", 3: "disc ID"}
 
 
-def infer_pressing(out, final, mb_res, dg_res, album, full_cfg, incomplete=()) -> dict | None:
-    """PRS-1 (ARCHITECTURE_V2 1b item 4, decided 2026-12-06): an album whose pressing nothing of
-    the copy proves (PRF-1's album only, or the matcher's tie of one album's pressings) has its
-    pressing inferred from every clue (pressing_infer.infer): each pressing of the album the
-    matcher scored, of the pick's database, against the copy's track lengths, track and disc
-    count, what its audio is made from, the matcher's clues of names, tags and scans and its
-    clues against, the profile's preferred countries and formats a weak prior. A pick that wins
-    by the margin is written with every field of its pressing (OUT made "auto" for it, the
-    engine marks it "pressing inferred" - TIE-1's guessed path: never taken for proof by a later
-    run); the runner-up and the deciding clues go to the notes. Otherwise OUT is left album only
-    (the original release in the copy's format stands in: ORG-1). Not for an album only whose
-    copy is none of its pressings' media by its own evidence (MED-2, pressing_infer.format_cost:
-    a CD rip of an album listed on vinyl and as a download only), an edition your copy names as another (EDN-2),
-    an unofficial release (R9), nor an album whose pressings list no track lengths. INCOMPLETE:
-    why not every pressing of the album was compared (a database or a lookup failing, OUT-1; a
-    listing cut short or capped, pool_cut): nothing is inferred then (pressing_infer.infer's
-    COMPLETE)."""
-    import pressing_infer as pi
-    ao = out.get("album_only") or {}
+def catalogue_pick(out, final, ao) -> bool:
+    """REL-2 (owner, 2026-12-06, ARCHITECTURE_V2 1b item 4a): the release is chosen by barcode,
+    else by catalogue number, else the original release stands in. Your copy's code (a catalogue
+    number, or a barcode or disc ID) is on several pressings of the album and the pick is one of
+    them (PRF-4's code tie, AO): the code points to those pressings, so the pick among them is
+    written in full - marked "catalogue" (TAGMENDER_PRESSING), Partial "pressing guessed", never
+    taken for proof by a later run (TIE-1's guessed path) - with the other carriers in the notes.
+    One disc of a box is left to the set rules (SET-0 / DSC-12). True when OUT now writes the
+    pick (status "auto", album only dropped)."""
     best = final.get("best")
-    if not best or ao.get("media") or ao.get("edition") or ao.get("doubt") \
-            or ao.get("no_lengths") or os.environ.get("TAGMENDER_NO_PRESSING_INFERENCE"):
-        return None
-    pool = []
-    for res in (mb_res, dg_res):
-        pool += list((res or {}).get("scored") or ())
-    pool += [s for s in final.get("scored") or () if all(s is not x for x in pool)]
-    if all(s is not best for s in pool):
-        pool.insert(0, best)
-    seen, cands = set(), []
-    for s in pool:
-        key = (s["cand"].get("source"), str(s["cand"].get("id")))
-        if key in seen or not (s is best or _same_album_pressing(s, best)):
-            continue
-        seen.add(key)
-        cands.append({"key": key, "cand": s["cand"], "clues": s.get("clues") or {},
-                      "clues_against": s.get("clues_against") or (), "s": s})
-    if not cands:
-        return None
-    files = [float(t.get("secs") or 0) for t in album.get("tracks") or ()]
-    kind = pi.copy_kind(album)
-    if kind["kind"] == "cd" and not album.get("media_hint") and not tie_source(album, final):
-        # (whole CD sectors are no CD rip when a download of the album is whole sectors too and no
-        # rip log or scans back the CD up: tie_source, MED-24)
-        kind.update(kind="", why="")
-    if all(pi.format_cost(kind, e["cand"]) >= pi.OTHER_MEDIA_COST for e in cands):
-        return None                    # (MED-2: your copy is none of these pressings' media - not listed)
-    prefs = {"countries": list(full_cfg.get("preferred_countries") or ()),
-             "formats": mc.release_preferences(full_cfg).get("formats") or []}
-    src = best["cand"].get("source")
-    incomplete = [x for x in incomplete or () if x not in ("mb", "discogs") or x == src]
-    got = pi.infer(files, cands, kind, prefs, complete=not incomplete)
-    by_key = {e["key"]: e for e in cands}
-    pick = by_key.get(got.get("pick"))
-    runner = by_key.get(got.get("runner_up"))
-    if pick is None or pick["cand"].get("box_disc"):
-        return None                    # (one disc of a box: the set rules decide it, SET-0 / DSC-12 - never inferred alone)
-
-    def ref(e):
-        return e["key"][1] if e["key"][0] == "mb" else f"discogs:{e['key'][1]}"
-    account = {"tier": got["tier"], "pick": mc.pressing_facts(pick["s"]),
-               "runner_up": mc.pressing_facts(runner["s"]) if runner else None,
-               "margin": got.get("margin"), "why": got["why"], "candidates": len(cands),
-               "clues": [list(x) for x in got["clues"].get(pick["key"]) or ()]}
-    out["pressing_inference"] = account
-    if got["tier"] != "inferred":
-        out["why"] = list(out.get("why") or []) + [
-            f"pressing not inferred: {got['why']}; the original release in your copy's format stands in (PRS-1)"]
-        return account
-    s = pick["s"]
-    summary = summarize(dict(final, best=s, **({} if s is best else {"mb_twin": None, "dg_twin": None})))
-    by = f"inferred: {got['why']}" + (f"; runner-up {ref(runner)}" if runner else "")
-    summary["tie_guess"] = {"by": by, "pick": mc.pressing_facts(s),
-                            "others": [mc.pressing_facts(runner["s"])] if runner else []}
-    summary["pressing_inferred"] = account
-    out["best"] = summary
+    summary = out.get("best")
+    if not best or not summary or not (ao or {}).get("code_tie") or best["cand"].get("box_disc"):
+        return False
+    rank = mc.copy_proves(best)
+    code = CODE_WORDS.get(rank)
+    if not code:
+        return False
+    pick = mc.pressing_facts(best)
+    others = [dict(t, ref=t["id"] if t.get("source") == "mb" else f"discogs:{t['id']}")
+              for t in ao.get("tied") or ()
+              if (t.get("source"), str(t.get("id"))) != (pick["source"], pick["id"])]
+    n = 1 + len(others)
+    by = f"your copy's {code}, on {n} pressings"
+    summary["tie_guess"] = {"by": by, "pick": pick, "others": others}
+    summary["pressing_catalogue"] = {"code": code, "pick": pick, "others": others}
     out["status"] = "auto"
     out.pop("album_only", None)
-    out["why"] = [f"pressing inferred ({ref(pick)}): {got['why']} (PRS-1)"] + \
+    out["why"] = [f"release by {code} ({pick['ref']}): {by}; written in full, marked catalogue (REL-2)"] + \
         [w for w in out.get("why") or [] if "the album's tags only (PRF-1)" not in str(w)]
-    return account
+    return True
 
 
 def pressing_proof(final, mb_res, dg_res) -> tuple:

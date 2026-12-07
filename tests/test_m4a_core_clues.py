@@ -383,20 +383,6 @@ class VersionFetch(unittest.TestCase):
         out = ma.discogs_search(h, a, CFG, self.dm)
         self.assertNotIn("master_digital", next(c for c in out if str(c["id"]) == "2"))
 
-    def test_PRS1_a_master_not_read_whole_marks_the_pool_cut(self):
-        # (review 2026-12-06: the first results had the track count, so the master's 40 versions were never
-        # listed - the pool is cut, and nothing is inferred from it)
-        a = album(media_hint="", audio={"hires": False, "cd_frames": True, "not_cd": False},
-                  catno_search=[], search_labels=[])
-        ma.discogs_search(SearchHttp(), a, CFG, self.dm)
-        self.assertEqual(a.get("pool_cut"), {"discogs"})
-        out = {"status": "auto", "album_only": {"unproven": True, "tied": []}, "why": []}
-        b = dict(a, pool_cut=set())
-        listing = {"pagination": {"pages": 1, "items": 1}, "versions": [{"id": 1, "format": "CD"}]}
-        ma.discogs_search(SearchHttp(download=True, versions=listing), b, CFG, self.dm)
-        self.assertFalse(b.get("pool_cut"), "a master read whole, every version compared: no cut")
-        del out
-
     def test_musicbrainz_group_counts_reach_the_candidates(self):
         # the release-group browse is a full listing with one Digital Media entry: the
         # download fetched from it is the only one of its group (R7)

@@ -150,10 +150,12 @@ class Proposal:
     # TIE-1 (2026-11-20): the pressing a tie-break picked and the plan writes in full, marked
     # Partial "pressing guessed" (same keys as suggested); {} when the pressing is proven
     guessed: dict = field(default_factory=dict)
-    # PRS-1 (ARCHITECTURE_V2 1b item 4): how the pressing written was decided - "proven" (a code
-    # of your copy), "inferred" (every clue scored, pressing_infer), "original" (nothing
-    # separated the pressings: the original in your copy's format stands in) - and the notes of
-    # that decision (its runner-up and deciding clues); "" when not decided here (pressing_tier_of)
+    # REL-2 (owner, 2026-12-06, ARCHITECTURE_V2 1b item 4a): how the release written was chosen -
+    # "proven" (your copy's barcode, disc ID, matrix or shop tags), "catalogue" (your copy's
+    # catalogue number, or a code several pressings carry: one of them written), "original" (no
+    # code points to a pressing: the original release stands in) - and the notes of that decision;
+    # "inferred" only read back from files PRS-1 wrote before its withdrawal; "" when not decided
+    # here (pressing_tier_of)
     pressing_tier: str = ""
     pressing_notes: str = ""
     # VIN-10: "vinyl" when the copy's own evidence says it is a vinyl rip (match_albums
@@ -1331,8 +1333,16 @@ def _proven(prop) -> bool:
     the closest of pressings alike (guessed_pick), a tie-break's guess or suggestion, a pressing PRS-1 inferred
     from the copy's clues (review 2026-12-06: an inference is no proof anywhere - SET-0, MOV-5b, WAT-1,
     DSC-12 -, also when a later run keeps it from the files' own IDs), album known."""
-    return prop.status == "identified" and tier_of(prop) == "exact" and pressing_tier_of(prop) == "proven" \
+    return prop.status == "identified" and tier_of(prop) == "exact" and _code_proven(prop) \
         and not getattr(prop, "held", "")   # (DSC-12a: a held box disc)
+
+
+def _code_proven(prop) -> bool:
+    """PRF-1 / REL-2: the pressing written is your copy's by its own code - "proven", or "catalogue"
+    when your catalogue number names this release alone (not a pick among several carriers of a
+    code: a guess, TIE-1)."""
+    t = pressing_tier_of(prop)
+    return t == "proven" or (t == "catalogue" and not getattr(prop, "guessed", None))
 
 
 def _beside_siblings(prop) -> str:
@@ -1458,7 +1468,7 @@ def _files_name_release(prop) -> bool:
     """SET-0: the files' own tags already carry this release's ID, barcode or catalogue number (a
     set filed before, looked at again): no new decision takes a disc out of its set. Never for a pressing only
     inferred or guessed: the IDs a TagMender job wrote of it are its own guess read back, no proof (REP-1)."""
-    if pressing_tier_of(prop) != "proven":
+    if not _code_proven(prop):
         return False
     mine = {_code_fold(getattr(prop, "release_id", ""))} - {""}
     for t in prop.targets or ():
@@ -3495,11 +3505,11 @@ class Planner:
                 # the file holds another tier, so no file is rewritten for the mark alone)
                 ptier = pressing_tier_of(prop)
                 had = str((before.get("tagmender_pressing") or [""])[0])
-                if ptier and (ptier == "inferred" or (had and had != ptier)):
+                if ptier and (ptier in ("catalogue", "inferred") or (had and had != ptier)):
                     target["tagmender_pressing"] = [ptier]
                 if getattr(prop, "pressing_notes", ""):
                     target["tagmender_notes"] = [prop.pressing_notes]
-                elif before.get("tagmender_notes") and str((before.get("tagmender_notes") or [""])[0]).startswith("pressing "):
+                elif before.get("tagmender_notes") and str((before.get("tagmender_notes") or [""])[0]).startswith(("pressing ", "release by ", "original release: ")):
                     target["~remove"] = list(target.get("~remove") or []) + ["tagmender_notes"]
             if not identified and p["unresolved"]["action"] in ("leave", "mark", "move"):
                 target = {"tagmender": ["Unresolved"], "tagmender_reason": [entry["identification"]["reason"]]}
@@ -5736,16 +5746,17 @@ def tier_of(prop) -> str:
     return "unresolved" if prop.status == "unresolved" else "exact"
 
 
-PRESSING_TIERS = ("proven", "inferred", "original")
+PRESSING_TIERS = ("proven", "catalogue", "inferred", "original")
 
 
 def pressing_tier_of(prop) -> str:
-    """PRS-1 (ARCHITECTURE_V2 1b item 4): TAGMENDER_PRESSING of an identified album - "proven"
-    when its exact release is your copy's by a code (the matcher's PRF-1 proof, a disc ID, a
-    release you chose), "inferred" when it was scored from clues (pressing_infer, a tie-break's
-    pick written in full, the closest of pressings alike by lengths), "original" when nothing
-    separated its pressings (album only, Partial: ORG-1's original in your copy's format); ""
-    for an album not identified as one (a recording only)."""
+    """REL-2 (owner, 2026-12-06, ARCHITECTURE_V2 1b item 4a): TAGMENDER_PRESSING of an identified
+    album - "proven" when its exact release is your copy's by a barcode, disc ID, matrix or shop
+    tags (the matcher's PRF-1 proof, a release you chose), "catalogue" when your copy's catalogue
+    number chose it (or a code several pressings carry: one of them written), "inferred" for a
+    tie-break's pick written in full or one PRS-1 wrote before its withdrawal, "original" when no
+    code pointed to a pressing (album only, Partial: ORG-1's original release); "" for an album
+    not identified as one (a recording only)."""
     if prop.status != "identified":
         return ""
     t = getattr(prop, "pressing_tier", "") or ""

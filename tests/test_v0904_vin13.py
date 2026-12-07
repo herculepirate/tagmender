@@ -4,9 +4,7 @@
 # catalogue number (VIN-11) - the same text in TagMender and the Discogs Enrichment plugin
 # (naming.album_rip_edition, vendored as tm_editions). Synthetic data only.
 import sys
-import os
 import unittest
-from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -76,21 +74,14 @@ def _albums(plan):
 class VIN13_UnprovenRipThroughThePlan(vt.VinBase):
     def test_VIN13_unproven_vinyl_rip_album_tag(self):
         # (PRF-1: nothing of the copy proves the pressing - no number in the folder - yet its Album
-        # tag still names the rip; never the pressing's year nor its catalogue number. Since PRS-1
-        # (ARCHITECTURE_V2 1b item 4, 2026-12-06) the only record pressing listed, of the rip's own
-        # media and lengths, is inferred and written in full: this shape holds where no pressing is
-        # inferred - here with the inference switched off)
+        # tag still names the rip; never the pressing's year nor its catalogue number)
         name = "1973 - Piano Man [Vinyl Rip PBTHAL 24bit 96khz]"
         self.rip(name, 96000)
-        with mock.patch.dict(os.environ, {"TAGMENDER_NO_PRESSING_INFERENCE": "1"}):
-            got = _albums(self.moving(self.http()).plan(self.lib / "Billy Joel"))
+        got = _albums(self.moving(self.http()).plan(self.lib / "Billy Joel"))
         titles = got.get(name) or set()
         self.assertTrue(titles, got)
         self.assertTrue(all(t.startswith("Piano Man [Vinyl Rip PBTHAL") and "SRM" not in t and "1977" not in t
                             for t in titles), got)
-        # (PRS-1: the only record pressing listed is inferred, its year and number in the bracket)
-        got = _albums(self.moving(self.http()).plan(self.lib / "Billy Joel"))
-        self.assertTrue(got.get(name) and all(t.endswith(" [1977 Vinyl Rip PBTHAL SRM-1-1184]") for t in got[name]), got)
 
 
 if __name__ == "__main__":

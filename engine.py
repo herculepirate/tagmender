@@ -5292,9 +5292,10 @@ class Engine:
                     q = self._one_release(p, out, album)
                     if q.status == "identified" and planmod.tier_of(q) == "exact":
                         notes = still.pop("_notes", "")
+                        ptier = still.pop("_tier", "")
                         q.guessed = still
                         if still.get("inferred"):
-                            q.pressing_tier = "inferred"
+                            q.pressing_tier = ptier or "inferred"
                             q.pressing_notes = notes or getattr(q, "pressing_notes", "") or ""
                         words = (f"pressing guessed ({still['by']}): kept as TagMender's earlier guess; nothing "
                                  "of your copy proves it (TIE-1)")
@@ -5302,7 +5303,15 @@ class Engine:
                         q.notes = list(getattr(q, "notes", None) or []) + [words]
                     return q
                 withdrawn = self._own_guess_withdrawn(p, out, album)
-                return withdrawn if withdrawn is not None else self._one_release(p, out, album)
+                if withdrawn is not None:
+                    return withdrawn
+                q = self._one_release(p, out, album)
+                if out.get("proof") == 1 and q.status == "identified" and planmod.tier_of(q) == "exact":
+                    # REL-2 (owner, 2026-12-06): your copy's catalogue number alone points to this
+                    # release - a good indicator, not the barcode's proof: marked "catalogue"
+                    q.pressing_tier = "catalogue"
+                    q.pressing_notes = catalogue_note({"code": "catalogue number", "pick": out.get("proof_facts")})
+                return q
             except ma.ProviderUnavailable as exc:             # fetching the release failed: retry later
                 self.log.warning("tags for %s: %s", g.folder, exc)
                 errors[prov] = exc.kind
@@ -5377,10 +5386,11 @@ class Engine:
                     # (TagMender's own earlier pick lost its standing: its writes go, TAG-1)
                     ao.restore = self._withdraw_own(ao.files, out, errors=errors)
                 if ao.status == "identified":
-                    # PRS-1: nothing separates the pressings - the original in your copy's format
-                    # stands in (ORG-1); what was weighed goes to the notes
+                    # REL-2 (owner, 2026-12-06, ARCHITECTURE_V2 1b item 4a): no barcode or catalogue
+                    # number of your copy points to a pressing - the original release stands in
+                    # (ORG-1: the album's tags from all its releases), the reason in the notes
                     ao.pressing_tier = "original"
-                    ao.pressing_notes = pressing_note(out.get("pressing_inference"))
+                    ao.pressing_notes = ORIGINAL_NOTE
                 guess = (out.get("best") or {}).get("tie_guess")
                 if guess and ao.status == "identified":
                     # TIE-1 (amended by PRF-1, 2026-12-02): the pressing a tie-break chose is only
@@ -7112,13 +7122,15 @@ class Engine:
         source = "discogs" if ref.startswith("discogs:") else "musicbrainz"
         rid = ref.split(":", 1)[1].split("+")[0] if source == "discogs" else ref
         out = {"by": m.group(2) or "a tie-break", "ref": ref, "source": source, "id": rid, "others": []}
-        if str(m.group(2) or "").startswith("inferred") or \
-                str((t.get("tagmender_pressing") or [""])[0]).casefold() == "inferred":
-            # (PRS-1: an earlier inference stays one - never proof on a second run (MOV-5b, SET-0), its
-            # tier and its notes kept: the run is idempotent)
+        was = str((t.get("tagmender_pressing") or [""])[0]).casefold()
+        if was in ("inferred", "catalogue") or str(m.group(2) or "").startswith(("inferred", "your copy's")):
+            # (REL-2: an earlier pick by a code several pressings carry stays one - never proof on a
+            # second run (MOV-5b, SET-0), its tier and notes kept: the run is idempotent. A pressing
+            # PRS-1 inferred before 2026-12-06's withdrawal is read the same way: a guess, no proof)
             out["inferred"] = True
+            out["_tier"] = "catalogue" if was == "catalogue" else "inferred"
             note = str((t.get("tagmender_notes") or [""])[0])
-            out["_notes"] = note if note.startswith("pressing ") else ""
+            out["_notes"] = note if note.startswith(("pressing ", "release by ")) else ""
         return out
 
     def _tie_guessed(self, p, out, album=None):
@@ -7143,15 +7155,16 @@ class Engine:
             return p
         sg = suggestion_of(guess, (out or {}).get("best") or {})
         p.guessed = dict(sg)
-        inferred = ((out or {}).get("best") or {}).get("pressing_inferred")
-        if inferred:
-            # PRS-1 (ARCHITECTURE_V2 1b item 4): the pressing inferred from the copy's clues -
-            # written in full at the tier "pressing inferred", its runner-up and deciding clues
-            # in the notes; as TIE-1's guess, never taken for proof by a later run
-            p.guessed["inferred"] = True
-            p.pressing_tier = "inferred"
-            p.pressing_notes = pressing_note(inferred)
-            words = f"pressing inferred: {inferred.get('why')} (PRS-1)"
+        by_code = ((out or {}).get("best") or {}).get("pressing_catalogue")
+        if by_code:
+            # REL-2 (owner, 2026-12-06, ARCHITECTURE_V2 1b item 4a): your copy's code is on several
+            # pressings; the pick among them is written in full at the tier "catalogue", the other
+            # carriers in the notes; as TIE-1's guess, never taken for proof by a later run
+            p.guessed["catalogue"] = True
+            p.pressing_tier = "catalogue"
+            p.pressing_notes = catalogue_note(by_code)
+            words = (f"release by {by_code.get('code')}: on {1 + len(by_code.get('others') or ())} "
+                     "pressings, this one written (REL-2)")
             p.why = list(p.why) + [words]
             p.notes = list(getattr(p, "notes", None) or []) + [words]
             return p
@@ -11095,24 +11108,24 @@ def _pressing_words(f) -> str:
     return f"{src} {f.get('id')}" + (f" ({'; '.join(bits)})" if bits else "")
 
 
-def pressing_note(account) -> str:
-    """PRS-1: the album's notes tag (TAGMENDER_NOTES) of a pressing inferred or not separated: the
-    tier, the pick, its runner-up, the margin and the deciding clues (match_albums.infer_pressing's
-    account) - so a later run, or you, can revisit it."""
+ORIGINAL_NOTE = ("original release: not enough evidence to point to a pressing or a catalogue number "
+                 "(no barcode, disc ID or catalogue number of your copy names one) - the album's original "
+                 "release, with the tags gathered from all its releases, is the best that could be found (REL-2)")
+
+
+def catalogue_note(account) -> str:
+    """REL-2: the album's notes tag (TAGMENDER_NOTES) of a release chosen by a code your copy shows
+    that several pressings carry: the code, the pick, the other carriers - so a later run, or you,
+    can revisit it."""
     a = account or {}
     if not a.get("pick"):
         return ""
-    tier = "pressing inferred" if a.get("tier") == "inferred" else "pressing not separated (original stands in)"
-    out = f"{tier}: {_pressing_words(a['pick'])}"
-    if a.get("runner_up"):
-        out += f"; runner-up {_pressing_words(a['runner_up'])}"
-    if a.get("margin") is not None:
-        out += f"; margin {a['margin']}"
-    if a.get("why"):
-        out += f"; {a['why']}"
-    clues = [str(v) for k, v in a.get("clues") or () if k == "clue"]
-    if clues:
-        out += f"; clues: {', '.join(clues)}"
+    out = f"release by {a.get('code') or 'code'}: {_pressing_words(a['pick'])}"
+    others = a.get("others") or ()
+    if others:
+        out += "; also on " + ", ".join(_pressing_words(x) for x in others[:5])
+        if len(others) > 5:
+            out += f" and {len(others) - 5} more"
     return out[:1000]
 
 

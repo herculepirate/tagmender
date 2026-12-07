@@ -29,8 +29,8 @@ closest release) and listed afterwards - never a stop.
 3. **Either way, every credit** of the release and its recordings: producer, mixer, engineers,
    performers with instruments, composer, lyricist, arranger, conductor, orchestra, labels,
    ISRCs, work data - from MusicBrainz relationships and Discogs credits, merged.
-4. **The pressing is inferred, not only proven** (owner, 2026-12-06, superseding "pressing fields
-   only when proven"): every clue is scored across all releases of the album -
+4. **Superseded by 4a (owner, 2026-12-06, late).** *Was:* "the pressing is inferred, not only
+   proven" (owner, 2026-12-06, superseding "pressing fields only when proven"): every clue is scored across all releases of the album -
    - the copy's codes (scanned or tagged barcode, catalogue number, matrix, disc ID): decisive;
    - format from the audio itself: CD rip (44.1 kHz/16 bit, sector-aligned lengths, rip log/cue),
      vinyl rip (run-in/out, drift, side gaps), cassette, SACD/DSD, hi-res download, lossy download;
@@ -44,6 +44,18 @@ closest release) and listed afterwards - never a stop.
    code decides it, "pressing inferred" otherwise; the runner-up and the deciding clues go to the
    album's notes tag. Only when nothing separates the pressings at all does the original release
    in the copy's format stand in (album-wide tags and credits pooled, original date).
+4a. **Which release is written, three tiers (owner, 2026-12-06, late; supersedes item 4):**
+   - **Barcode** (and the codes that prove a pressing as strongly: disc ID, matrix, a shop's UPC -
+     PRF-1): the exact release, written with every field of that pressing.
+   - **Else catalogue number:** the release the catalogue number points to - a good indicator,
+     not proof of the barcode's exact pressing - written with its fields, marked as found by
+     catalogue number.
+   - **Else** the album title, album artist and year find the album's **original release**; as
+     much data and as many tags of it as can be gathered are written, and the TagMender notes tag
+     says why: not enough evidence to point to a pressing or a catalogue number, this is the best
+     that could be gathered.
+   Lengths, audio format, folder words and the like help find the album and rank candidates, but
+   no longer select a pressing on their own (PRS-1's written inference is withdrawn).
 4b. **On a clash, the closest wins** and the tagging moves forward; the evidence and the
    runner-up are written to the album's TagMender notes tag, so a later run can revisit it.
 5. **Holds exist only for filing**: an album whose set is not proven whole is tagged where it
@@ -109,6 +121,7 @@ Adopted:
 Deferred: full core extraction, CoverUp, AcoustID as a selector, per-disc watcher moves.
 Pressing (owner, 2026-12-06): inferred from every clue and written with its fields at the
 "pressing inferred" tier (1b item 4); the verifiers of item 1 still veto a contradicted guess.
+*Superseded the same day by 1b item 4a: barcode, else catalogue number, else the original release.*
 
 ## 1e. Requirements trace (2026-12-06)
 All 120 owner requirements, extracted from every session with quotes and dates, are kept privately
@@ -129,7 +142,7 @@ All 120 owner requirements, extracted from every session with quotes and dates, 
 | K. Process (independent review, measured, versions/tags, Fable advisor, ownership) | 1d item 8 | followed | - |
 | L. Privacy and safety | (constraints) | followed | - |
 
-Open conflicts resolved: the pressing is inferred from every clue and written at its tier (1b item 4); the vinyl bracket in the Album
+Open conflicts resolved: the pressing is written by barcode, else catalogue number, else the original release with a notes reason (1b item 4a, superseding item 4); the vinyl bracket in the Album
 tag (the later rule) wins over "comment only"; the plugin keeps no tag-from-names option while
 TagMender keeps its own; concurrency only after live measurement.
 
@@ -206,7 +219,14 @@ holds it together with a sibling**, and never when its release has more discs th
 brings and the siblings hold music. No rule can bypass it.
 
 ### 3.6 Watcher: autonomy earned
-**Default today (WAT-1, 2026-12-06):** with a *move* profile, one-unit moves are on: a dropped
+**Owner decision (2026-12-06, late; supersedes the WAT-1 default below and §6 item 1):** files
+placed in the watched folder trigger the look-up automatically; the engine decides their tags, and
+**the watcher moves them into the library unless detection failed to acquire tags for that
+folder** (Unresolved / no release found) - those stay in place. The plan-wide safety invariant
+(3.5: a set is never split) still applies to every move. Not yet implemented; until it is, the
+WAT-1 behaviour below is what runs.
+
+**Default before that decision (WAT-1, 2026-12-06):** with a *move* profile, one-unit moves are on: a dropped
 top-level folder (a direct child of the watched folder), or the watched folder's own loose tracks,
 is moved into the library as one unit when its plan files every music file of it into one album
 folder (one album, or one joined set) and leaves no music of it behind - and only once the whole
@@ -298,9 +318,21 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
 7. Generalise content sets (name gates removed as measured); plugin identity/pressing queues.
 
 ## 6. Decisions (made; the design is mine to own)
-1. The watcher tags in place and never moves files until step 6's numbers allow it.
+1. ~~The watcher tags in place and never moves files until step 6's numbers allow it.~~
+   Superseded by item 5.
 2. Benchmark v2: I choose and label ~200 folders from the library myself, from evidence (disc IDs,
    index matches, logs, existing correct filings); labels I cannot settle from evidence are left out,
    never guessed.
 3. The Discogs dump and AcoustID look-ups (within AcoustID's 3 per second) are used.
 4. Alignment: when the plugin and TagMender disagree on any benchmark case, nothing ships.
+5. **Watcher moves (owner, 2026-12-06, late):** the watcher looks up what is dropped, tags it with
+   the engine and moves it into the library, unless detection failed to acquire tags for that
+   folder. Never splitting a set (3.5) still holds. See 3.6.
+6. **Release tiers (owner, 2026-12-06, late):** barcode -> exact release; else catalogue number ->
+   the release it points to; else album title + album artist + year -> the original release, as
+   many of its tags as can be gathered, with a notes reason. Replaces PRS-1's written inference
+   (1b item 4a). Implemented as rule REL-2 (docs/MATCHING_RULES.md): pressing_infer.py removed;
+   a code several pressings carry writes the pick among them, marked "catalogue", never proof;
+   TAGMENDER_PRESSING = proven / catalogue / original. Interpretation (mine, 2026-12-06, open to
+   the owner): disc ID, matrix and shop UPC count as the barcode tier; a barcode several pressings
+   carry is handled as the catalogue tier (one of them written, marked catalogue).

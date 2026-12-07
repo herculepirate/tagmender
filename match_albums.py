@@ -2410,6 +2410,21 @@ def _others_credited(album_artist, track_artists) -> bool:
 _VARIOUS_HEAD = re.compile(r"v\.?\s*a\.?|various(?:\s+artists?)?", re.I)
 
 
+def spaced_name(name) -> str:
+    """FLD-3: a folder name written with underscores for spaces ("Band_Q_-_Red_Shoes_(Disc_1)")
+    read as spaced ("Band Q - Red Shoes (Disc 1)"); a name with spaces keeps its underscores,
+    only its "_-_" separators read as " - ". For reading the name only: the folder's own name and
+    the files' tags are never changed."""
+    s = str(name or "")
+    if "_" not in s:
+        return s
+    if " " in s:
+        return s.replace("_-_", " - ")
+    if not re.search(r"[^\W\d_]", s):
+        return s
+    return re.sub(r"\s+", " ", s.replace("_", " ")).strip()
+
+
 def folder_reading(album_folder):
     """FLD-2: a folder name read as "Artist - Album": (head, rest, year), else None.
     The leading year ("1997 - ...") is skipped, as read_album does, and a year between the two
@@ -2417,7 +2432,7 @@ def folder_reading(album_folder):
     taken out of the rest, never made the year. Only " - " (or " – ") splits: "Jay-Z" is one
     name. Never a head that is a year, a disc word ("CD1 - ...", "Vol. 2 - ..."), a catalogue
     number, numbers alone or Various Artists ("VA - ..."); never an empty rest."""
-    name = str(album_folder or "").strip()
+    name = spaced_name(album_folder).strip()                    # (FLD-3)
     lead = re.match(r"\s*(\d{4})\s*[-–]\s*(.*)", name)
     year = int(lead.group(1)) if lead else 0
     name = lead.group(2) if lead else name
@@ -2475,7 +2490,7 @@ def folder_artist_of(album_folder, title) -> str:
     "Band Q - Red Shoes (2007)" -> its head), "" when it gives none: one part once its years are
     removed ("2007 - Red Shoes"), or a head that is the title ("Red Shoes - Disc 1") or names a
     disc or a generic container. (The split _folder_title_of reads.)"""
-    name = re.sub(r"[\(\[\{]\s*(?:19|20)\d\d\s*[\)\]\}]", " ", str(album_folder or ""))
+    name = re.sub(r"[\(\[\{]\s*(?:19|20)\d\d\s*[\)\]\}]", " ", spaced_name(album_folder))   # (FLD-3)
     parts = [x.strip() for x in re.split(r"\s+[-\u2013]\s+", name) if x.strip()]
     parts = [x for x in parts if not re.fullmatch(r"(?:19|20)\d\d", x)]
     if len(parts) < 2:
@@ -2710,7 +2725,8 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
     title_discs = {}
     for _p, i in infos:
         title_discs.setdefault(bare_title(i.get("album")), set()).add(i["disc_eff"])
-    folder_name = _fold(re.sub(r"^\s*\d{4}\s*-\s*", "", str(album_folder or "")))
+    named = spaced_name(album_folder)          # FLD-3: the folder's name as read ("Band_Q_-_Red_Shoes")
+    folder_name = _fold(re.sub(r"^\s*\d{4}\s*-\s*", "", named))
     set_names = {t for t in bare
                  if len(bracket_discs.get(t, set()) - title_discs[t]) >= 2
                  or (len(title_discs[t]) >= 2 and (t == folder_name or bracket_discs.get(t, set()) - title_discs[t]))}
@@ -2734,10 +2750,10 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
         c = Counter(i[key] for _p, i in infos if i[key])
         return c.most_common(1)[0][0] if c else ""
 
-    m = re.match(r"\s*(\d{4})\s*-\s*(.*)", album_folder)
+    m = re.match(r"\s*(\d{4})\s*-\s*(.*)", named)
     year = top("year") or (int(m.group(1)) if m else 0)
-    title = tag_title or _set_title(infos, m.group(2) if m else album_folder) or top("album") or \
-        (m.group(2) if m else album_folder)
+    title = tag_title or _set_title(infos, m.group(2) if m else named) or top("album") or \
+        (m.group(2) if m else named)
     # FLD-2: a folder named "Artist - Album" (a flat layout: "Music/Radiohead - OK Computer", or
     # inside its artist's folder). Its head the artist we know already (the folder above, or the
     # files' artist tag): the album is the rest. Its head another name, and the files naming no
@@ -2837,7 +2853,7 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
     by_tagger = bool(id_files) and not blind and (foreign_ids or not tagmender_wrote(id_files))
     tag_mb_links, tag_discogs_links, tag_urls = source_links([i for _p, i in infos])
     tag_release_mb, tag_release_discogs = tag_release_ids([i for _p, i in infos])
-    tag_artist = set_artist(infos, album_folder) or top("artist")
+    tag_artist = set_artist(infos, named) or top("artist")
     # ARU-1: no artist tag, the files' album title, in a generic container: the artist the album
     # folder's name gives is the album's artist, compared ("Music/Elena Costa - Red Shoes") - untagged
     # files' folder name stays FLD-2's reading (capped: the folder name its only witness)
@@ -6072,7 +6088,7 @@ def label_catnos(album, limit=4):
 def _folder_title_of(album_folder, title, artist="") -> str:
     """QRY-5: the album title the folder's name gives ("1999 - Hits 1999 [FLAC]" -> "Hits 1999"),
     "" when it is the title already, names a disc or is too short to search."""
-    name = re.sub(r"[\(\[\{]\s*(?:19|20)\d\d\s*[\)\]\}]", " ", str(album_folder or ""))   # ("[1979] The Wall")
+    name = re.sub(r"[\(\[\{]\s*(?:19|20)\d\d\s*[\)\]\}]", " ", spaced_name(album_folder))   # ("[1979] The Wall"; FLD-3)
     parts = [x.strip() for x in re.split(r"\s+[-\u2013]\s+", name) if x.strip()]
     parts = [x for x in parts if not re.fullmatch(r"(?:19|20)\d\d", x)]                  # ("Artist - 1979 - Album")
     if len(parts) >= 2 and artist and mc.artist_sim(parts[0], artist) >= 0.85:

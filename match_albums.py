@@ -1818,9 +1818,15 @@ def _drop_duplicate_tracks(files, info):
                 (info[p].get("disc") and info[p].get("disc") == info[k].get("disc")) or not flat_set
             return bool(by_title and apart and info[p].get("num") and
                         info[p].get("num") == info[k].get("num") and d <= 1.5)
+        def other_number(p, k):
+            # (TRK-10b: two files of one folder numbered apart - "4-Track 01" and "10-Track 01", 0.03 s
+            # apart - are two tracks however alike their titles and lengths; only the same audio
+            # (its checksum, by_title False) makes them one)
+            return p.parent == k.parent and bool(info[p].get("num")) and bool(info[k].get("num")) and \
+                info[p]["num"] != info[k]["num"]
         for p in sorted(group, key=preference):
             if any(close(p, k)
-                   and not (by_title and (_other_disc(p, k, info) or _other_audio(p, k, info)))
+                   and not (by_title and (_other_disc(p, k, info) or _other_audio(p, k, info) or other_number(p, k)))
                    for k in kept):
                 gone.append(p)
             else:

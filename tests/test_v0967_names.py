@@ -2,6 +2,10 @@
 # FLD-3: a folder name written with underscores for spaces ("Band_Q_-_Red_Shoes_(Disc_1)") is read
 # as if spaced - its artist, title and disc marker as any other folder name's; titles in the tags
 # stay as they are.
+# TRK-10b: two files of one folder whose track numbers differ are never one track saved twice by
+# their title and length alone ("4-Track 01" and "10-Track 01", 0.03 s apart: two discs' first
+# tracks named by number) - only the same audio (its checksum) makes them one; every file of the
+# folder is in the album or listed as a copy left out.
 # Synthetic silent files in temporary folders, made-up names; no network, no library.
 import shutil
 import subprocess
@@ -9,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_engine as te  # noqa: E402,F401  (isolates XDG dirs first)
@@ -63,6 +68,47 @@ class FLD3_UnderscoreNames(unittest.TestCase):
         a = ma.read_album(d, d.parent.name, d.name)
         self.assertEqual(a["title"], "snake_case_title")
         self.assertEqual(a["folder_title"], "Red Shoes")
+
+
+_READ_FILE = ma.read_file
+
+
+def read_without_md5(path, before=None):
+    """read_file as for a FLAC whose encoder left the audio checksum empty (the benchmark's)."""
+    i = _READ_FILE(path, before)
+    i["audio_md5"] = 0
+    return i
+
+
+class TRK10b_NumberedApart(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="tm-trk10b-"))
+        p = mock.patch.object(ma, "read_file", read_without_md5)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_TRK10b_same_title_and_length_other_numbers_are_both_kept(self):
+        d = self.tmp / "Band Q - Box"
+        for name, secs in (("4-Track 01", 20.0), ("10-Track 01", 20.03), ("4-Track 02", 31), ("10-Track 02", 44)):
+            flac(d / f"{name}.flac", secs)
+        a = ma.read_album(d, d.parent.name, d.name)
+        names = sorted(Path(t["path"]).name for t in a["tracks"])
+        self.assertEqual(names, sorted(p.name for p in d.iterdir()), a["dropped_tracks"])
+        self.assertEqual(a["dropped_tracks"], [])
+
+    def test_TRK10b_every_file_is_in_the_album_or_listed_dropped(self):
+        d = self.tmp / "Band Q - Red Shoes"
+        flac(d / "01 - Song.flac", 20.0, title="Song", track="1")
+        shutil.copy2(d / "01 - Song.flac", d / "01 - Song (1).flac")       # (a copy: one of them listed)
+        flac(d / "05 - Song.flac", 20.02, title="Song", track="5")          # (another number: kept)
+        a = ma.read_album(d, d.parent.name, d.name)
+        seen = sorted([Path(t["path"]).name for t in a["tracks"]] + list(a["dropped_tracks"]))
+        self.assertEqual(seen, sorted(p.name for p in d.iterdir()))
+        self.assertEqual(len(a["dropped_tracks"]), 1)
+        self.assertIn("05 - Song.flac", [Path(t["path"]).name for t in a["tracks"]])
 
 
 if __name__ == "__main__":

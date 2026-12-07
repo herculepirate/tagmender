@@ -5508,6 +5508,11 @@ class Engine:
             # (the discs, read alone, left the matcher's last answer theirs: the album's own
             # answer is what its proposal, candidates and scans report are of)
             self._last_out = out
+        # ORN-1: the names agree and only a number keeps a release from fitting: the album's original
+        # release, album-wide (before the album known from your tags alone writes nothing of a database)
+        orig = self._names_original(out, album, files, base, errors) if partial_ok and not alone else None
+        if orig:
+            return orig
         known = self._known_from_own_tags(out, files, base) if partial_ok and not alone else None
         if known:
             return known
@@ -8989,6 +8994,126 @@ class Engine:
                                 reason="album known from your tags", why=why, notes=[words],
                                 release=_as_your_files_name_it(files))
 
+    def _names_original(self, out, album, files, base, errors):
+        """ORN-1 (ARCHITECTURE_V2 1b items 2 and 4a; REL-2's third tier): album title and album
+        artist agree with MusicBrainz's candidates (ORN_MIN_SIM each) and only the matcher's numeric
+        gates stand in the way (ORN_GATES: the track count, the lengths, the confidence, a tie of
+        pressings, track numbers repeated) - the album's original release is written album-wide: the
+        release group of those candidates - one group; several same-named ones: the one your folder or
+        tag year names, else the one holding exactly your track count, else none - when some release of
+        it holds your copy's discs within a track each, or half your lengths agree with the best
+        candidate's (a same-named single or box of other track counts is no fit). Its original
+        (match_core.original_in_listing: the earliest in what your copy was made from) gives the
+        album's fields only (ORN_FIELDS: no release ID, no track's), below replace_min_confidence (it
+        fills what your tags lack), album only, marked Partial with the original tier and a notes
+        reason, never filed on it (kept_in_place). None otherwise."""
+        if not (self.use_mb and self._accepts("album") and out and out.get("status") in PARTIAL_FROM) \
+                or _provider_failed(errors) or getattr(self, "_trialling", False) or not files:
+            return None
+        best = out.get("best") or {}
+        why = [str(w) for w in out.get("why") or ()]
+        if not why or not all(ORN_GATES.match(w) for w in why) or \
+                float(best.get("artist_sim") or 0) < ORN_MIN_SIM or float(best.get("title_sim") or 0) < ORN_MIN_SIM:
+            return None
+        named = [str(s.get("id")) for s in out.get("mb_scored") or ()
+                 if float(s.get("artist_sim") or 0) >= ORN_MIN_SIM and float(s.get("title_sim") or 0) >= ORN_MIN_SIM]
+        if not named:
+            return None
+        ws = "https://musicbrainz.org/ws/2"
+        groups = {}                                   # release group -> its listing (release browse, media)
+        try:
+            for rid in named[:ORN_LOOKUPS]:
+                rel = self.http.get_json(f"{ws}/release/{rid}?inc=release-groups&fmt=json", "mb") or {}
+                gid = str((rel.get("release-group") or {}).get("id") or "")
+                if gid and gid not in groups:
+                    groups[gid] = self.http.get_json(f"{ws}/release?release-group={gid}&inc=media&limit=100&fmt=json",
+                                                     "mb") or {}
+        except ma.ProviderUnavailable as exc:
+            # (a busy database is no verdict: the album stays for the busy closest, looked up again)
+            errors[{"mb": "musicbrainz"}.get(exc.host, exc.host)] = exc.kind
+            return None
+        mine = {}
+        for t in album.get("tracks") or ():
+            d = int(t.get("disc") or 1)
+            mine[d] = mine.get(d, 0) + 1
+        n = len(files)
+
+        def layout(r):
+            return [int(m.get("track-count") or 0) for m in
+                    sorted(r.get("media") or (), key=lambda m: int(m.get("position") or 0))]
+
+        def holds(r, slack):
+            media = layout(r)
+            if not media:
+                return False
+            if len(mine) > 1 or len(media) == 1:
+                return all(d <= len(media) and abs(k - media[d - 1]) <= slack for d, k in mine.items()) and \
+                    (slack or len(mine) == len(media))
+            return abs(n - sum(media)) <= slack * len(media)      # (your discs not told apart: the whole)
+        m = re.match(r"durations (\d+)/(\d+) agree", next((e for e in evidence_of(out, best)
+                                                           if str(e).startswith("durations ")), ""))
+        lengths_agree = bool(m and int(m.group(2)) and int(m.group(1)) * 2 >= int(m.group(2)))
+        best_group = ""
+        if str(best.get("source") or "") in ("mb", "musicbrainz"):
+            best_group = next((g for g, doc in groups.items()
+                               if any(str(r.get("id")) == str(best.get("id")) for r in doc.get("releases") or ())), "")
+        fit = {g: doc for g, doc in groups.items()
+               if any(holds(r, 1) for r in doc.get("releases") or ()) or (lengths_agree and g == best_group)}
+        if len(fit) > 1:
+            year = str(album.get("year") or "")[:4]
+            by_year = {g: doc for g, doc in fit.items()
+                       if year and any(str(r.get("date") or "")[:4] == year for r in doc.get("releases") or ())}
+            fit = by_year if len(by_year) == 1 else {
+                g: doc for g, doc in (by_year or fit).items() if any(holds(r, 0) for r in doc.get("releases") or ())}
+        if len(fit) != 1:
+            return None
+        gid, doc = next(iter(fit.items()))
+        kind = _copy_made_from(album)
+        oid = mc.original_in_listing(doc, kind, n) or mc.original_in_listing(doc, kind, 0)
+        if not oid:
+            return None
+        ps = self.profile.picard_tags()
+        try:
+            rel = self.http.get_json(f"{ws}/release/{oid}?inc={mb_tags.inc_for(ps)}&fmt=json", "mb")
+            tags = mb_tags.release_tags(rel, ps) if rel else []
+        except ma.ProviderUnavailable as exc:
+            errors[{"mb": "musicbrainz"}.get(exc.host, exc.host)] = exc.kind
+            return None
+        except Exception as exc:                          # (never more than the fallback it is)
+            self.log.info("ORN-1: the original %s of %s: %s", oid, base.get("source_dir"), exc)
+            return None
+        if not tags:
+            return None
+        wide = {k: list(v) for k, v in tags[0].items() if k in ORN_FIELDS and v
+                and all(t.get(k) == v for t in tags[1:])}
+        if not (wide.get("album") and wide.get("albumartist")):
+            return None
+        wide["musicbrainz_releasegroupid"] = [gid]
+        first = wide.get("originaldate") or wide.get("originalyear")
+        if first:
+            wide["date"] = list(first)
+        when = (first or [""])[0]
+        gates = "; ".join(why)
+        words = (f"album title and album artist name {wide['albumartist'][0]} - {wide['album'][0]}, but no release "
+                 f"fits your files ({gates}): written album-wide from its original release, {oid}"
+                 + (f" ({when})" if when else "") + ", never filed on it (ORN-1)")
+        note = (f"original release: your album title and album artist name this album, and no release of it fits "
+                f"your files ({gates}) - the album's original release, {oid}, stands in, album-wide only (ORN-1)")
+        thr = planmod._threshold(self.profile, "replace_min_confidence")
+        codes = [c for c in reasons.classify(gates) if c != "other"] or ["low_confidence"]
+        p = planmod.Proposal(**base, status="identified", tier="album_only",
+                             targets=[dict((k, list(v)) for k, v in wide.items()) for _ in files],
+                             provider="musicbrainz", release_id="", url=f"https://musicbrainz.org/release-group/{gid}",
+                             confidence=min(float(best.get("confidence") or 0), max(0.0, float(thr) - 0.1)),
+                             reason=reasons.encode(words, codes), reason_codes=codes,
+                             why=list(why) + [words], evidence=evidence_of(out, best),
+                             release={k: list(wide[k]) for k in ("album", "albumartist", "date") if wide.get(k)})
+        p.provenance = dict.fromkeys(wide, "musicbrainz")
+        p.kept_in_place = words
+        p.notes = [words]
+        p.pressing_tier, p.pressing_notes = "original", note
+        return p
+
     def _known_from_own_tags(self, out, files, base):
         """Album known from your own tags, with no database field written: a database lists
         this artist's album but not in a form that can be matched (a promo, a sampler, a
@@ -12292,6 +12417,15 @@ _PICK_TRACK_KEYS = ("tracknumber", "totaltracks", "discnumber", "totaldiscs", "m
 # ORG-1: what your copy was made from as MusicBrainz names the medium (the plugin's MEDIA_OF_KIND)
 _MEDIA_OF_KIND = {"digital": "Digital Media", "vinyl": "Vinyl", "cassette": "Cassette", "cd": "CD"}
 ORG_MIN_ARTIST = 0.4          # ORG-1: an artist this unlike yours is another's album (the plugin's ALBUM_MIN_ARTIST)
+# ORN-1: the album's original release by its names, when only the matcher's numbers say no
+ORN_MIN_SIM = 0.85            # (album artist and album title, each, at least this alike)
+ORN_LOOKUPS = 10              # (the named candidates whose release groups are read, at most)
+ORN_GATES = re.compile(r"track count differs$|only \d+% of durations agree$|confidence [\d.]+ < [\d.]+$|"
+                       r"\d+ files share their track numbers on one disc\b|"
+                       r"runner-up \S+ within [\d.]+ points \(likely another pressing\)$|"
+                       r"pressing chosen by track lengths alone; ")
+ORN_FIELDS = ("album", "albumartist", "albumartists", "albumartistsort", "musicbrainz_albumartistid",
+              "originaldate", "originalyear", "releasetype", "compilation")
 
 
 ALBUM_MIN_CONFIDENCE = 50.0      # PRF-1 (C): below, a Discogs candidate is not the album (the plugin's)

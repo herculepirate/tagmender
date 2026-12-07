@@ -4926,6 +4926,32 @@ def aru1_title_artists(best, scored, cfg) -> list:
     return groups
 
 
+def aru1_held(res, other, cfg=None):
+    """ARU-1 across the databases: RES, one database's result, sure by ARU-1 alone (classify's
+    best["aru1_decided"]: no artist known, the title, track count and lengths deciding) is held
+    when its candidates and title hits together with OTHER's (the other database's result) hold
+    releases of the title by two artists or more. Each database is classified alone, and the
+    other's search may answer after it (2026-12-07 review: a rival only Discogs found let
+    MusicBrainz's pick through). RES as it was otherwise."""
+    best = (res or {}).get("best")
+    if not best or res.get("status") != "auto" or not best.get("aru1_decided"):
+        return res
+    cfg = dict(cfg or DEFAULT_CFG)
+    if isinstance(best["aru1_decided"], dict):
+        cfg.update(best["aru1_decided"])                 # (the thresholds classify decided by)
+    theirs = list((other or {}).get("scored") or ([other["best"]] if (other or {}).get("best") else []))
+    hits = [h for s in [best] + theirs for h in s.get("title_hit_artists") or ()]
+    rivals = aru1_title_artists(dict(best, title_hit_artists=tuple(hits)),
+                                list(res.get("scored") or [best]) + theirs, cfg)
+    if len(rivals) < 2:
+        return res
+    notes = [n for n in best.get("notes") or () if not n.endswith("(ARU-1)")]
+    return dict(res, status="review", best=dict(best, aru1_decided=False, notes=notes),
+                why=list(res.get("why") or []) + [
+                    f"no artist known, and {len(rivals)} artists have releases titled so "
+                    f"({', '.join(rivals[:3])}): the lengths cannot tell whose this is (ARU-1)"])
+
+
 def score_candidate(album, cand, cfg, ocr_text=""):
     """Score one candidate against one album. Returns a dict with the
     confidence (0-100), the evidence for it and every gate that failed."""
@@ -6679,12 +6705,15 @@ def classify(scored, cfg):
         # guess, and a guess writes another track's IDs; nothing excuses it, a code neither)
         why.append(f"{best['numbers_repeat']} files share their track numbers on one disc: which disc "
                    "each is on is not known")
+    best.pop("aru1_decided", None)
     if proven and best["artist_sim"] < cfg["auto_min_artist"] and not split_credit:
         best["notes"] = best["notes"] + [f"artist differs from the folder's; {proof} proves the album, "
                                          f"so it is credited as the database does "
                                          f"({best['cand'].get('artist')})"]
     elif best["artist_sim"] < cfg["auto_min_artist"] and artist_unknown_fits(best, cfg) \
             and len(aru1_title_artists(best, scored, cfg)) < 2:
+        # (combine checks again with the other database's answer: aru1_held)
+        best["aru1_decided"] = {"auto_min_title": cfg["auto_min_title"], "auto_min_artist": cfg["auto_min_artist"]}
         best["notes"] = best["notes"] + [f"no artist known (your files name none): the title, the track count and "
                                          f"every length decide, credited as the database does "
                                          f"({best['cand'].get('artist')}) (ARU-1)"]
@@ -7950,6 +7979,8 @@ def _combine(mb_result, dg_result, countries=None, prefs=None):
     release your files are already tagged with is kept; only then does the preferred
     database's pick stand, in place of a guess. Neither: as above."""
     prefer = preferred_source(mb_result, dg_result)
+    # ARU-1: an unknown artist decided by one database alone, held if the other's answer names a rival
+    mb_result, dg_result = aru1_held(mb_result, dg_result), aru1_held(dg_result, mb_result)
     mb_result, dg_result = _yields_to_lengths(mb_result, dg_result), _yields_to_lengths(dg_result, mb_result)
     mb_result, dg_result = _yields_to_audio(mb_result, dg_result), _yields_to_audio(dg_result, mb_result)
     mb_result, dg_result = _yields_to_cd(mb_result, dg_result, prefs), _yields_to_cd(dg_result, mb_result, prefs)

@@ -2117,7 +2117,14 @@ def _slots_of(album, cand, sc):
             "release_tracks": view.get("full_tracks") or len(cand.get("tracks") or [])}
 
 
-CONTENT_MIN_TRACKS = 5            # (IDX-1: the fewest tracks an album is identified by, by lengths alone)
+CONTENT_MIN_TRACKS = 6            # (IDX-1: the fewest tracks an album is identified by, by lengths alone -
+                                  # random real lengths of five tracks find an aligned hit 40% of the time)
+CONTENT_WIDE_MIN_TRACKS = 8       # (IDX-1: an aligned hit taken album-wide by its lengths alone, no names
+                                  # agreeing: 6 tracks find one by chance 7.5-10%, 7 about 1%; review 2026-12-07)
+# (IDX-1: the refusals of the release's own read of the files an aligned or name-numbered hit is taken
+# album-wide for - its track count, its numbering; any other doubt leaves the album as it was)
+CONTENT_WIDE_REFUSALS = ("the release you chose does not fit the files: the matched release's tracks could not be read",
+                         "its discs as the file names number them are not the release's numbering")
 
 # (a track's own fields: never given to a file its release does not list - _ride_extras)
 _TRACK_OWN = ("title", "tracknumber", "musicbrainz_recordingid", "musicbrainz_trackid", "musicbrainz_releasetrackid",
@@ -3557,10 +3564,13 @@ class Engine:
                 {str(f) for f in got.files} != {str(f) for f in files}:
             self.log.info("%s: '%s' (%s), found by its discs' lengths, not confirmed: %s", g.folder,
                           h.get("title"), gid, got.reason or "its track lengths do not all agree")
-            if (aligned or by_names) and not h["missing"] and not alts:
+            if (aligned or by_names) and not h["missing"] and not alts and \
+                    str(got.reason or "") in CONTENT_WIDE_REFUSALS and \
+                    (sum(map(len, lengths)) >= CONTENT_WIDE_MIN_TRACKS or self._names_agree(g, h)):
                 # (IDX-1: a disc aligned with a track missing, or discs told apart by their file
                 # names only, which the release's own read of the files turns away for its count or
-                # numbering: the album at album level - its original release, never this pressing's)
+                # numbering: the album at album level - its original release, never this pressing's -
+                # when its own names agree with it or enough lengths do: review 2026-12-07)
                 return self._content_album_wide(g, files, extras, h, gid)
             return None
         if extras:
@@ -3596,10 +3606,15 @@ class Engine:
         its release group's original (_group_original_wide: no release ID, no track's field), album
         only, Partial, TAGMENDER_PRESSING=original with the notes reason, never filed on it. None when
         the release or its group cannot be read."""
+        ur = self.profile["unresolved"]
+        if not (ur.get("allow_partial", True) and self._accepts("partial") and self._accepts("album")):
+            return None                                  # (the profile takes no Partial: as identified)
         ws, errors = "https://musicbrainz.org/ws/2", {}
         try:
-            rel = self.http.get_json(f"{ws}/release/{gid}?inc=release-groups&fmt=json", "mb") or {}
-            group = str((rel.get("release-group") or {}).get("id") or "")
+            group = str(h.get("release_group_gid") or "")
+            if not group:
+                rel = self.http.get_json(f"{ws}/release/{gid}?inc=release-groups&fmt=json", "mb") or {}
+                group = str((rel.get("release-group") or {}).get("id") or "")
             doc = self.http.get_json(f"{ws}/release?release-group={group}&inc=media&limit=100&fmt=json",
                                      "mb") if group else None
         except ma.ProviderUnavailable:
@@ -3639,21 +3654,37 @@ class Engine:
         return p
 
     @staticmethod
-    def _names_disagree(g: Group, h) -> bool:
-        """IDX-1: the files' album and artist tags - their folder's name when they have none - say
-        another album than release H: the title unlike (< 0.6) and the artist other (a "Hidden
-        Album" by "Other Artist" of the same lengths). Nothing said: no disagreement."""
+    def _names_said(g: Group):
+        """IDX-1: the album and artist the files' tags - their folder's name when they have none,
+        "Artist - Title (1999)" - say: (album, artist), "" each where nothing says it."""
         metas = [ex.read_meta(f) for f in list(g.files)[:3]]
         album = next((_first(m, "album") for m in metas if _first(m, "album")), "")
         artist = next((_first(m, "albumartist") or _first(m, "artist") for m in metas
                        if _first(m, "albumartist") or _first(m, "artist")), "")
         if not album:
-            # (no tags: the folder's name only where it names an album, "Artist - Title (1999)" -
-            # "Stuff", "unknown rip", "CD1" say nothing)
+            # (no tags: the folder's name only where it names an album - "Stuff", "unknown rip",
+            # "CD1" say nothing)
             m = re.match(r"^\s*(?!(?:19|20)\d\d\s)(.+?)\s+-\s+(.+)$", Path(g.folder).name)
             if not m:
-                return False
+                return "", artist
             artist, album = artist or m.group(1), _bare_name(m.group(2))
+        return album, artist
+
+    @classmethod
+    def _names_agree(cls, g: Group, h) -> bool:
+        """IDX-1: the files' album and artist (_names_said) each name release H (ORN_MIN_SIM) - a
+        positive agreement, not merely nothing against it."""
+        album, artist = cls._names_said(g)
+        title, who = str(h.get("title") or ""), str(h.get("artist") or "")
+        return bool(album and artist and title and who) and mc.title_sim(album, title) >= ORN_MIN_SIM and \
+            mc.artist_sim(artist, who) >= ORN_MIN_SIM
+
+    @classmethod
+    def _names_disagree(cls, g: Group, h) -> bool:
+        """IDX-1: the files' album and artist tags - their folder's name when they have none - say
+        another album than release H: the title unlike (< 0.6) and the artist other (a "Hidden
+        Album" by "Other Artist" of the same lengths). Nothing said: no disagreement."""
+        album, artist = cls._names_said(g)
         title, who = str(h.get("title") or ""), str(h.get("artist") or "")
         if not album or not title:
             return False

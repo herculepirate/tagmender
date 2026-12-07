@@ -6,9 +6,10 @@ track it lacks:
     album mixed in one folder (each "Track 01" once per disc);
 (b) a disc the index aligned with a track missing is taken at album level (album only, the
     album's original release, never its pressing's IDs) when the release's own read of the files
-    turns it away for its track count;
-(c) CONTENT_MIN_TRACKS: an album of five tracks is identified by its lengths too (a few, three, still
-    prove nothing).
+    turns it away for its track count - and its names agree or eight tracks were compared
+    (review 2026-12-07: tests/test_v0961_wa_review_engine.py);
+(c) CONTENT_MIN_TRACKS stays 6 (review 2026-12-07: five random real lengths find an aligned hit 40%
+    of the time).
 Another album's names on the files still win over the lengths. Synthetic, mocked providers."""
 import os as _prf_os  # noqa: E402
 
@@ -37,6 +38,7 @@ import plan as pl  # noqa: E402
 A = (61, 74, 87, 99, 112, 125, 138, 151)          # (disc 1's track lengths, s)
 B = (66, 79, 92, 104, 117, 130, 143)              # (disc 2's)
 EIGHT = (63, 76, 89, 101, 114, 127, 140, 153)     # (a one-disc album's)
+NINE = EIGHT + (166,)                             # (one of nine tracks: eight compared)
 FIVE = (67, 81, 95, 108, 121)                     # (an EP's)
 
 
@@ -54,11 +56,23 @@ class GroupDiscHttp(t10.DiscHttp):
         return super().get_json(url, host)
 
 
+def index_group(gid):
+    """The release group the release index gives release GID (as MusicBrainz's own: one dump)."""
+    import sqlite3
+    import release_index as ri
+    conn = sqlite3.connect(str(ri.default_index_path()))
+    try:
+        row = conn.execute("SELECT release_group_gid FROM release WHERE gid = ?", (gid,)).fetchone()
+    finally:
+        conn.close()
+    return row[0] if row and row[0] else f"rg-{gid}"
+
+
 def mb(gid, title, discs):
     rel = t10.release(gid, title, tuple(f"P{k}" for k in range(len(discs))),
                       lens={k: [s * 1000 for s in d] for k, d in enumerate(discs)}, barcode="",
                       disc_titles=[""] * len(discs))
-    rel["release-group"] = dict(rel["release-group"], id=f"rg-{gid}", title=title)
+    rel["release-group"] = dict(rel["release-group"], id=index_group(gid), title=title)
     return rel
 
 
@@ -128,18 +142,18 @@ class IDX1Blocked(IDXBase):
 
     def test_IDX1_a_disc_missing_a_track_is_the_album_not_its_pressing(self):
         top = self.lib / "Stuff" / "unknown rip"
-        mine = EIGHT[:3] + EIGHT[4:]                       # (track 4 missing)
+        mine = NINE[:3] + NINE[4:]                         # (track 4 missing: eight compared, no names)
         for i, s in enumerate(mine):
             flac(top, f"Track {i + 1:02d}.flac", s, freq=300 + 20 * i)
-        (gid,) = self.build([("Eight Pieces", [EIGHT])])
-        http = GroupDiscHttp(mb=[mb(gid, "Eight Pieces", [EIGHT])])
+        (gid,) = self.build([("Nine Pieces", [NINE])])
+        http = GroupDiscHttp(mb=[mb(gid, "Nine Pieces", [NINE])])
         eng, props = self.run_plan(http)
         p = props[0]
         self.assertEqual((p.status, p.tier, p.release_id), ("identified", "album_only", ""), (p.reason, p.why))
         self.assertEqual(pl.pressing_tier_of(p), "original")
         self.assertTrue(any("IDX-1" in n for n in p.notes or ()), p.notes)
         self.assertFalse(any(t.get("musicbrainz_albumid") or t.get("musicbrainz_recordingid") for t in p.targets))
-        self.assertEqual({(t.get("musicbrainz_releasegroupid") or [""])[0] for t in p.targets}, {f"rg-{gid}"})
+        self.assertEqual({(t.get("musicbrainz_releasegroupid") or [""])[0] for t in p.targets}, {index_group(gid)})
         self.assertTrue(p.kept_in_place, "never filed on lengths alone")
         self.second_run_writes_nothing_more(eng, p, http)
 
@@ -153,17 +167,16 @@ class IDX1Blocked(IDXBase):
         _eng, props = self.run_plan(GroupDiscHttp(mb=[mb(gid, "Eight Pieces", [EIGHT])]))
         p = props[0]
         self.assertFalse(any("IDX-1" in n for n in p.notes or ()), p.notes)
-        self.assertFalse(any((t.get("musicbrainz_releasegroupid") or [""])[0] == f"rg-{gid}" for t in p.targets))
+        self.assertFalse(any((t.get("musicbrainz_releasegroupid") or [""])[0] == index_group(gid) for t in p.targets))
 
-    def test_IDX1_five_tracks_are_enough_three_are_not(self):
+    def test_IDX1_five_tracks_are_not_enough(self):
         top = self.lib / "Stuff" / "ep rip"
         for i, s in enumerate(FIVE):
             flac(top, f"Track {i + 1:02d}.flac", s, freq=300 + 20 * i)
         (gid,) = self.build([("Five Pieces", [FIVE])])
         _eng, props = self.run_plan(GroupDiscHttp(mb=[mb(gid, "Five Pieces", [FIVE])]))
-        self.assertEqual(props[0].status, "identified", (props[0].reason, props[0].why))
-        self.assertTrue(any("IDX-1" in n for n in props[0].notes or ()), props[0].notes)
-        self.assertGreater(engine.CONTENT_MIN_TRACKS, 3)
+        self.assertFalse(any("IDX-1" in n for n in props[0].notes or ()), props[0].notes)
+        self.assertEqual(engine.CONTENT_MIN_TRACKS, 6)
 
 
 if __name__ == "__main__":

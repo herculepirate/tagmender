@@ -2946,6 +2946,8 @@ class Planner:
                  # (every file of the album as found: for a release the user chooses for it)
                  "album_files": sorted({str(x) for x in (getattr(prop, "group_files", None) or prop.files or [])})}
         entry["notes"].extend(getattr(prop, "notes", None) or [])
+        if getattr(prop, "busy_closest", ""):          # (OUT-2/HF-4: the app looks it up again by itself)
+            entry["identification"]["busy_closest"] = prop.busy_closest
         if getattr(prop, "one_release_folders", None):
             # DSC-11: the album folders one release joins (each remembered by the watcher and undo)
             entry["one_release"] = list(dict.fromkeys(str(x) for x in prop.one_release_folders))

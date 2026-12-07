@@ -2550,12 +2550,13 @@ class Overview(QWidget):
         return False
 
     def busy_rows(self) -> list:
-        """OUT-3: the list's albums held because a database was busy (no verdict on them), once each."""
-        from .common import busy_held
+        """OUT-3: the list's albums held because a database was busy (no verdict on them), and
+        those written from a busy database's closest (OUT-2/HF-4), once each."""
+        from .common import busy_retried
         seen, out = set(), []
         for a in self.model.albums:
             k = self.album_key(a)
-            if k not in seen and busy_held(a):
+            if k not in seen and busy_retried(a):
                 seen.add(k)
                 out.append(a)
         return out
@@ -2565,10 +2566,10 @@ class Overview(QWidget):
     def note_busy_modes(self, albums, mode):
         """OUT-3: the sources each album a busy database held was looked up with - asked again with
         the same ones, never with whatever the Sources box shows by then."""
-        from .common import busy_held
+        from .common import busy_retried
         modes = self.__dict__.setdefault("_busy_mode", {})
         for a in albums:
-            if busy_held(a):
+            if busy_retried(a):
                 modes[self.album_key(a)] = mode or "profile"
 
     def work_ended_busy(self):
@@ -2641,9 +2642,10 @@ class Overview(QWidget):
             return False
 
     def may_look_up_busy(self, a) -> bool:
-        """OUT-3: album A, held for a busy database, can be looked up again now (or queued)."""
-        from .common import busy_held
-        return bool(a and busy_held(a) and not (getattr(self, "running", False) and not getattr(self, "looking", None)))
+        """OUT-3: album A, held for a busy database (or written from its closest, OUT-2), can be
+        looked up again now (or queued)."""
+        from .common import busy_retried
+        return bool(a and busy_retried(a) and not (getattr(self, "running", False) and not getattr(self, "looking", None)))
 
     def look_up_busy(self, a):
         """OUT-3: the bar's Look Up Again on an album a busy database held: looked up now (queued

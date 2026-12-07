@@ -70,6 +70,12 @@ def busy_held(album) -> list:
     a = album or {}
     if a.get("status") != "unresolved":
         return []
+    return _busy_names(a)
+
+
+def _busy_names(a) -> list:
+    """The databases (MusicBrainz, Discogs) album A's look-up found busy or not answering, [] when
+    its reason names none."""
     ident = a.get("identification") or {}
     codes = a.get("reason_codes") or ident.get("reason_codes") or ()
     if not any(c in BUSY_CODES for c in codes):
@@ -79,6 +85,20 @@ def busy_held(album) -> list:
     names += [_DATABASES[c[:-len("_unavailable")]] for c in codes
               if c in ("musicbrainz_unavailable", "discogs_unavailable")]
     return list(dict.fromkeys(names))
+
+
+def busy_retried(album) -> list:
+    """OUT-3, OUT-2/HF-4: the databases that did not answer for an album the app looks up again by
+    itself - one held for them (busy_held), or one written from a busy database's closest
+    (identification busy_closest: its reason promises it is looked up again), not yet applied;
+    [] for any other album. Only the retry counts it: its row is ticked and labelled as before."""
+    a = album or {}
+    if a.get("status") == "unresolved":
+        return busy_held(a)
+    if a.get("status") not in ("ready", "unchanged", "skipped") or \
+            not (a.get("identification") or {}).get("busy_closest"):
+        return []
+    return _busy_names(a)
 
 
 def label_for(album):

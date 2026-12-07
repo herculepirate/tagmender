@@ -79,7 +79,8 @@ class IDX1(IDXBase):
         self.assertTrue(any("IDX-1" in n for n in p.notes), p.notes)
 
     def test_IDX1_a_hidden_track_rides_with_the_album(self):
-        self.untagged(self.lib / "Stuff" / "unknown rip", SIX, extra=40)
+        # (decision 17: an aligned content hit needs names that agree - the folder names the album)
+        self.untagged(self.lib / "Stuff" / "Miles Davis - Six Pieces", SIX, extra=40)
         (gid,) = self.build([("Six Pieces", [SIX])])
         eng = self.engine(t10.DiscHttp(mb=[self.mb(gid)]))
         p = eng.proposals(self.lib)[0]

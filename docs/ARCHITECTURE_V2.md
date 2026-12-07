@@ -467,3 +467,8 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    withdrawn. Also from the review: the rival check of an unknown-artist pick reads the album's own
    title hits (a Discogs rival found by the search counts even when its details fail); a one-disc
    tie keeps disc numbers only when they read 1 of 1 (never a box disc's set numbering).
+   Implemented (f2a2498): gate 89.9 % right album (-0.6: seven cases with a track missing or extra
+   and no agreeing names now unresolved, none written wrong), false identifications 3, held 0,
+   wrong joins 0, idempotent 99.6 %. Four existing tests that took an unnamed aligned hit now name
+   the album in their folder. Set joins (SET-1, DSC-10) still accept aligned hits; wrong joins are 0
+   on the benchmark - their content evidence is step 7's.

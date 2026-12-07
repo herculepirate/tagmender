@@ -141,7 +141,8 @@ class IDX1Blocked(IDXBase):
         self.assertEqual(engine._name_discs(["/x/1-01 A.flac", "/x/2-01 B.flac", "/x/Bonus.flac"]), {})
 
     def test_IDX1_a_disc_missing_a_track_is_the_album_not_its_pressing(self):
-        top = self.lib / "Stuff" / "unknown rip"
+        # (decision 17: an aligned content hit needs names that agree - the folder names the album)
+        top = self.lib / "Stuff" / "Miles Davis - Nine Pieces"
         mine = NINE[:3] + NINE[4:]                         # (track 4 missing: eight compared, no names)
         for i, s in enumerate(mine):
             flac(top, f"Track {i + 1:02d}.flac", s, freq=300 + 20 * i)

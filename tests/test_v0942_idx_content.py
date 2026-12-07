@@ -66,7 +66,10 @@ class IDX1(IDXBase):
         return t10.release(gid, title, ("Piece",), lens={0: [s * 1000 for s in SIX]}, barcode="")
 
     def test_IDX1_an_untagged_album_is_identified_by_its_lengths(self):
-        top = self.untagged(self.lib / "Stuff" / "unknown rip", SIX)
+        # (IDX-1 (d), 2026-12-07: an exact content hit under 7 tracks needs names that agree - the
+        # folder names the album here; six untagged tracks in "Stuff/unknown rip" write nothing now,
+        # tests/test_v0963_idx1_content_proof.py; seven are identified by their lengths alone there)
+        top = self.untagged(self.lib / "Miles Davis" / "Miles Davis - Six Pieces", SIX)
         (gid,) = self.build([("Six Pieces", [SIX])])
         eng = self.engine(t10.DiscHttp(mb=[self.mb(gid)]))
         props = eng.proposals(self.lib)
@@ -112,9 +115,11 @@ class IDX1(IDXBase):
 
     def test_IDX1_a_pick_below_auto_is_never_proven(self):
         import plan as pl
-        self.untagged(self.lib / "Stuff" / "unknown rip", SIX)
+        # (IDX-1 (d): names that agree, as above - the content hit is taken, then checked here)
+        self.untagged(self.lib / "Miles Davis" / "Miles Davis - Six Pieces", SIX)
         (gid,) = self.build([("Six Pieces", [SIX])])
         p = self.engine(t10.DiscHttp(mb=[self.mb(gid)])).proposals(self.lib)[0]
+        self.assertEqual((p.status, p.release_id), ("identified", gid), p.why)
         if float(p.confidence or 0) < 90:
             self.assertTrue(p.guessed_pick)
             self.assertFalse(pl._proven(p))

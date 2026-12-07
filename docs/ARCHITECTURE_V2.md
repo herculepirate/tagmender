@@ -444,3 +444,15 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    joins 0, wrong moves 14, idempotent 99.6 %. Wave B's list: a Discogs-only rival for ARU-1
    (thread timing), one-digit disc boxes, numeric titles' discs, other performances within the
    length tolerance, exact content hits under 7 tracks need agreeing names, sets left split.
+16. **Wave B engine side and the split sets (mine, 2026-12-07, open to the owner):** an exact content
+   hit under 7 tracks needs names that agree (random real 6-track albums hit an index release
+   exactly about 1.3 % of the time); an aligned content hit no names agree with must be within rip
+   noise once the disc's speed is taken out (1.5 % of each track plus 0.3 s) - another performance
+   1.5-3 s off is refused, proportional drift and vinyl speed pass. Gate (generator 5): right album
+   90.4 %, false identifications 3 (was 5), held 0, wrong joins 0, wrong moves 14, idempotent 99.6 %.
+   Two tests that identified six untagged tracks in a "Stuff" folder now name the album in the
+   folder (IDX-1 (d)). Joining sets left split across folders (C6) is deferred to step 7: in half
+   the split cases where every folder names one release, that release is the wrong one (the real
+   one hidden), and the evidence is titles alone; content from the local data (step 3) and the
+   Discogs dump (step 6) is what can join them safely. Allowing a two-disc tie whose one disc is
+   itself a standalone album is refused: owning the single and disc 2 would be joined wrongly.

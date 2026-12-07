@@ -6072,6 +6072,11 @@ def browse_group_details(http, rg, listing, ids):
     if pages >= len(need) or pages > MB_BROWSE_PAGES:
         return 0
     url = f"https://musicbrainz.org/ws/2/release?release-group={rg}&inc={MB_DETAIL_INC}&limit=100&fmt=json"
+    has = getattr(http, "mb_local_has", None)
+    if callable(has) and has(url) is True:
+        # (LOC-1: the page would be the dump's, never kept as live lookups; what is not fresh
+        # here - a saved lookup older than the recheck days - is asked on its own)
+        return 0
     try:
         return _browse_pages(http, url, need)
     except (sqlite3.Error, TypeError, ValueError, AttributeError, ProviderUnavailable):
@@ -6084,7 +6089,10 @@ def _browse_pages(http, url, need):
     offset = kept = 0
     for _ in range(MB_BROWSE_PAGES):
         page = url + (f"&offset={offset}" if offset else "")
+        local = _mb_local_answers()
         data = http.get_json(page, "mb") or {}
+        if _mb_local_answers() > local:
+            break                       # (LOC-1: a page from the dump - MusicBrainz busy - is never kept)
         rels = data.get("releases") or []
         now = time.time()
         http.db.execute("DELETE FROM http_cache WHERE url=?", (page,))   # (kept release by release)

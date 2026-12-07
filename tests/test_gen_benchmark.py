@@ -890,7 +890,7 @@ class GenBenchReal(unittest.TestCase):
         for ca in sorted(x for x in a.iterdir() if x.is_dir()):
             pa = json.loads((ca / "case.json").read_text())
             pb = json.loads((b / ca.name / "case.json").read_text())
-            self.assertEqual((pa["gen_version"], pa["real"], pb["real"]), (6, False, True))
+            self.assertEqual((pa["gen_version"], pa["real"], pb["real"]), (gb.GEN_VERSION, False, True))
             for k in ("kind", "expect", "layout", "perturbations", "hidden_gids", "audio", "n_files"):
                 self.assertEqual(pa[k], pb[k], (ca.name, k))
             self.assertEqual([(u["gid"], u["accept_gids"], len(u["files"])) for u in pa["units"]],
@@ -920,9 +920,340 @@ class GenBenchReal(unittest.TestCase):
         rep = json.loads(sorted(work.glob("report-*-real.json"))[-1].read_text())
         s = rep["summary"]
         self.assertEqual((s["cases"], s["errors"], s["network_attempts"]), (5, 0, 0), r.stdout[-3000:])
-        self.assertEqual((s["real"], s["gen_version"], s["wrong_joins"]), (str(mb), 6, 0))
+        self.assertEqual((s["real"], s["gen_version"], s["wrong_joins"]), (str(mb), gb.GEN_VERSION, 0))
         self.assertIn("unreachable", s["overall"])
         self.assertTrue(list((work / "cache").glob("search-real-*.sqlite")))
+
+    # ---- gen 7: a soundboard of real titles --------------------------------
+    def test_a_real_soundboard_carries_the_data_files_titles_and_lengths_none_of_them_has(self):
+        import random
+        import tagio
+        side = sqlite3.connect(f"file:{ih.build_sidecar(self.index, self.tmp / 'cache', progress=None)}?mode=ro",
+                               uri=True)
+        conn = ri.open_index(self.index)
+        seen = set()
+        for seed in range(12):
+            rng = random.Random(seed)
+            cw = gb.CaseWriter(self.tmp / f"sbd-real-{seed}", rng, [gb.SOUNDBOARD])
+            cw.data = ih.open_real(self.mb)
+            meta = gb.make_soundboard_case(cw, conn, side, gb.Sampler(conn, random.Random(seed)), rng)
+            if meta is None:
+                continue
+            seen.add(meta["layout"]["variant"])
+            (u,) = cw.units
+            self.assertTrue(u["expect_unknown"])
+            # (every version of the titles: the index's lengths and the recordings')
+            versions = {}
+            for rel in (self.known, self.lost, self.none):
+                info = self._info(rel)
+                for i, ln in enumerate(info["media"][0]["lengths_ms"], 1):
+                    t = real_title(rel[0], 1, i)
+                    versions[t] = [x for x in (ln, GenBenchReal.rec_len(rel[0], 1, i, ln)) if x]
+            n_songs = 0
+            for f in u["files"]:
+                t = tagio.read(cw.dir / f)
+                self.assertEqual(t["artist"], ["Duo Name"])
+                title = t["title"][0]
+                if title in gb._BANTER:
+                    continue
+                n_songs += 1
+                self.assertIn(title, versions)
+                ln = self._len(cw.dir / f)
+                for v in versions[title]:
+                    self.assertGreater(abs(ln - v), max(5000, 0.04 * v) - 20, (title, ln, v))
+            self.assertEqual(n_songs, meta["layout"]["songs"])
+            self.assertTrue(8 <= len(u["files"]) <= 20)
+        self.assertIn("plain", seen)
+        conn.close()
+        side.close()
+
+
+# --------------------------------------------------------------------------
+# Generator version 7 (2026-12-07): --focus boxes (BOX_SHAPES) and the soundboard NEG kind; no
+# other case changes
+# --------------------------------------------------------------------------
+
+class GenBench7(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="tm-genbench7-test-"))
+        cls.index = gb.build_synthetic_index(cls.tmp / "index.sqlite", seed=3)
+        cls.conn = ri.open_index(cls.index)
+        cls.boxes = cls.tmp / "boxes"
+        gb.generate(cls.index, cls.boxes, n=30, seed=11, work_dir=cls.tmp / "cache", progress=None, focus="boxes")
+        cls.box_cases = [json.loads((d / "case.json").read_text()) for d in sorted(cls.boxes.iterdir())
+                         if (d / "case.json").is_file()]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.conn.close()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def _info(self, gid):
+        return ri.release_info(self.conn, ri.release_id_for_gid(self.conn, gid))
+
+    def _len(self, p):
+        import mutagen
+        return int(round(mutagen.File(p).info.length * 1000))
+
+    def _shape(self, shape):
+        got = [c for c in self.box_cases if c["layout"].get("box_shape") == shape]
+        self.assertTrue(got, shape)
+        return got
+
+    # ---- B1: --focus boxes ---------------------------------------------------
+    def test_focus_boxes_is_boxes_only_every_shape_and_seeded(self):
+        self.assertEqual({c["kind"] for c in self.box_cases}, {"box"})
+        self.assertEqual({c["layout"]["box_shape"] for c in self.box_cases}, set(gb.BOX_SHAPES))
+        for c in self.box_cases:
+            self.assertEqual((c["focus"], c["gen_version"]), ("boxes", gb.GEN_VERSION))
+            for u in c["units"]:
+                if u["role"] != "foreign":
+                    self.assertGreaterEqual(len(gb._audio(self._info(u["gid"]))), 2, c["id"])
+        again = self.tmp / "boxes-again"
+        gb.generate(self.index, again, n=30, seed=11, work_dir=self.tmp / "cache", progress=None, focus="boxes")
+        self.assertEqual(_tree(self.boxes), _tree(again))
+        other = self.tmp / "boxes-other"
+        gb.generate(self.index, other, n=30, seed=12, work_dir=self.tmp / "cache", progress=None, focus="boxes")
+        self.assertNotEqual(_tree(self.boxes), _tree(other))
+        self.assertEqual(json.loads((self.boxes / "cases.json").read_text())["focus"], "boxes")
+        with self.assertRaises(SystemExit):
+            gb.Gen(self.index, 3, seed=1, perturb="not_in_db", work_dir=self.tmp / "cache", progress=None, focus="boxes")
+        with self.assertRaises(SystemExit):
+            gb.Gen(self.index, 3, seed=1, work_dir=self.tmp / "cache", progress=None, focus="singles")
+
+    def test_large_and_partial_boxes(self):
+        for c in self._shape("large"):
+            (u,) = [u for u in c["units"] if u["role"] != "foreign"]
+            info = self._info(u["gid"])
+            self.assertTrue(10 <= len(gb._audio(info)) <= 50)
+            self.assertEqual(set(u["files"].values()), {m["position"] for m in gb._audio(info)})
+            self.assertEqual(c["expect"], "one_album")
+            self.assertIn(u["gid"], u["accept_gids"])
+        for c in self._shape("partial"):
+            (u,) = [u for u in c["units"] if u["role"] != "foreign"]
+            info = self._info(u["gid"])
+            pos = {m["position"] for m in gb._audio(info)}
+            kept = set(c["layout"]["kept_discs"])
+            self.assertTrue(len(pos) >= 4 and 2 <= len(kept) < len(pos))
+            self.assertEqual(set(u["files"].values()), kept)
+            self.assertEqual(set(c["layout"]["missing_discs"]), pos - kept)
+            self.assertEqual(c["expect"], "one_album_partial")
+            self.assertIn(u["gid"], u["accept_gids"])
+
+    def test_original_albums_box_is_named_and_tagged_after_its_albums_and_expects_the_box(self):
+        import tagio
+        for c in self._shape("original_albums"):
+            (u,) = c["units"]
+            info = self._info(u["gid"])
+            self.assertEqual(c["expect"], "one_album")
+            self.assertIn(u["gid"], u["accept_gids"])
+            self.assertTrue(u["check_discs"])
+            folders = c["layout"]["disc_folders"]
+            self.assertGreaterEqual(sum(1 for d in folders if d["original"]), max(2, (len(folders) + 1) // 2))
+            for d in folders:
+                files = sorted((f for f, p in u["files"].items() if p == d["position"]), key=lambda f: Path(f).name)
+                self.assertTrue(files)
+                self.assertEqual({Path(f).parent.name for f in files}, {d["folder"]})
+                self.assertEqual(Path(files[0]).parent.parent.name, c["layout"]["parent_name"])
+                self.assertIn(info["title"], c["layout"]["parent_name"])
+                if not d["original"]:
+                    continue
+                o = self._info(d["original"])
+                self.assertEqual((o["artist"], len(gb._audio(o)), o["media"][0]["position"]), (info["artist"], 1, 1))
+                self.assertNotEqual(o["release_group_gid"], info["release_group_gid"])
+                year = ih.group_year(o["release_group_gid"], o["gid"])
+                self.assertEqual(d["folder"], gb.safe(f"{year} - {o['title']}"))
+                t = tagio.read(self.boxes / c["id"] / files[0])
+                self.assertEqual((t["album"], t["date"], t["artist"]), ([o["title"]], [str(year)], [info["artist"]]))
+                self.assertNotIn("discnumber", t)
+                got = [self._len(self.boxes / c["id"] / f) for f in files]
+                want = o["media"][0]["lengths_ms"]
+                self.assertTrue(all(abs(g - w) <= 20 for g, w in zip(got, want)), (got, want))
+
+    def test_discogs_only_box_is_hidden_and_unknown(self):
+        for c in self._shape("discogs_only"):
+            (u,) = [u for u in c["units"] if u["role"] != "foreign"]
+            self.assertGreaterEqual(len(gb._audio(self._info(u["gid"]))), 3)
+            self.assertIn(u["gid"], c["hidden_gids"])
+            self.assertTrue(u["expect_unknown"])
+            if "discogs_only" in c["perturbations"]:
+                self.assertTrue(u["discogs_ids"])
+            else:
+                self.assertIn("not_in_db", c["perturbations"])
+
+    def test_a_box_disc_alone_in_a_neutral_folder(self):
+        for c in self._shape("disc_alone"):
+            (u,) = c["units"]
+            info = self._info(u["gid"])
+            self.assertGreaterEqual(len(gb._audio(info)), 3)
+            (pos,) = set(u["files"].values())
+            self.assertEqual(pos, c["layout"]["disc"])
+            m = next(m for m in info["media"] if m["position"] == pos)
+            self.assertEqual(len(u["files"]), m["track_count"])
+            self.assertEqual({Path(f).parent.name for f in u["files"]}, {c["layout"]["parent_name"]})
+            self.assertIn(c["layout"]["parent_name"], gb._NEUTRAL)
+            self.assertEqual((c["expect"], u["check_discs"], u["must_join"]), ("one_album_partial", False, True))
+            self.assertIn(u["gid"], u["accept_gids"])
+            self.assertIn(info["release_group_gid"], u["accept_groups"])
+
+    def test_two_boxes_of_one_artist_side_by_side_must_not_join(self):
+        import run_gen_benchmark as rgb
+        for c in self._shape("two_boxes"):
+            us = [u for u in c["units"] if u["role"] != "foreign"]
+            self.assertEqual(len(us), 2)
+            a, b = (self._info(u["gid"]) for u in us)
+            self.assertEqual(a["artist"], b["artist"])
+            self.assertNotEqual(a["release_group_gid"], b["release_group_gid"])
+            self.assertEqual(c["expect"], "separate")
+            tops = [{Path(f).parts[1 if c["layout"]["parent"] == "side" else 2] for f in u["files"]} for u in us]
+            self.assertTrue(all(len(t) == 1 for t in tops) and tops[0] != tops[1], tops)
+            # (one plan album of both: a wrong join)
+            d = self.boxes / c["id"]
+            plan = {"albums": [{"identification": {"status": "unresolved"},
+                                "files": [{"src": str(d / f), "op": "stay", "dst": str(d / f), "changes": {}}
+                                          for u in us for f in u["files"]]}]}
+            self.assertEqual(rgb.score_case(c, d, plan)["wrong_joins"], 1)
+
+    def test_scoring_reports_each_box_shape(self):
+        import run_gen_benchmark as rgb
+        rs = []
+        for k, c in enumerate(self.box_cases[:8]):
+            rs.append({"id": c["id"], "kind": c["kind"], "layout": c["layout"], "perturbations": c["perturbations"],
+                       "case_ok": k % 2 == 0, "wrong_joins": 0, "wrong_moves": 0, "seconds": 1.0, "units": [],
+                       "units_must_join": 0, "joined_ok": 0, "release_ok": 0, "discs_checked": 0, "discs_ok": 0,
+                       "held": 0})
+        s = rgb.summarize(rs)
+        shapes = {c["layout"]["box_shape"] for c in self.box_cases[:8]}
+        self.assertEqual(set(s["by_shape"]), shapes)
+        self.assertEqual(sum(b["cases"] for b in s["by_shape"].values()), 8)
+        self.assertTrue(all(k.startswith("box:") for k in s["by_kind"]))
+        t = rgb.table(s)
+        self.assertIn("box shape", t)
+        for sh in shapes:
+            self.assertIn(sh, t)
+        plain = dict(s)
+        plain.pop("by_shape")
+        self.assertNotIn("box shape", rgb.table(plain))
+
+    # ---- S1: soundboards -----------------------------------------------------
+    def test_soundboard_is_a_live_show_of_a_real_artist_and_unknown(self):
+        import re
+        import tagio
+        out = self.tmp / "sbd"
+        gb.generate(self.index, out, n=12, seed=5, work_dir=self.tmp / "cache", progress=None, perturb="soundboard")
+        cases = [json.loads((d / "case.json").read_text()) for d in sorted(out.iterdir()) if (d / "case.json").is_file()]
+        self.assertEqual(len(cases), 12)
+        variants = set()
+        for c in cases:
+            self.assertEqual((c["kind"], c["expect"], c["perturbations"], c["hidden_gids"]),
+                             ("soundboard", "unknown", ["soundboard"], []))
+            (u,) = c["units"]
+            self.assertTrue(u["expect_unknown"])
+            self.assertEqual((u["accept_gids"], u["accept_groups"]), ([], []))
+            self.assertTrue(8 <= len(u["files"]) <= 20, c["id"])
+            r, lay = c["release"], c["layout"]
+            variants.add(lay["variant"])
+            # (every version of the titles the sources hold - the stub's titles)
+            versions, live_titles = {}, set()
+            for g in r["sources"]:
+                info = self._info(g)
+                names = ih.release_tracks(info)
+                for m in gb._audio(info):
+                    for i, ln in enumerate(m["lengths_ms"], 1):
+                        t = names[(m["position"], i)][0]
+                        versions.setdefault(t, []).extend([ln] if ln else [])
+                        if g == r["live_gid"]:
+                            live_titles.add(t)
+            songs, lens = [], []
+            for f in sorted(u["files"], key=lambda f: Path(f).name):
+                t = tagio.read(out / c["id"] / f)
+                self.assertEqual((t["artist"], t["album"]), ([r["artist"]], [lay["album_tag"]]))
+                self.assertRegex(lay["album_tag"], r"^(\d{4}-\d\d-\d\d .+, .+|Live at .+ \d{4})$")
+                ln = self._len(out / c["id"] / f)
+                lens.append(ln)
+                title = t["title"][0]
+                if title in gb._BANTER:
+                    self.assertTrue(30_000 - 20 <= ln <= 180_000 + 20)
+                    continue
+                songs.append(title)
+                self.assertIn(title, versions)
+                for v in versions[title]:
+                    self.assertGreater(abs(ln - v), max(5000, 0.04 * v) - 20, (c["id"], title, ln, v))
+            self.assertEqual(sorted(songs), sorted(r["songs"]))
+            self.assertEqual(len(set(songs)), len(songs))
+            self.assertEqual(len(songs) + lay["banter"], len(u["files"]))
+            if lay["variant"] == "official_live":
+                self.assertEqual(u["gid"], r["live_gid"])
+                self.assertTrue(set(songs) <= live_titles)
+                self.assertIsNotNone(ri.release_id_for_gid(self.conn, r["live_gid"]))    # (the trap: in the index)
+            else:
+                self.assertIsNone(u["gid"])
+            parent = Path(next(iter(u["files"])))
+            name = parent.parent.name
+            self.assertTrue(name.endswith(" (SBD)") or name.endswith(" [Soundboard]")
+                            or re.match(r"^\d{4}-\d\d-\d\d ", name), name)
+            self.assertFalse([x for x in ri.releases_for_discs(self.conn, [lens], partial_limit=0) if x["kind"] == "whole"])
+        self.assertEqual(variants, {"plain", "official_live"})
+
+    def test_scoring_a_soundboard(self):
+        import run_gen_benchmark as rgb
+        d = self.tmp / "score-sbd"
+        case = {"units": [gb._unknown_unit("soundboard", {"Music/a.flac": 1}, "G1", "RG1")]}
+
+        def plan(rid, rg=None, status="identified"):
+            ch = {"musicbrainz_releasegroupid": [rg]} if rg else {}
+            return {"albums": [{"identification": {"status": status, "release_id": rid},
+                                "files": [{"src": str(d / "Music/a.flac"), "op": "stay", "dst": str(d / "Music/a.flac"),
+                                           "changes": ch}]}]}
+        u = lambda p: rgb.score_case(case, d, p, {"G1": "RG1"}.get)["units"][0]    # noqa: E731
+        self.assertEqual(u(plan("G1"))["outcome"], "false_id")               # (the official live album: a claim)
+        self.assertEqual(u(plan(None, "RG1"))["outcome"], "false_id")
+        self.assertEqual(u(plan(None, None, "unresolved"))["outcome"], "unknown_ok")
+
+    def test_mix_adds_a_few_soundboards_and_leaves_every_other_case_as_it_was(self):
+        g = gb.Gen(self.index, 1000, seed=11, perturb="mix", work_dir=self.tmp / "cache", progress=None)
+        share = gb.SOUNDBOARD_SHARE
+        try:
+            gb.SOUNDBOARD_SHARE = 0.0
+            g0 = gb.Gen(self.index, 1000, seed=11, perturb="mix", work_dir=self.tmp / "cache", progress=None)
+        finally:
+            gb.SOUNDBOARD_SHARE = share
+        sbd = [i for i, k in enumerate(g.kinds) if k[0] == gb.SOUNDBOARD]
+        self.assertTrue(5 <= len(sbd) <= 40, len(sbd))
+        for i in range(1000):
+            if i in sbd:                                  # (only a plain mix case: never a review or NEG kind)
+                self.assertEqual(g.perturbations(i), [gb.SOUNDBOARD])
+                self.assertNotIn(i, g0.extra)
+                self.assertEqual(g0.kinds[i][0], gb.plan_mix(1000, __import__("random").Random(11))[i][0])
+            else:
+                self.assertEqual((g.kinds[i], g.perturbations(i)), (g0.kinds[i], g0.perturbations(i)))
+        g.close()
+        g0.close()
+        # (no --focus and no mix: no box, no soundboard)
+        g = gb.Gen(self.index, 200, seed=11, work_dir=self.tmp / "cache", progress=None)
+        self.assertFalse({k[0] for k in g.kinds} & {"box", gb.SOUNDBOARD})
+        g.close()
+
+    def test_end_to_end_box_focus_run_offline(self):
+        if not (ROOT / "plugins_builtin" / "discogs" / "discogs_mapping.py").exists():
+            self.skipTest("Discogs Enrichment not found")
+        work = self.tmp / "e2e-boxes"
+        work.mkdir()
+        idx = work / "index.sqlite"
+        shutil.copy(self.index, idx)
+        env = dict(os.environ)
+        env.pop("TAGMENDER_TESTS_UNPROVEN_EXACT", None)
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "run_gen_benchmark.py"), "--index", str(idx),
+                            "--n", "6", "--seed", "11", "--focus", "boxes", "--work", str(work)],
+                           capture_output=True, text=True, env=env, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        rep = json.loads(sorted(work.glob("report-*-boxes.json"))[-1].read_text())
+        s = rep["summary"]
+        self.assertEqual((s["cases"], s["errors"], s["network_attempts"], s["focus"]), (6, 0, 0, "boxes"),
+                         r.stdout[-3000:])
+        self.assertTrue(s["by_shape"])
+        self.assertIn("box shape", r.stdout)
 
 
 if __name__ == "__main__":

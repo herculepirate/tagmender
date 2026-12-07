@@ -3028,6 +3028,11 @@ class Planner:
             # the release, do not: it is planned as the unresolved album it is, and labelled so)
             entry["identification"]["tier"] = "unresolved"
         kept = [f for f in files if f not in dec.excluded]
+        # DUP-1: a file read as a copy of another track of this album (match_albums.read_album) is
+        # listed as left alone, never dropped from the plan unseen
+        for f, why in (getattr(prop, "left_copies", None) or {}).items():
+            entry["skipped"].append({"file": str(f), "label": "Skipped", "rule": "duplicate_copy",
+                                     "matched": str(why)})
         # 2. profile filters
         for f in list(kept):
             if not p.wants_format(f):

@@ -619,7 +619,7 @@ def printed_catno_step(http, album, cfg, dm, mb_res, dg_res, final, ocr_txt, use
     seen_ids = _cand_ids(mb_res, dg_res)
     dg_res = _scored_again(dg_res, found, "discogs", album, cfg, ocr_txt)
     _note_found(album, seen_ids, (mb_res, dg_res), "printed_catno")
-    return mb_res, dg_res, _combine(mb_res, dg_res)
+    return mb_res, dg_res, _combine(mb_res, dg_res, album=album)
 
 
 def _scored_again(res, extra, name, album, cfg, text=""):
@@ -776,7 +776,7 @@ def shop_step(http, album, cfg, dm, mb_res, dg_res, final, text, args, use_mb, u
         out["shop_notes"] = list(out.get("shop_notes") or []) + notes
     if new_mb is mb_res and new_dg is dg_res:
         return mb_res, dg_res, final                   # nothing new found: the result stands
-    new_final = _combine(new_mb, new_dg)
+    new_final = _combine(new_mb, new_dg, album=album)
     if new_final["status"] != "auto":                  # what the investigation said still holds
         new_final["why"] = list(new_final.get("why") or []) + [
             w for w in final.get("why") or [] if w.startswith("investigated:")]
@@ -4934,7 +4934,7 @@ def gnudb_step(http, album, cfg, dm, mb_res, dg_res, final, text, args, use_mb, 
         out["gnudb_notes"] = list(out.get("gnudb_notes") or []) + notes
     if new_mb is mb_res and new_dg is dg_res:
         return mb_res, dg_res, final
-    return new_mb, new_dg, _combine(new_mb, new_dg)
+    return new_mb, new_dg, _combine(new_mb, new_dg, album=album)
 
 
 def note_gnudb(out, album, final):
@@ -10048,14 +10048,24 @@ def run_source(name, finder, album, cfg, ocr_txt=""):
     return res
 
 
-def _combine(mb_res, dg_res, countries=None, prefs=None):
+def _combine(mb_res, dg_res, countries=None, prefs=None, album=None):
     """match_core.combine, but always a result: when neither provider gave one (MusicBrainz
     down and Discogs failing too) it is a "no match" whose reasons the provider errors
     in the album's notes complete (the album is then retried, not filed). prefs
-    (match_core.release_preferences): Picard's preferred release types and formats."""
-    return mc.combine(mb_res, dg_res, countries, prefs) or {
+    (match_core.release_preferences): Picard's preferred release types and formats. album:
+    an album whose artist is unknown gives its title searches' artists to ARU-1's rival check
+    (a rival Discogs' search found counts when its details fail: _aru1_hits)."""
+    return mc.combine(mb_res, dg_res, countries, prefs, _aru1_hits(album)) or {
         "status": "nomatch", "best": None, "runner_up": None, "margin": None,
         "why": ["no provider gave a result"]}
+
+
+def _aru1_hits(album):
+    """ARU-1: the artists an unknown-artist album's title searches found so far (MusicBrainz's
+    and Discogs'), for the rival check of combine; () when the artist is known."""
+    if not (album or {}).get("artist_unknown"):
+        return ()
+    return tuple(album.get("title_hit_artists") or ()) + tuple(album.get("title_hit_artists_dg") or ())
 
 
 def _distinctive(code):
@@ -10205,7 +10215,7 @@ def log_title_step(http, album, cfg, dm, mb_res, dg_res, final, text, use_mb, us
         out["log_title_searched"] = list(out.get("log_title_searched") or []) + [f"{artist} / {title}"] + notes
         if new_mb is not mb_res or new_dg is not dg_res:
             mb_res, dg_res = new_mb, new_dg
-            final = _combine(mb_res, dg_res)
+            final = _combine(mb_res, dg_res, album=album)
     return mb_res, dg_res, final
 
 
@@ -10501,7 +10511,7 @@ def _investigate_codes(http, base, album, cfg, dm, mb_res, dg_res, final, text, 
     state["found"] += len(found["mb"]) + len(found["discogs"])
     mb_res = _scored_again(mb_res, found["mb"], "mb", album, cfg, text)
     dg_res = _scored_again(dg_res, found["discogs"], "discogs", album, cfg, text)
-    return mb_res, dg_res, mc.combine(mb_res, dg_res) or final
+    return mb_res, dg_res, mc.combine(mb_res, dg_res, hits=_aru1_hits(album)) or final
 
 
 WEB_TITLE_LINKS = 3
@@ -10565,7 +10575,7 @@ def mb_linked_step(http, dm, album, cfg, mb_res, dg_res, final, text, notes):
     seen_ids = _cand_ids(mb_res, dg_res)
     dg_res = _scored_again(dg_res, new, "discogs", album, cfg, text)
     _note_found(album, seen_ids, (mb_res, dg_res), "mb_link")
-    return dg_res, _combine(mb_res, dg_res)
+    return dg_res, _combine(mb_res, dg_res, album=album)
 
 
 def title_web_step(http, album, cfg, dm, mb_res, dg_res, final, text, use_mb, use_discogs, out, notes):
@@ -10602,7 +10612,7 @@ def title_web_step(http, album, cfg, dm, mb_res, dg_res, final, text, use_mb, us
         return mb_res, dg_res, final
     mb_res = _scored_again(mb_res, new_mb, "mb", album, cfg, text) if new_mb else mb_res
     dg_res = _scored_again(dg_res, new_dg, "discogs", album, cfg, text) if new_dg else dg_res
-    return mb_res, dg_res, mc.combine(mb_res, dg_res) or final
+    return mb_res, dg_res, mc.combine(mb_res, dg_res, hits=_aru1_hits(album)) or final
 
 
 def process(row, http, cfg, dm, args):
@@ -10908,7 +10918,7 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
                                 "result is MusicBrainz-only")
             if provider_errors is not None:
                 provider_errors["discogs"] = getattr(exc, "kind", "outage")
-    final = _combine(mb_res, dg_res)
+    final = _combine(mb_res, dg_res, album=album)
 
     ocr_txt = ""
     # Every document in the folder (notes, logs, PDF booklets, Word/HTML pages) is read
@@ -11032,7 +11042,7 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
             mb_res = _scored_again(mb_res, extra["mb"], "mb", album, cfg, text)
             dg_res = _scored_again(dg_res, extra["discogs"], "discogs", album, cfg, text)
             _note_found(album, seen_ids, (mb_res, dg_res), "scan_search")
-            final = _combine(mb_res, dg_res)
+            final = _combine(mb_res, dg_res, album=album)
             ocr_txt = text
 
     # Still unsure with a barcode (tags, scans, documents): the album the shops sell under
@@ -11062,7 +11072,7 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
         if unlisted:
             album["unlisted_barcodes"] = unlisted
             mb_res, dg_res = (_rescored_all(r, album, cfg, ocr_txt) for r in (mb_res, dg_res))
-            final = _combine(mb_res, dg_res)
+            final = _combine(mb_res, dg_res, album=album)
 
     # Still unsure with a table of contents: what gnudb (freedb) holds for the disc. Its
     # title and artist are searched; never proof (typed in by anyone, for any pressing).
@@ -11111,7 +11121,7 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
                 seen_ids = _cand_ids(mb_res, dg_res)
                 mb_res = _scored_again(mb_res, new, "mb", album, cfg, ocr_txt)
                 _note_found(album, seen_ids, (mb_res, dg_res), "fingerprint")
-                final = _combine(mb_res, dg_res)
+                final = _combine(mb_res, dg_res, album=album)
     # Still unsure: the album on Deezer, through its ISRCs, to the MusicBrainz release
     if final["status"] != "auto" and use_mb and not album.get("isrcs"):
         try:
@@ -11136,7 +11146,7 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
                     new.append(mb_candidate(det))
             if (mb_res or {}).get("scored") or new:
                 mb_res = _scored_again(mb_res, new, "mb", album, cfg, ocr_txt)
-                final = _combine(mb_res, dg_res)
+                final = _combine(mb_res, dg_res, album=album)
     if final["status"] != "auto" and album.get("deezer_upc") and not album.get("barcodes"):
         # QRY-7: the shop's UPC of the album whose lengths are your files', searched as a barcode
         # on MusicBrainz and Discogs: their releases under it are compared as any candidate (the
@@ -11175,7 +11185,7 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
                 if new_dg:
                     dg_res = _scored_again(dg_res, new_dg, "discogs", album, cfg, ocr_txt)
                 _note_found(album, seen_ids, (mb_res, dg_res), "Deezer's barcode for the album")
-                final = _combine(mb_res, dg_res)
+                final = _combine(mb_res, dg_res, album=album)
         except AuthError:
             raise
         except Exception as exc:
@@ -11221,7 +11231,7 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
             if unlisted:
                 album["unlisted_barcodes"] = unlisted
                 mb_res, dg_res = (_rescored_all(r, album, cfg, ocr_txt) for r in (mb_res, dg_res))
-                final = _combine(mb_res, dg_res)
+                final = _combine(mb_res, dg_res, album=album)
 
     # WEB-2: the album's own name on the web, the last search (an engine set up only). Only a
     # database that answered this album is asked for what the web linked; a database that
@@ -11246,12 +11256,12 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
                 res = dict(mc.classify(res["scored"], full_cfg), scored=res["scored"], source=res.get("source"))
             again.append(res)
         mb_res, dg_res = again
-        final = _combine(mb_res, dg_res)
+        final = _combine(mb_res, dg_res, album=album)
     # Both databases sure of different pressings, and nothing about your copy tells them
     # apart: your country order decides between them as it does within one database, then
     # Picard's preferred release types and formats (only for one album, and a guess).
     if full_cfg.get("preferred_countries"):
-        final = _combine(mb_res, dg_res, full_cfg.get("preferred_countries"), mc.release_preferences(full_cfg))
+        final = _combine(mb_res, dg_res, full_cfg.get("preferred_countries"), mc.release_preferences(full_cfg), album=album)
 
     # The rules again, with what identification found (a release titled "[no vox]")
     if final.get("best") and not anyway:

@@ -4926,13 +4926,16 @@ def aru1_title_artists(best, scored, cfg) -> list:
     return groups
 
 
-def aru1_held(res, other, cfg=None):
+def aru1_held(res, other, cfg=None, hits=()):
     """ARU-1 across the databases: RES, one database's result, sure by ARU-1 alone (classify's
     best["aru1_decided"]: no artist known, the title, track count and lengths deciding) is held
     when its candidates and title hits together with OTHER's (the other database's result) hold
     releases of the title by two artists or more. Each database is classified alone, and the
     other's search may answer after it (2026-12-07 review: a rival only Discogs found let
-    MusicBrainz's pick through). RES as it was otherwise."""
+    MusicBrainz's pick through). HITS: the artists the album's title searches have found by now
+    (album "title_hit_artists" and "title_hit_artists_dg"), counted too - a Discogs rival its
+    search found stays a rival when the release's details then fail and Discogs gives no result
+    (wave B review). RES as it was otherwise."""
     best = (res or {}).get("best")
     if not best or res.get("status") != "auto" or not best.get("aru1_decided"):
         return res
@@ -4940,7 +4943,7 @@ def aru1_held(res, other, cfg=None):
     if isinstance(best["aru1_decided"], dict):
         cfg.update(best["aru1_decided"])                 # (the thresholds classify decided by)
     theirs = list((other or {}).get("scored") or ([other["best"]] if (other or {}).get("best") else []))
-    hits = [h for s in [best] + theirs for h in s.get("title_hit_artists") or ()]
+    hits = [h for s in [best] + theirs for h in s.get("title_hit_artists") or ()] + list(hits or ())
     rivals = aru1_title_artists(dict(best, title_hit_artists=tuple(hits)),
                                 list(res.get("scored") or [best]) + theirs, cfg)
     if len(rivals) < 2:
@@ -7881,10 +7884,10 @@ def lengths_all_agree(b) -> bool:
                 and not b.get("conflict") and not b.get("missing"))
 
 
-def combine(mb_result, dg_result, countries=None, prefs=None):
+def combine(mb_result, dg_result, countries=None, prefs=None, hits=()):
     """_combine's pick, a record pick whose only proof is a catalogue number other pressings of
-    the album carry too made TIE-1's guess (VIN-11, shared_record_number)."""
-    return shared_record_number(_combine(mb_result, dg_result, countries, prefs), mb_result, dg_result)
+    the album carry too made TIE-1's guess (VIN-11, shared_record_number). hits: aru1_held's."""
+    return shared_record_number(_combine(mb_result, dg_result, countries, prefs, hits), mb_result, dg_result)
 
 
 _CATNO_CODES = ("catalogue number", "catalogue number (folder name)", "catalogue number (OCR)")
@@ -7963,7 +7966,7 @@ def shared_record_number(res, mb_result, dg_result):
                                notes=list(best.get("notes") or []) + [f"pressing guessed: {by} (VIN-11)"]))
 
 
-def _combine(mb_result, dg_result, countries=None, prefs=None):
+def _combine(mb_result, dg_result, countries=None, prefs=None, hits=()):
     """Discogs first: it lists far more pressings (catalogue numbers, licensed
     editions) than MusicBrainz. A confident Discogs match decides the pressing; the
     MusicBrainz release of that SAME pressing, when there is one, comes along
@@ -7977,10 +7980,11 @@ def _combine(mb_result, dg_result, countries=None, prefs=None):
     are sure of different pressings, the preference only breaks a tie: evidence about your
     copy that only one pick has decides for it, evidence on both sides is a review, and the
     release your files are already tagged with is kept; only then does the preferred
-    database's pick stand, in place of a guess. Neither: as above."""
+    database's pick stand, in place of a guess. Neither: as above. hits: the artists the album's
+    title searches found now (aru1_held)."""
     prefer = preferred_source(mb_result, dg_result)
     # ARU-1: an unknown artist decided by one database alone, held if the other's answer names a rival
-    mb_result, dg_result = aru1_held(mb_result, dg_result), aru1_held(dg_result, mb_result)
+    mb_result, dg_result = aru1_held(mb_result, dg_result, hits=hits), aru1_held(dg_result, mb_result, hits=hits)
     mb_result, dg_result = _yields_to_lengths(mb_result, dg_result), _yields_to_lengths(dg_result, mb_result)
     mb_result, dg_result = _yields_to_audio(mb_result, dg_result), _yields_to_audio(dg_result, mb_result)
     mb_result, dg_result = _yields_to_cd(mb_result, dg_result, prefs), _yields_to_cd(dg_result, mb_result, prefs)

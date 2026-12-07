@@ -365,7 +365,10 @@ class GenBench(unittest.TestCase):
             parent = Path(next(iter(u["files"]))).parent.name
             self.assertTrue(parent in gb._NEUTRAL or " - " in parent, parent)
 
-    def test_same_title_other_artist_hides_the_release_and_is_unknown(self):
+    def test_same_title_other_artist_is_another_album_of_that_title_and_unknown(self):
+        # (gen 5: the files hold OTHER releases' lengths - another artist's album of the same title,
+        # the real release left in the index as the trap; gen 4 used its own lengths, which made the
+        # files that very album)
         import tagio
         out, cases = self._gen("same_title_other_artist", n=5, seed=5)
         conn = ri.open_index(self.index)
@@ -374,12 +377,12 @@ class GenBench(unittest.TestCase):
             (u,) = case["units"]
             self.assertTrue(u["expect_unknown"])
             self.assertEqual((u["accept_gids"], u["accept_groups"]), ([], []))
-            self.assertIn(u["gid"], case["hidden_gids"])
+            self.assertNotIn(u["gid"], case.get("hidden_gids") or [])          # (the trap stays visible)
             r = case["release"]
             self.assertNotEqual(r["tagged_artist"].casefold(), r["artist"].casefold())
-            for got, want in self._lengths(out / case["id"], case, u):          # (the release's own lengths)
+            for got, want in self._lengths(out / case["id"], case, u):          # (not the release's lengths)
                 self.assertEqual(len(got), len(want))
-                self.assertTrue(all(abs(g - w) <= 20 for g, w in zip(got, want) if w > 0))
+                self.assertFalse(all(abs(g - w) <= 3000 for g, w in zip(got, want) if w > 0), (got, want))
             t = tagio.read(out / case["id"] / next(iter(u["files"])))
             if case["layout"]["tags"] == "none":
                 self.assertNotIn("artist", t)

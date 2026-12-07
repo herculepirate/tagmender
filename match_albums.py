@@ -6248,14 +6248,13 @@ def mb_search(http, album, cfg):
             if not det.get("release-group") and groups.get(det["id"]):
                 det = dict(det, **{"release-group": groups[det["id"]]})
             out.append(dict(mb_candidate(det), **group.get(det["id"], {})))
-        else:
-            pool_cut(album, "mb")
     return out
 
 
 def pool_cut(album, source):
-    """PRS-1: SOURCE's pressings of the album were not all compared (a listing cut short, a
-    pressing's lookup giving nothing, versions past a fetch cap): no pressing is inferred."""
+    """PRS-1: SOURCE's pressings of the album were not all compared (a listing cut short, versions
+    past a fetch cap): no pressing is inferred. (A lookup giving nothing is no release - a database
+    not answering raises ProviderUnavailable, OUT-1, and is counted as a failed lookup.)"""
     album.setdefault("pool_cut", set()).add(source)
 
 
@@ -6968,8 +6967,6 @@ def discogs_search(http, album, cfg, dm):
             if found and i >= MASTER_VERSIONS and vprio(v)[0]:
                 break
             det = http.get_json(f"https://api.discogs.com/releases/{v['id']}", "discogs")
-            if not det:
-                pool_cut(album, "discogs")
             if det:
                 cand = discogs_candidate(det, dm)
                 code = bool((mine & set(cand["catnos"]))

@@ -54,7 +54,7 @@ for p in (ROOT, ROOT / "tools"):
 import release_index as ri  # noqa: E402
 import index_http as ih  # noqa: E402
 
-GEN_VERSION = 2                    # (2: perturbations; each case on its own (Gen))
+GEN_VERSION = 3                    # (3: the review kinds - lying_identity, bonus_edition, inbox_unrelated, loose tracks)
 # (the library root every case is planned from: named as a music library is, never read as an
 # artist or an album)
 LIB_NAME = "Music"
@@ -422,7 +422,16 @@ def slice_equivalents(conn, discs_lengths, gid) -> list[str]:
 #                not_in_db ("tagged from what is known, no wrong move")
 PERTURBATIONS = ("drift", "vinyl_rip", "mp3", "m4a", "missing_track", "extra_track", "bad_tags",
                  "not_in_db", "pressing_missing", "discogs_only")
+# (2026-12-06, independent review: classes the benchmark did not measure)
+# lying_identity  the files tagged as ANOTHER album (another title and artist), the release's group
+#                 hidden: lengths alone must never name it (scored as not_in_db)
+# bonus_edition   a bonus track after the last, the edition hidden (the album's other releases there):
+#                 the album is right, its pressing is not provable (scored as pressing_missing)
+NEW_PERTURBATIONS = ("lying_identity", "bonus_edition")
 HIDING = ("not_in_db", "pressing_missing", "discogs_only")
+_HIDES_AS = {"lying_identity": "not_in_db", "bonus_edition": "pressing_missing"}
+# (the share of a "mix" run's cases, chosen by a stream of their own - the other cases stay as they were)
+EXTRA_SHARE = 0.12
 _SECONDARY = ("drift", "mp3", "m4a", "bad_tags")
 _NEG_PERTS = ("drift", "mp3", "m4a", "bad_tags", "missing_track", "extra_track")
 
@@ -503,6 +512,13 @@ class CaseWriter:
             m = rng.choice(media)
             p["odd"] = (m["position"], rng.randint(1, max(1, m["track_count"] or 1)),
                         rng.choice((-1, 1)) * rng.uniform(0.03, 0.08))
+        if "bonus_edition" in self.perturb and media:
+            p["extra"] = ("hidden", media[-1]["position"], rng.randint(120_000, 300_000))
+            self.log.append({"unit": info["gid"], "bonus_edition": list(p["extra"])})
+        if "lying_identity" in self.perturb:
+            w = [x.capitalize() for x in rng.sample(ih._WORDS, 4)]
+            p["tags"] = {"album": f"{w[0]} {w[1]}", "artist": f"{w[2]} {w[3]}", "albumartist": f"{w[2]} {w[3]}"}
+            self.log.append({"unit": info["gid"], "lying_identity": dict(p["tags"])})
         if "bad_tags" in self.perturb:
             k = rng.choice(["other_title", "no_artist", "typo"])
             title, artist = info.get("title") or "", info.get("artist") or ""
@@ -688,7 +704,7 @@ def make_set_case(cw: CaseWriter, conn, info, rng, relaxed, stratum, side=None):
                       ["none", "album_only", "correct"])
     if n == 1 and tags == "album_only":
         tags = "correct"
-    if "bad_tags" in cw.perturb and tags == "none":       # (tags that lie need tags)
+    if ("bad_tags" in cw.perturb or "lying_identity" in cw.perturb) and tags == "none":  # (tags that lie need tags)
         tags = "album_only" if n > 1 else "correct"
     layout["tags"] = tags
     pname = box_name(rng, info, n, year, neutral)
@@ -760,7 +776,8 @@ def make_set_case(cw: CaseWriter, conn, info, rng, relaxed, stratum, side=None):
             "files": files, "keep_together": True, "must_join": True,
             "check_discs": len(_audio(info)) > 1}
     hide = set()
-    mode = next((x for x in cw.perturb if x in HIDING), None)
+    mode = next((x for x in cw.perturb if x in HIDING), None) or \
+        next((_HIDES_AS[x] for x in cw.perturb if x in _HIDES_AS), None)
     if mode == "pressing_missing" and side is not None:
         hide = set(accept)
         siblings = [g for grp in unit["accept_groups"] for g in group_gids(conn, side, grp) if g not in hide]
@@ -914,6 +931,66 @@ def make_compilation_case(cw: CaseWriter, conn, sampler, rng):
     return None
 
 
+EXTRA_KINDS = ("inbox_unrelated", "loose_tracks_two_albums") + NEW_PERTURBATIONS
+
+
+def _other_artists(sampler, n, tries=400):
+    """N single-disc releases of N different artists (never Various Artists)."""
+    out, artists = [], set()
+    for _ in range(tries):
+        info, _r = sampler.pick("1", tries=200)
+        if not info:
+            break
+        a = (info.get("artist") or "").strip()
+        if not a or a.casefold() in ("various artists", "[unknown]", "[anonymous]") or a.casefold() in artists:
+            continue
+        artists.add(a.casefold())
+        out.append(info)
+        if len(out) >= n:
+            break
+    return out
+
+
+def make_inbox_case(cw: CaseWriter, conn, side, sampler, rng):
+    """NEGATIVE (2026-12-06 review): unrelated albums of different artists dropped into one neutral
+    folder ("New folder", "Downloads"), each identifiable or not - one of them maybe in no database:
+    each filed (or kept) on its own merits, never held back for the others."""
+    picked = _other_artists(sampler, rng.randint(3, 4))
+    if len(picked) < 3:
+        return None
+    top = cw.lib / rng.choice(["New folder", "Downloads", "Inbox"])
+    hide = rng.random() < 0.5
+    for k, o in enumerate(picked):
+        year = ih.group_year(o.get("release_group_gid"), o["gid"])
+        tags = rng.choice(["none", "correct", "correct"])
+        _standalone_unit(cw, conn, rng, o, top / safe(f"{o.get('artist')} - {o.get('title')}"), tags, year)
+        if hide and k == 0:
+            u = cw.units[-1]
+            gone = set(u["accept_gids"])
+            for grp in u["accept_groups"]:
+                gone.update(group_gids(conn, side, grp))
+            cw.hidden.update(gone)
+            u.update({"accept_gids": [], "accept_groups": [], "expect_unknown": True})
+    return {"kind": "inbox_unrelated", "expect": "separate",
+            "layout": {"albums": len(picked), "parent_name": top.name, "hidden_one": hide},
+            "release": {"gids": [o["gid"] for o in picked]}}
+
+
+def make_loose_case(cw: CaseWriter, conn, sampler, rng):
+    """NEGATIVE (2026-12-06 review): the loose tracks of two albums of different artists in one
+    folder, tagged: two albums, each its own."""
+    picked = _other_artists(sampler, 2)
+    if len(picked) < 2:
+        return None
+    top = cw.lib / "Downloads" / rng.choice(["loose", "New folder", "music"])
+    for o in picked:
+        year = ih.group_year(o.get("release_group_gid"), o["gid"])
+        _standalone_unit(cw, conn, rng, o, top, "correct", year)
+    return {"kind": "loose_tracks_two_albums", "expect": "separate",
+            "layout": {"albums": 2, "parent_name": top.name},
+            "release": {"gids": [o["gid"] for o in picked]}}
+
+
 def plan_mix(n, rng):
     """The kinds of N cases: ~70% sets (strata 20/30/30/20 %), ~15% artist albums, ~15% compilations."""
     kinds = []
@@ -954,7 +1031,18 @@ class Gen:
             progress(f"sampler: {', '.join(f'{k}: {len(v)}' for k, v in self.sampler.buckets.items())} releases "
                      f"({time.time() - t0:.0f}s)")
         self.kinds = plan_mix(n, random.Random(seed))
-        bad = [x for x in str(perturb).split(",") if x not in ("none", "mix", "") and x not in PERTURBATIONS]
+        self.extra = {}
+        if perturb == "mix":
+            for i in range(n):
+                xr = random.Random(f"{seed}:extra:{i}")
+                if xr.random() < EXTRA_SHARE:
+                    k = xr.choice(EXTRA_KINDS)
+                    if k in NEW_PERTURBATIONS:
+                        self.kinds[i], self.extra[i] = ("set", "1", "cd", True), [k]
+                    else:
+                        self.kinds[i] = (k, None, None, None)
+        bad = [x for x in str(perturb).split(",") if x not in ("none", "mix", "")
+               and x not in PERTURBATIONS + NEW_PERTURBATIONS]
         if bad:
             raise SystemExit(f"unknown perturbation(s): {', '.join(bad)} (known: {', '.join(PERTURBATIONS)})")
 
@@ -967,6 +1055,8 @@ class Gen:
         if self.perturb in ("none", "", None):
             return []
         if self.perturb == "mix":
+            if i in self.extra:
+                return list(self.extra[i])
             return choose_perturbations(random.Random(f"{self.seed}:perturb:{i}"), kind)
         want = [x for x in self.perturb.split(",") if x]
         return want if kind == "set" else [x for x in want if x in _NEG_PERTS]
@@ -996,6 +1086,10 @@ class Gen:
                 meta = make_set_case(cw, conn, info, crng, relaxed, st, side=self.side)
         elif kind == "artist_albums":
             meta = make_artist_case(cw, conn, self.side, self.sampler, crng)
+        elif kind == "inbox_unrelated":
+            meta = make_inbox_case(cw, conn, self.side, self.sampler, crng)
+        elif kind == "loose_tracks_two_albums":
+            meta = make_loose_case(cw, conn, self.sampler, crng)
         else:
             meta = make_compilation_case(cw, conn, self.sampler, crng)
         if meta is None:                                  # (none found of that kind: a set instead)

@@ -277,6 +277,49 @@ class GenBench(unittest.TestCase):
             self.assertTrue(u["expect_unknown"])
             self.assertEqual((u["accept_gids"], u["accept_groups"]), ([], []))
 
+    def test_lying_identity_and_bonus_edition(self):
+        # (2026-12-06 review: another album's tags over hidden lengths - nothing may name it; a bonus
+        # track of an edition hidden - the album right, the pressing not provable)
+        import tagio
+        out, cases = self._gen("lying_identity", n=10, seed=5)
+        sets = [c for c in cases if c["kind"] == "set"]
+        self.assertTrue(sets)
+        for case in sets:
+            u = case["units"][0]
+            self.assertTrue(u["expect_unknown"])
+            self.assertIn(u["gid"], case["hidden_gids"])
+            log = next(x for x in case["perturb_log"] if "lying_identity" in x)
+            t = tagio.read(out / case["id"] / next(iter(u["files"])))
+            self.assertEqual(t["album"], [log["lying_identity"]["album"]])
+        out, cases = self._gen("bonus_edition", n=10, seed=5)
+        for case in [c for c in cases if c["kind"] == "set"]:
+            u = case["units"][0]
+            self.assertIn(u["gid"], case["hidden_gids"])
+            self.assertTrue(any("bonus_edition" in x for x in case["perturb_log"]))
+
+    def test_mix_holds_the_review_kinds_beside_cases_as_they_were(self):
+        g = gb.Gen(self.index, 400, seed=11, perturb="mix", work_dir=self.tmp / "cache", progress=None)
+        kinds = {k[0] for k in g.kinds} | {p for ps in g.extra.values() for p in ps}
+        g.close()
+        for k in ("inbox_unrelated", "loose_tracks_two_albums", "lying_identity", "bonus_edition"):
+            self.assertIn(k, kinds)
+        base = gb.plan_mix(400, __import__("random").Random(11))
+        self.assertLess(sum(1 for a, b in zip(base, g.kinds) if a != b), 0.2 * 400)
+
+    def test_inbox_and_loose_tracks_cases(self):
+        g = gb.Gen(self.index, 400, seed=11, perturb="mix", work_dir=self.tmp / "cache", progress=None)
+        out = self.tmp / "review-kinds"
+        done = set()
+        for i, k in enumerate(g.kinds):
+            if k[0] in ("inbox_unrelated", "loose_tracks_two_albums") and k[0] not in done:
+                case = g.case(i, out)
+                if case and case["kind"] == k[0]:
+                    done.add(k[0])
+                    self.assertEqual(case["expect"], "separate")
+                    self.assertGreaterEqual(len([u for u in case["units"] if u["role"] == "album"]), 2)
+        g.close()
+        self.assertTrue(done)
+
     def test_a_case_is_the_same_generated_alone(self):
         a = self.tmp / "alone-a"
         b = self.tmp / "alone-b"

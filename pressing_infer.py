@@ -16,10 +16,16 @@ each clue a weighted log-likelihood, never by album-specific code:
     scans, rip log date) and its clues against;
   - the profile's preferred countries and formats, as a weak prior only.
 
-The best pressing is "inferred" when it wins by INFER_MARGIN (a likelihood ratio of about 20 to
-1) without the prior, and fits the copy positively (its lengths agree, or a code of the copy is
-on it); otherwise nothing separates the pressings and the original release in the copy's format
-stands in (ORG-1). Pure: no files, no network; match_albums gathers the evidence.
+Pressings are compared two by two: their lengths only on the files both list a length for, at
+the coarser precision of the two (a pressing listed in whole seconds against one listed to the
+millisecond: a second either way is no difference), so a margin never comes from how precisely a
+pressing lists its lengths, nor from its listing none - only from lengths that differ beyond
+rounding and noise, a code, the media, the track and disc count, or names.
+The best pressing is "inferred" when it beats every other by INFER_MARGIN (a likelihood ratio of
+about 20 to 1) without the prior, fits the copy positively (its lengths agree and its media is not
+against, or a code of the copy is on it), and every pressing the databases list of the album was
+compared (none failing or cut short); otherwise the original release in the copy's format stands
+in (ORG-1). Pure: no files, no network; match_albums gathers the evidence.
 """
 from __future__ import annotations
 
@@ -28,10 +34,13 @@ import math
 # (a likelihood ratio of e^3, about 20 to 1, between the pick and its runner-up)
 INFER_MARGIN = 3.0
 # (lengths: a pressing whose lengths are listed to the millisecond (a disc's TOC, a download's
-# files) is compared to a tenth of a second; one listed in whole seconds (typed off a sleeve) to
-# half a second - its rounding is no other mastering)
+# files) is compared to a tenth of a second; one listed in whole seconds (typed off a sleeve,
+# rounded or cut off) to half a second beyond a second - its rounding is no other mastering. Two
+# pressings are compared at the coarser precision of the two: PRECISION_S, a second either way)
 SIGMA_FLOOR_S = 0.1
 SIGMA_FLOOR_ROUNDED_S = 0.5
+PRECISION_MS = 0.001
+PRECISION_S = 1.0
 # (the noise of the copy: k times the median relative difference of the best-fitting pressing)
 SIGMA_REL_K = 1.5
 SIGMA_REL_MIN = 0.0005
@@ -165,9 +174,10 @@ def align(q: list, c: list) -> list:
     return pairs[::-1]
 
 
-def _rel_noise(q, c, pairs) -> float | None:
-    """The median relative difference of the paired lengths both sides know (None: too few)."""
-    rel = sorted(abs(q[i] - c[j]) / c[j] for i, j in pairs if q[i] > 0 and c[j] > 0)
+def _rel_noise(q, c, pairs, deadband: float = 0.0) -> float | None:
+    """The median relative difference of the paired lengths both sides know, beyond DEADBAND (a
+    rounding to the second) (None: too few)."""
+    rel = sorted(max(0.0, abs(q[i] - c[j]) - deadband) / c[j] for i, j in pairs if q[i] > 0 and c[j] > 0)
     if len(rel) < max(2, len(q) // 2):
         return None
     return rel[len(rel) // 2]
@@ -188,12 +198,44 @@ def _other_discs(cand: dict, c: list) -> int:
     return min(OTHER_DISCS_CAP, max(0, total - len(c)) if media else OTHER_DISCS_CAP)
 
 
-def _floor(c: list) -> float:
-    """The precision a pressing's lengths are listed with (SIGMA_FLOOR_S or SIGMA_FLOOR_ROUNDED_S)."""
+def _precision(c: list) -> float:
+    """The precision a list of lengths is given with: PRECISION_S (whole seconds, typed off a
+    sleeve - rounded or cut off), PRECISION_MS (to the millisecond: a disc's TOC, a download's
+    files), or 0.0 (no length listed)."""
     known = [x for x in c if x > 0]
-    if known and all(abs(x - round(x)) < 0.0005 for x in known):
-        return SIGMA_FLOOR_ROUNDED_S
-    return SIGMA_FLOOR_S
+    if not known:
+        return 0.0
+    if all(abs(x - round(x)) < 0.0005 for x in known):
+        return PRECISION_S
+    return PRECISION_MS
+
+
+def _costs(q, c, pairs, sigma_rel, precision) -> dict:
+    """{file index: the cost of its length against the pressing's track it is lined up with}, only
+    where both lengths are known. Compared at PRECISION: a difference within it (a rounding, a
+    length cut off to the second) is none; only what lies beyond it counts against the noise."""
+    floor = SIGMA_FLOOR_ROUNDED_S if precision >= PRECISION_S else SIGMA_FLOOR_S
+    out = {}
+    for i, j in pairs:
+        a, b = q[i], c[j]
+        if a <= 0 or b <= 0:
+            continue
+        d = max(0.0, abs(a - b) - (precision if precision >= PRECISION_S else 0.0))
+        z = d / max(floor, sigma_rel * b)
+        out[i] = min(TRACK_COST_CAP, math.log1p(z * z))
+    return out
+
+
+def _lengths_between(a: dict, b: dict) -> float:
+    """What lengths say for pressing A over pressing B (their per-file costs at both precisions):
+    compared only on the files both list a length for, at the coarser of their two precisions. A
+    pressing listing no lengths neither gains nor loses on them; precision alone separates none."""
+    p = max(a["precision"], b["precision"])
+    if not a["precision"] or not b["precision"]:
+        return 0.0
+    ca, cb = a["costs"][p], b["costs"][p]
+    both = ca.keys() & cb.keys()
+    return sum(cb[i] - ca[i] for i in both)
 
 
 def _fits(q, c, pairs, sigma_rel) -> bool:
@@ -206,31 +248,45 @@ def _fits(q, c, pairs, sigma_rel) -> bool:
     return ok >= len(known) - max(0, len(known) // 10) and len(pairs) == len(q)
 
 
-def infer(files_secs: list, cands: list, kind: dict, prefs: dict | None = None) -> dict:
+def infer(files_secs: list, cands: list, kind: dict, prefs: dict | None = None, complete: bool = True) -> dict:
     """Score each candidate pressing (CANDS: [{"key", "cand" (the matcher's candidate: tracks
     with "secs", formats, country, ...), "clues", "clues_against"}]) against the copy (FILES_SECS:
     its tracks' lengths in order; KIND: copy_kind). PREFS: {"countries": [...], "formats": [...]}.
+    COMPLETE: the matcher scored every pressing it knows of the album (no database failing or cut
+    short, no listing capped): otherwise nothing is inferred - the pressing of the copy may be one
+    never scored. Pressings are compared two by two: the pick is the one that beats every other by
+    the most, its margin what it beats the closest by - the lengths of two pressings counted only
+    where both list them, at the coarser precision of the two (never a margin from how precisely
+    a pressing lists its lengths, nor from its listing none).
     Returns {"pick", "runner_up" (keys or None), "tier": "inferred" | "original", "margin",
     "scores": {key: total}, "clues": {key: [(what, value)]}, "why": str}."""
     prefs = prefs or {}
     q = [float(x or 0) for x in files_secs]
+    q_prec = _precision(q)
     rows = []
     for e in cands:
         c = _cand_lengths(e["cand"])
         pairs = align(q, c)
         rows.append((e, c, pairs))
-    # (the copy's noise: what the best-fitting pressing leaves; a CD rip fits to the floor)
-    noises = [r for r in (_rel_noise(q, c, pairs) for _e, c, pairs in rows) if r is not None]
+
+    def deadband(c):
+        p = max(_precision(c), q_prec)
+        return p if p >= PRECISION_S else 0.0
+    # (the copy's noise: what the best-fitting pressing leaves beyond its rounding; a CD rip fits
+    # to the floor)
+    noises = [r for r in (_rel_noise(q, c, pairs, deadband(c)) for _e, c, pairs in rows) if r is not None]
     sigma_rel = min(SIGMA_REL_MAX, max(SIGMA_REL_MIN, SIGMA_REL_K * min(noises))) if noises else 0.02
-    scores, clues, fits, evidence = {}, {}, {}, {}
+    base, info, clues, fits, prior_of = {}, {}, {}, {}, {}
     countries = [str(x).upper() for x in prefs.get("countries") or ()]
     pref_formats = [str(x).casefold() for x in prefs.get("formats") or ()]
     for e, c, pairs in rows:
         key = e["key"]
         paired_q = {i for i, _ in pairs}
         paired_c = {j for _, j in pairs}
-        floor = _floor(c)
-        lengths = -sum(_track_cost(q[i], c[j], sigma_rel, floor) for i, j in pairs)
+        prec = max(_precision(c), q_prec) if _precision(c) else 0.0
+        costs = {p: _costs(q, c, pairs, sigma_rel, p) for p in (PRECISION_MS, PRECISION_S)}
+        info[key] = {"precision": prec, "costs": costs}
+        own = -sum((costs[prec] if prec else {}).values())
         structure = -(MISSING_COST * (len(c) - len(paired_c) + _other_discs(e["cand"], c))
                       + EXTRA_COST * (len(q) - len(paired_q)))
         fmt = -format_cost(kind, e["cand"])
@@ -249,36 +305,54 @@ def infer(files_secs: list, cands: list, kind: dict, prefs: dict | None = None) 
             prior += 0.6 / (1 + countries.index(cc))
         if pref_formats and pref_formats[0] in {str(f).casefold() for f in e["cand"].get("formats") or ()}:
             prior += 0.3
-        evidence[key] = lengths + structure + fmt + named
-        scores[key] = evidence[key] + prior
-        fits[key] = _fits(q, c, pairs, sigma_rel) or any(k in told for k in POSITIVE_CODES) or (
+        base[key] = structure + fmt + named
+        prior_of[key] = prior
+        code = any(k in told for k in POSITIVE_CODES)
+        lengths_fit = _fits(q, c, pairs, sigma_rel)
+        fits[key] = code or (lengths_fit and fmt == 0.0) or (
             # (the only pressing listed, listing no lengths: its media your copy's, nothing against it)
             len(rows) == 1 and not any(x > 0 for x in c) and len(c) == len(q) and not against
             and fmt == 0.0 and bool(e["cand"].get("formats")) and _kind_known(kind))
-        clues[key] = [("lengths", round(lengths, 1)), ("structure", round(structure, 1)), ("format", round(fmt, 1)),
+        clues[key] = [("lengths", round(own, 1)), ("structure", round(structure, 1)), ("format", round(fmt, 1)),
                       ("names", round(named, 1)), ("prior", round(prior, 1))] + \
             [("clue", k) for k in told] + [("against", a) for a in against]
-    order = sorted(scores, key=lambda k: (-scores[k], str(k)))
-    if not order:
+    keys = sorted(base, key=str)
+    if not keys:
         return {"pick": None, "runner_up": None, "tier": "original", "margin": 0.0, "scores": {}, "clues": {},
                 "why": "no pressing to score"}
+
+    def between(a, b):                  # (the evidence for A over B, the prior left out)
+        return base[a] - base[b] + _lengths_between(info[a], info[b])
+    worst = {}
+    for a in keys:
+        others = [(between(a, b), str(b), b) for b in keys if b != a]
+        worst[a] = min(others) if others else (float("inf"), "", None)
+    # (the pick beats every other by the most; the prior only orders pressings the evidence ties)
+    order = sorted(keys, key=lambda k: (-worst[k][0], -prior_of[k], str(k)))
     pick = order[0]
-    runner = order[1] if len(order) > 1 else None
-    margin = (evidence[pick] - evidence[runner]) if runner is not None else float("inf")
-    tier = "inferred" if fits[pick] and margin >= INFER_MARGIN else "original"
-    why = _why(pick, runner, margin, clues, tier, kind, sigma_rel)
+    margin, _n, runner = worst[pick]
+    tier = "inferred" if complete and fits[pick] and margin >= INFER_MARGIN else "original"
+    scores = {k: (worst[k][0] if worst[k][2] is not None else 0.0) + prior_of[k] for k in keys}
+    pair_clues = None
+    if runner is not None:
+        lead = _lengths_between(info[pick], info[runner])
+        pair_clues = (dict(clues[pick], lengths=round(lead, 1)), dict(clues[runner], lengths=0.0))
+    why = _why(pick, runner, margin, pair_clues, tier, kind, sigma_rel)
+    if not complete:
+        why += "; not every pressing of the album could be compared (a database failed or a listing was cut short)"
     return {"pick": pick, "runner_up": runner, "tier": tier,
             "margin": round(margin, 1) if margin != float("inf") else None,
             "scores": {k: round(v, 1) for k, v in scores.items()}, "clues": clues, "why": why,
             "noise": round(sigma_rel, 4)}
 
 
-def _why(pick, runner, margin, clues, tier, kind, sigma_rel) -> str:
-    """The deciding clues, in words: what tells the pick from its runner-up most."""
+def _why(pick, runner, margin, pair_clues, tier, kind, sigma_rel) -> str:
+    """The deciding clues, in words: what tells the pick from its runner-up most (PAIR_CLUES:
+    their clues, the lengths as they count between the two)."""
     if runner is None:
         return "the only pressing listed that fits" if tier == "inferred" else "no pressing fits positively"
-    a = dict((k, v) for k, v in clues[pick] if k in _WORDS or k == "names")
-    b = dict((k, v) for k, v in clues[runner] if k in _WORDS or k == "names")
+    a = {k: v for k, v in pair_clues[0].items() if k in _WORDS or k == "names"}
+    b = {k: v for k, v in pair_clues[1].items() if k in _WORDS or k == "names"}
     diffs = sorted(((a[k] - b.get(k, 0.0), k) for k in a), reverse=True)
     parts = [f"{_WORDS.get(k, 'names, tags and scans')} +{d:.1f}" for d, k in diffs if d >= 0.5]
     base = ", ".join(parts) or "nothing"

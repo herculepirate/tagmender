@@ -93,8 +93,37 @@ class PRS1_Scorer(unittest.TestCase):
         unknown = cand("u", [0.0] * len(BASE))
         off = cand("off", [x + 30 for x in BASE])
         got = pi.infer(BASE, [off, unknown], CD_RIP)
-        self.assertEqual(got["pick"], "u")
-        self.assertEqual(got["tier"], "original")              # (it fits nothing positively)
+        self.assertEqual(got["tier"], "original")              # (lengths only one lists separate nothing)
+        self.assertEqual(got["margin"], 0.0)
+
+    # (review 2026-12-06: the margin came from how precisely a pressing lists its lengths)
+    def test_PRS1_one_mastering_listed_to_the_ms_and_in_whole_seconds_is_not_separated(self):
+        files = [x + 0.0004 for x in BASE]
+        for listed in ([float(round(x)) for x in BASE], [float(int(x)) for x in BASE], [0.0] * len(BASE)):
+            got = pi.infer(files, [cand("ms", BASE), cand("s", listed)], CD_RIP)
+            self.assertEqual(got["tier"], "original", listed)
+            self.assertLess(abs(got["margin"]), 0.5, listed)
+
+    def test_PRS1_whole_seconds_still_tell_masterings_seconds_apart(self):
+        other = [float(round(x + 4.0)) for x in BASE]          # (another mastering, listed to the second)
+        got = pi.infer(BASE, [cand("ms", BASE), cand("other", other)], CD_RIP)
+        self.assertEqual((got["pick"], got["tier"]), ("ms", "inferred"))
+        self.assertIn("track lengths", got["why"])
+
+    def test_PRS1_no_inference_from_a_pool_cut_short(self):
+        other = [x + 1.3 for x in BASE]
+        got = pi.infer(BASE, [cand("a", BASE), cand("b", other)], CD_RIP, complete=False)
+        self.assertEqual(got["tier"], "original")
+        self.assertIn("not every pressing", got["why"])
+        only = cand("a", BASE, clues={"barcode": "on your scans"})
+        self.assertEqual(pi.infer(BASE, [only], CD_RIP)["tier"], "inferred")
+        self.assertEqual(pi.infer(BASE, [only], CD_RIP, complete=False)["tier"], "original")
+
+    def test_PRS1_a_single_pressing_needs_positive_evidence(self):
+        self.assertEqual(pi.infer(BASE, [cand("a", BASE)], CD_RIP)["tier"], "inferred")         # (lengths fit)
+        self.assertEqual(pi.infer(BASE, [cand("a", [x + 30 for x in BASE])], CD_RIP)["tier"], "original")
+        lp = cand("lp", BASE, formats=("vinyl",))                                             # (media against)
+        self.assertEqual(pi.infer(BASE, [lp], CD_RIP)["tier"], "original")
 
     def test_PRS1_the_only_pressing_listed_of_the_copys_media(self):
         only = cand("u", [0.0] * len(BASE))
@@ -150,6 +179,18 @@ class PRS1_Matcher(unittest.TestCase):
         self.assertEqual(out["best"]["tie_guess"]["others"][0]["id"], "b")
         self.assertEqual(out["best"]["pressing_inferred"]["runner_up"]["id"], "b")
         self.assertTrue(out["why"][0].startswith("pressing inferred (a)"))
+
+    def test_PRS1_never_inferred_when_not_every_pressing_was_compared(self):
+        for cut, tier in ((["mb"], "original"), (["a lookup failed"], "original"), (["discogs"], "inferred")):
+            out = {"status": "auto", "album_only": {"unproven": True, "tied": []}, "why": []}
+            final = {"best": self.b, "scored": [self.b, self.a]}
+            got = ma.infer_pressing(out, final, {"scored": [self.b, self.a]}, None, self.album,
+                                    {"preferred_countries": []}, incomplete=cut)
+            self.assertEqual(got["tier"], tier, cut)
+            self.assertEqual("album_only" in out, tier == "original", cut)
+        album = {"title": "x"}
+        ma.pool_cut(album, "mb")
+        self.assertEqual(album["pool_cut"], {"mb"})
 
     def test_PRS1_nothing_separates_them_the_album_stays_album_only(self):
         out = {"status": "auto", "album_only": {"unproven": True, "tied": []}, "why": []}

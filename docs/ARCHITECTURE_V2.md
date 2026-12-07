@@ -206,13 +206,19 @@ holds it together with a sibling**, and never when its release has more discs th
 brings and the siblings hold music. No rule can bypass it.
 
 ### 3.6 Watcher: autonomy earned
-(2026-12-06, WAT-1, 1d item 6: built - a dropped top-level folder, or the watched folder's loose
-tracks, is moved as one unit when its plan files every music file of it into one album folder;
-anything else is tagged in place. Per-disc regrouping still waits for the benchmark below.)
-Until the benchmark shows 0 wrong moves on >= 200 confirmed held-out cases: the watcher **tags in
-place, never moves**, does nothing when MusicBrainz/Discogs is busy or the index is missing, and
-writes its plans for you to audit (dry-run period). Then moves are allowed with two independent
-content signals, a cap on moves per hour, and a stop at the first held album in a tree.
+**Default today (WAT-1, 2026-12-06):** with a *move* profile, one-unit moves are on: a dropped
+top-level folder (a direct child of the watched folder), or the watched folder's own loose tracks,
+is moved into the library as one unit when its plan files every music file of it into one album
+folder (one album, or one joined set) and leaves no music of it behind - and only once the whole
+drop is settled (every file under it unchanged for settle_minutes, no download in progress: a disc
+settled beside another still being copied is not filed alone). **Everything else is tagged in
+place**: a plan that would split the drop, leave a file behind, regroup per disc or move an
+Unresolved album aside; copy profiles are unchanged (originals never touched); a library inside the
+watched folder is left alone. **TAGMENDER_WATCH_MAY_MOVE=1 is the full override**: the watcher runs
+the profile exactly as it says (every move it plans).
+Per-disc regrouping and moves beyond one unit wait until the benchmark shows 0 wrong moves on
+>= 200 confirmed held-out cases; then they are allowed with two independent content signals, a cap
+on moves per hour, and a stop at the first held album in a tree.
 
 ### 3.7 Speed in the plugin (no new threads in Picard)
 Two queues: **identity** (index + MB link + cached fetch: milliseconds-seconds, every loaded album

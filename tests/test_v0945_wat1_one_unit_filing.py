@@ -155,6 +155,77 @@ class WAT1_OneUnitRules(unittest.TestCase):
         self.assertEqual(watcher.one_unit(plan, ["/in/Box/1.flac"]), "")
 
 
+class WAT1_WholeDropSettled(unittest.TestCase):
+    """Review 2026-12-06: the whole drop settled before one-unit filing (a disc settled beside one still
+    being copied is not filed alone); the trial plan built only when the album holds every file of the
+    drop; each drop walked once a pass."""
+
+    def setUp(self):
+        import tempfile
+        self.root = Path(tempfile.mkdtemp(prefix="tm-wat1-"))
+        self.unit = self.root / "Band T - Twin Set"
+        self.files = []
+        for d in ("CD1", "CD2"):
+            (self.unit / d).mkdir(parents=True)
+            for i in (1, 2):
+                f = self.unit / d / f"0{i}.flac"
+                f.write_bytes(b"x")
+                self.files.append(f)
+        self.age(self.unit, 3600)
+        self.prof = {"watch": {"settle_minutes": 5}}
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    @staticmethod
+    def age(top, secs):
+        old = time.time() - secs
+        for p in sorted([top, *top.rglob("*")], key=lambda x: -len(x.parts)):
+            os.utime(p, (old, old))
+
+    def audio(self):
+        return [Path(os.path.realpath(str(f))) for f in self.files]
+
+    def test_WAT1_a_disc_still_being_copied_keeps_the_drop_from_one_unit_filing(self):
+        self.assertTrue(watcher.unit_settled(self.unit, self.audio(), self.prof))
+        os.utime(self.unit / "CD2" / "02.flac", None)                 # (CD2 still arriving)
+        self.assertFalse(watcher.unit_settled(self.unit, self.audio(), self.prof))
+        self.age(self.unit, 3600)
+        (self.unit / "CD2" / "03.flac.part").write_bytes(b"")           # (a download in progress)
+        self.age(self.unit, 3600)
+        self.assertFalse(watcher.unit_settled(self.unit, self.audio(), self.prof))
+
+    def watcher_and_props(self, files):
+        w = watcher.Watcher.__new__(watcher.Watcher)
+        w.log = mock.Mock()
+        w._drop_walks = {}
+        p = mock.Mock(files=[str(f) for f in files], parts=[])
+        g = mock.Mock(folder=self.unit / "CD1", files=[str(f) for f in files])
+        return w, [p], g
+
+    def test_WAT1_no_trial_plan_unless_the_album_holds_the_whole_drop(self):
+        w, props, g = self.watcher_and_props(self.files[:2])                # (CD1 only)
+        with mock.patch.object(watcher.planmod, "build") as build:
+            self.assertIsNone(w._filed_whole(props, self.prof, self.root, g, (), "job"))
+            build.assert_not_called()
+        w, props, g = self.watcher_and_props(self.files)
+        os.utime(self.unit / "CD2" / "02.flac", None)
+        with mock.patch.object(watcher.planmod, "build") as build:
+            self.assertIsNone(w._filed_whole(props, self.prof, self.root, g, (), "job"))
+            build.assert_not_called()                                       # (not settled: no trial either)
+
+    def test_WAT1_each_drop_is_walked_once_a_pass(self):
+        walks = {}
+        g = mock.Mock(folder=self.unit / "CD1", files=[])
+        first = watcher.drop_unit(self.root, g, (), walks)
+        with mock.patch.object(watcher.os, "walk") as walk:
+            again = watcher.drop_unit(self.root, mock.Mock(folder=self.unit / "CD2", files=[]), (), walks)
+            walk.assert_not_called()
+        self.assertEqual(first, again)
+        self.assertEqual(len(first[1]), 4)
+
+
 class WAT1_Box(Base):
     """A dropped box folder whose plan is one album (its two disc folders one release): filed whole."""
 

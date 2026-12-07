@@ -841,6 +841,7 @@ class Watcher:
         seen = set()
         self.stop_pass = False
         self._rechecked = set()
+        self._drop_walks = {}            # (WAT-1: each dropped unit walked once a pass: drop_unit)
         version_since(db)                # (HF-8: from before any album this version looks at)
         later = []                       # HF-3: retries (and re-checks), after every new album of the pass
         for root, prof in self.roots():
@@ -1089,10 +1090,22 @@ class Watcher:
         """WAT-1: the plan that moves the dropped unit G belongs to into the library as one unit -
         planned with your move profile (FILING) - when it files every audio file of that unit into
         one album folder (one_unit); None otherwise: the drop is tagged in place (WAT-0)."""
-        unit = drop_unit(root, g, libs)
+        unit = drop_unit(root, g, libs, walks=self.__dict__.setdefault("_drop_walks", {}))
         if unit is None:
             return None
         folder, audio = unit
+        # (cheap first: a plan files the unit whole only when its albums hold every audio file of it -
+        # else no trial plan is built)
+        mine = {os.path.realpath(str(f)) for p in props
+                for q in [p] + list(getattr(p, "parts", None) or []) for f in q.files or ()}
+        if not {str(f) for f in audio} <= mine:
+            self.log.info("%s: tagged in place - the drop %s holds music beside this album (WAT-1)",
+                          g.folder, folder or "(loose tracks)")
+            return None
+        if folder is not None and not unit_settled(folder, audio, filing, self._drop_walks):
+            # (the whole drop, every file under it: a disc still being copied beside a settled one)
+            self.log.info("%s: tagged in place - the drop %s is still being copied in (WAT-1)", g.folder, folder)
+            return None
         import copy as _copy
         try:
             trial = planmod.build(_copy.deepcopy(props), filing, job, extra_roots=[root])
@@ -1213,10 +1226,11 @@ def filing_profile(orig, prof):
     return type(orig)(d)
 
 
-def drop_unit(root, g, libs=()):
+def drop_unit(root, g, libs=(), walks=None):
     """WAT-1: the dropped unit album G belongs to - (folder, its audio files): the direct child of
     the watched folder ROOT holding it, or G's own loose tracks right in ROOT ((None, G's files)).
-    None when there is no such unit: G outside ROOT, or a library (LIBS) inside the unit."""
+    None when there is no such unit: G outside ROOT, or a library (LIBS) inside the unit. WALKS: a
+    pass's {unit folder: audio files}, so each unit is walked once a pass."""
     top = Path(os.path.realpath(str(root)))
     real = Path(os.path.realpath(str(g.folder)))
     if real == top:
@@ -1228,12 +1242,34 @@ def drop_unit(root, g, libs=()):
         lb = Path(os.path.realpath(str(lb)))
         if lb == unit or unit in lb.parents or lb in unit.parents:
             return None
+    if walks is not None and str(unit) in walks:
+        return unit, walks[str(unit)]
     audio = []
     for dirpath, dirs, names in os.walk(unit):
         dirs[:] = [d for d in dirs if not d.startswith(".")]
         audio += [Path(os.path.realpath(os.path.join(dirpath, n))) for n in names
                   if not n.startswith(".") and Path(n).suffix.lower() in ex.AUDIO_EXT]
+    if walks is not None:
+        walks[str(unit)] = audio
     return unit, audio
+
+
+def unit_settled(folder, audio, prof, cache=None) -> bool:
+    """WAT-1: the whole dropped unit FOLDER - every file under it, AUDIO its music - is settled: no
+    download in progress anywhere in it, nothing in it changed within the profile's settle_minutes.
+    A disc settled beside another still being copied is no drop to file as one unit. CACHE: a pass's
+    answers, by folder."""
+    key = ("settled", str(folder))
+    if cache is not None and key in cache:
+        return cache[key]
+    try:
+        _sig, newest, partial = snapshot(Path(folder), list(audio), True)
+        ok = not partial and time.time() - newest >= float(prof["watch"]["settle_minutes"]) * 60
+    except (OSError, KeyError, TypeError):
+        ok = False
+    if cache is not None:
+        cache[key] = ok
+    return ok
 
 
 def one_unit(plan, unit_files) -> str:

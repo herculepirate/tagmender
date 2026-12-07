@@ -20,7 +20,10 @@ def read(*names):
 class TRK13_TwoDigitDisc(unittest.TestCase):
     def test_TRK13_two_digit_disc_and_track(self):
         self.assertEqual(read("11-01 - Morning", "11-02 - Noon"), [(11, 1, "Morning"), (11, 2, "Noon")])
-        self.assertEqual(read("10-12 Evening"), [(10, 12, "Evening")])
+        self.assertEqual(read("10-01 Dawn", "10-02 Evening"), [(10, 1, "Dawn"), (10, 2, "Evening")])
+        # (2026-12-07 review: one file "10-12 Evening" starts at no track 1 - a track and a title
+        # starting with a number, "12 Bar Blues", reads so as well: no disc unless the folder agrees)
+        self.assertEqual(read("10-12 Evening"), [(0, 10, "12 Evening")])
 
     def test_TRK13_one_digit_disc_as_before(self):
         self.assertEqual(read("1-03 Title", "2.04 Other"), [(1, 3, "Title"), (2, 4, "Other")])

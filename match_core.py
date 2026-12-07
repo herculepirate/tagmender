@@ -4895,15 +4895,35 @@ def vinyl_discs_fit(album, cand):
 
 
 ARU1_MIN_TRACKS = 3
+# (ARU-1: a rip's own lengths - another performance of a work is a few seconds off each movement)
+ARU1_LENGTH_TOL_S = 1.0
 
 
 def artist_unknown_fits(s, cfg) -> bool:
     """ARU-1: a scored candidate S of an album whose artist is unknown (no artist tag, a generic
     container's folder name) that its title, track count and lengths decide: the title agrees,
-    ARU1_MIN_TRACKS tracks at least, all there, the lengths agreeing (auto_min_duration_frac)."""
+    ARU1_MIN_TRACKS tracks at least, all there, every length listed and within ARU1_LENGTH_TOL_S
+    of your file's (2026-12-07 review: another performer's same work agreed within the album's
+    3 s tolerance). classify holds it still when two artists have releases of the title
+    (aru1_title_artists)."""
     return bool(s.get("artist_unknown") and s.get("tracks_ok") and s.get("dur_frac") is not None
                 and s["dur_frac"] >= cfg["auto_min_duration_frac"] and s["title_sim"] >= cfg["auto_min_title"]
-                and len(s["cand"].get("tracks") or ()) >= ARU1_MIN_TRACKS)
+                and len(s["cand"].get("tracks") or ()) >= ARU1_MIN_TRACKS
+                and s.get("dur_cov") == 1.0 and s.get("dur_max_off") is not None
+                and s["dur_max_off"] <= ARU1_LENGTH_TOL_S)
+
+
+def aru1_title_artists(best, scored, cfg) -> list:
+    """ARU-1: the different artists with releases of your album's title - among the candidates
+    scored and the title's search hits (read_album's album "title_hit_artists") - one name each
+    (artist_sim). Two or more: a work or a common title, which no length decides without its artist."""
+    names = [s["cand"].get("artist") or "" for s in scored if s.get("title_sim", 0) >= cfg["auto_min_title"]]
+    names += list(best.get("title_hit_artists") or ())
+    groups = []
+    for n in names:
+        if n.strip() and not any(artist_sim(n, g) >= cfg["auto_min_artist"] for g in groups):
+            groups.append(n)
+    return groups
 
 
 def score_candidate(album, cand, cfg, ocr_text=""):
@@ -5185,11 +5205,12 @@ def score_candidate(album, cand, cfg, ocr_text=""):
         notes.append("catalogue number differs")
 
     # durations
-    dur_frac, dur_cov = None, 0.0
+    dur_frac, dur_cov, dur_max_off = None, 0.0, None
     if tracks_ok:
         known = [(t["secs"], c["secs"]) for t, c in zip(album["tracks"], cand["tracks"])
                  if c["secs"] > 0]
         dur_cov = len(known) / n_cand
+        dur_max_off = max((abs(f - c) for f, c in known), default=None)
         if known and dur_cov >= cfg["min_duration_coverage"]:
             good = sum(1 for f, c in known if duration_ok(f, c, cfg))
             sleeve = good < len(known) and sleeve_times(known)
@@ -5393,6 +5414,10 @@ def score_candidate(album, cand, cfg, ocr_text=""):
     res = {"barcode_outer": outer,
         "confidence": conf, "conf_no_lengths": conf_no_lengths, "artist_sim": round(a_sim, 3),
         "artist_unknown": artist_unknown, "title_sim": round(t_sim, 3), "lacks": lacks,
+        # (ARU-1: the artists the title's searches found, and the largest length difference)
+        "title_hit_artists": (tuple(album.get("title_hit_artists") or ()) + tuple(album.get("title_hit_artists_dg") or ())
+                              if artist_unknown else ()),
+        "dur_max_off": dur_max_off,
         "tracks_ok": tracks_ok, "aligned": aligned, "dur_frac": dur_frac, "dur_cov": round(dur_cov, 2),
         "toc_lengths": toc_lengths(album, cand, tracks_ok),
         "lengths_missing": lengths_missing, "avail": avail,
@@ -6658,7 +6683,8 @@ def classify(scored, cfg):
         best["notes"] = best["notes"] + [f"artist differs from the folder's; {proof} proves the album, "
                                          f"so it is credited as the database does "
                                          f"({best['cand'].get('artist')})"]
-    elif best["artist_sim"] < cfg["auto_min_artist"] and artist_unknown_fits(best, cfg):
+    elif best["artist_sim"] < cfg["auto_min_artist"] and artist_unknown_fits(best, cfg) \
+            and len(aru1_title_artists(best, scored, cfg)) < 2:
         best["notes"] = best["notes"] + [f"no artist known (your files name none): the title, the track count and "
                                          f"every length decide, credited as the database does "
                                          f"({best['cand'].get('artist')}) (ARU-1)"]
@@ -6666,6 +6692,10 @@ def classify(scored, cfg):
         why.append(f"artist similarity {best['artist_sim']:.2f} < {cfg['auto_min_artist']}"
                    + (f" (credit lacks {', '.join(best['lacks'])}; tagging from it would drop them)"
                       if best.get("lacks") else ""))
+        rivals = aru1_title_artists(best, scored, cfg) if best.get("artist_unknown") else []
+        if len(rivals) >= 2:
+            why.append(f"no artist known, and {len(rivals)} artists have releases titled so "
+                       f"({', '.join(rivals[:3])}): the lengths cannot tell whose this is (ARU-1)")
     # BAR-8: your copy's own barcode on it, every track there, the artist agreeing: a title your
     # tags write otherwise ("UFO/ Hinten", another tagger's two-on-one) is no reason to hold it
     n_rel = len(best["cand"].get("tracks") or ())

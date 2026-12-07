@@ -846,20 +846,48 @@ def link_releases(http, album):
 
 
 # "01 - Title", "1-03 Title", "A2. Title", "03. Artist - Title": tracks named by file only
-# (TRK-13: a two-digit disc written tight against its track, "11-01 - Title": disc 11's track 1 -
-# "11 - Title" and "12 - 99 Problems" stay a track number and its title)
-_NAME_NUM = re.compile(r"^(?:(\d)\s*[-.]\s*|(\d{2})[-.](?=\d))?(\d{1,3})\s*(?:[-._)]\s*|\s+)(.+)$")
+_NAME_NUM = re.compile(r"^(?:(\d)\s*[-.]\s*)?(\d{1,3})\s*(?:[-._)]\s*|\s+)(.+)$")
 _NAME_SIDE = re.compile(r"^([A-Ha-h])(\d{1,2})\s*[-._)]?\s+(.+)$")
+# TRK-13: a two-digit disc written tight against its track, "11-01 - Title": disc 11's track 1 -
+# only when the whole folder reads so (_two_digit_discs); "11 - Title" and "12 - 99 Problems" stay a
+# track number and its title, and so does "02-2 Minutes To Midnight" in an album of "01-Aces High"
+_NAME_DISC2 = re.compile(r"^(\d{2})[-.](\d{1,3})\s*(?:[-._)]\s*|\s+)(.+)$")
+
+
+def _two_digit_discs(infos):
+    """TRK-13: the files' (disc, track, rest) read off names "NN-NN Title", by position in INFOS -
+    None unless the whole folder agrees: every numbered file is so named, each disc's tracks are
+    told apart and start at 1 (or 0), and a file's track tag is the second number. A title starting
+    with a number ("08-22 Acacia Avenue", "01-99 Luftballons") is no disc."""
+    got, by_disc = {}, {}
+    for k, (p, i) in enumerate(infos):
+        stem = Path(p).stem
+        m = _NAME_DISC2.match(stem)
+        if not m:
+            if _NAME_NUM.match(stem) or _NAME_SIDE.match(stem):
+                return None                                # (numbered otherwise: the folder disagrees)
+            continue
+        disc, num = int(m.group(1)), int(m.group(2))
+        if not disc or (i.get("num") and i["num"] != num):
+            return None
+        got[k] = (disc, num, m.group(3).strip())
+        by_disc.setdefault(disc, []).append(num)
+    if not got or any(min(ns) > 1 or len(set(ns)) != len(ns) for ns in by_disc.values()):
+        return None
+    return got
 
 
 def names_from_files(infos):
     """Fill track number, disc and title from the file names where the tags have none."""
     parsed = []
-    for p, i in infos:
+    discs2 = _two_digit_discs(infos)
+    for k, (p, i) in enumerate(infos):
         stem = Path(p).stem
         m, side = _NAME_NUM.match(stem), _NAME_SIDE.match(stem)
-        if m:
-            parsed.append((p, i, int(m.group(1) or m.group(2) or 0), int(m.group(3)), m.group(4).strip()))
+        if discs2 and k in discs2:
+            parsed.append((p, i, *discs2[k]))
+        elif m:
+            parsed.append((p, i, int(m.group(1) or 0), int(m.group(2)), m.group(3).strip()))
         elif side:
             parsed.append((p, i, 0, (ord(side.group(1).upper()) - 64) * 100 + int(side.group(2)), side.group(3).strip()))
         else:
@@ -2429,6 +2457,23 @@ def generic_container(name) -> bool:
     return bool(_GENERIC_CONTAINER.fullmatch(str(name or "")))
 
 
+def folder_artist_of(album_folder, title) -> str:
+    """ARU-1: the artist the album folder's own name gives ("Elena Costa - Red Shoes",
+    "Band Q - Red Shoes (2007)" -> its head), "" when it gives none: one part once its years are
+    removed ("2007 - Red Shoes"), or a head that is the title ("Red Shoes - Disc 1") or names a
+    disc or a generic container. (The split _folder_title_of reads.)"""
+    name = re.sub(r"[\(\[\{]\s*(?:19|20)\d\d\s*[\)\]\}]", " ", str(album_folder or ""))
+    parts = [x.strip() for x in re.split(r"\s+[-\u2013]\s+", name) if x.strip()]
+    parts = [x for x in parts if not re.fullmatch(r"(?:19|20)\d\d", x)]
+    if len(parts) < 2:
+        return ""
+    head = parts[0]
+    if (not re.search(r"[^\W\d_]", head) or mc.title_sim(head, title or "") >= 0.85 or generic_container(head)
+            or re.fullmatch(r"(?i)(?:cd|disc|disk|dvd|side)\s*\w{0,3}", head)):
+        return ""
+    return head
+
+
 _FLAT_CACHE = {}
 
 
@@ -2779,6 +2824,12 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
     by_tagger = bool(id_files) and not blind and (foreign_ids or not tagmender_wrote(id_files))
     tag_mb_links, tag_discogs_links, tag_urls = source_links([i for _p, i in infos])
     tag_release_mb, tag_release_discogs = tag_release_ids([i for _p, i in infos])
+    tag_artist = set_artist(infos, album_folder) or top("artist")
+    # ARU-1: no artist tag, the files' album title, in a generic container: the artist the album
+    # folder's name gives is the album's artist, compared ("Music/Elena Costa - Red Shoes") - untagged
+    # files' folder name stays FLD-2's reading (capped: the folder name its only witness)
+    named_artist = (folder_artist_of(album_folder, title)
+                    if not tag_artist and top("album") and generic_container(artist_folder) else "")
     return {
         "tags_by_tagger": by_tagger,
         # TAG-1 / REP-1: what decided the pressing when TagMender's job chose the release your
@@ -2793,14 +2844,15 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
             before_by_tagger.get(k) for k, v in before.items() if v)),
         # REP-1: the album title the files hold now, when it was read as before TagMender ("")
         "title_written": title_written[0][0] if title_written else "",
-        "artist": set_artist(infos, album_folder) or top("artist") or artist_folder, "title": title,
+        "artist": tag_artist or named_artist or artist_folder, "title": title,
         # ARU-1: no artist in the files, and the folder they are taken from a generic container's
         # name ("Downloads", "Stuff"): the artist is unknown, not different - when the files carry
-        # their album's title (a title read off the folder name is no second witness: FLD-2's)
-        "artist_unknown": bool(not (set_artist(infos, album_folder) or top("artist")) and top("album")
+        # their album's title (a title read off the folder name is no second witness: FLD-2's) -
+        # and the album folder's own name names none ("Music/Elena Costa - Red Shoes": hers, compared)
+        "artist_unknown": bool(not tag_artist and not named_artist and top("album")
                                and generic_container(artist_folder)),
         # QRY-5: the title the folder name gives, when it is not the album tag's (searched too)
-        "folder_title": _folder_title_of(album_folder, title, set_artist(infos, album_folder) or top("artist") or artist_folder),
+        "folder_title": _folder_title_of(album_folder, title, tag_artist or named_artist or artist_folder),
         # VAR-1: the files' own track artists, in order, when the album artist is "Various" - or
         # VAR-2: when they are other artists than the album artist (a tribute or compilation tagged
         # with the artist it honours: "All The Aces - Greek Motörbastards - A Tribute To Motörhead",
@@ -6250,6 +6302,12 @@ def mb_search(http, album, cfg):
                         seen.add(r["id"])
                         hits.append(r)
     same = [r for r in hits if _mb_hit_tracks(r) == n_files]
+    if album.get("artist_unknown"):
+        # ARU-1: the artists the title's hits are credited to (two or more: no length decides)
+        album["title_hit_artists"] = sorted({
+            credit for r in hits if mc.title_sim(album["title"], r.get("title") or "") >= cfg["auto_min_title"]
+            for credit in ["".join(f"{(c or {}).get('name') or ''}{(c or {}).get('joinphrase') or ''}"
+                                   for c in r.get("artist-credit") or ())] if credit.strip()})
 
     def prio(r):
         return version_priority(album, catnos=[i.get("catalog-number") for i in r.get("label-info") or []],
@@ -7041,6 +7099,12 @@ def discogs_search(http, album, cfg, dm):
         return s + (0.05 if str(r.get("year") or "") == str(album["year"] or "") else 0)
 
     results.sort(key=pre, reverse=True)
+    if album.get("artist_unknown"):
+        # ARU-1: the artists the title's hits are credited to (its own key: MusicBrainz's search
+        # may run beside this one)
+        album["title_hit_artists_dg"] = sorted({
+            dm.clean_artist_name(a) for a, t in (dm.split_discogs_title(r.get("title", "")) for r in results)
+            if a.strip() and mc.title_sim(album["title"], t) >= cfg["auto_min_title"]})
     out = []
     picked = results[:cfg["discogs_detail_fetch"]]
     picked += [r for r in must[:3] if r not in picked]       # (a 2016 SACD among the 1971 LPs)

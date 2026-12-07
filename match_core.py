@@ -8440,7 +8440,10 @@ def album_only_tags(tags, tied, same_recordings=False, other_kind=False, media_h
                           and same({",".join(str(n) for n in t.get("layout") or ()) for t in tied})):
         # (DSC-13/14/16: the disc numbers stay where every tied pressing has as many discs - a set's
         # disc n of N is its own, whatever tracks one pressing adds to a disc)
-        discs_agree = not other_kind and same({",".join(t.get("formats") or ()) for t in tied}) and \
+        # (every pressing of one disc is disc 1 of 1, whatever its format: a CD and a download tied,
+        # 2026-12-07 benchmark c0206)
+        discs_agree = not other_kind and (same({",".join(t.get("formats") or ()) for t in tied})
+                                          or {len(t.get("layout") or ()) for t in tied} == {1}) and \
             same({len(t.get("layout") or ()) for t in tied}) and all(t.get("layout") for t in tied)
         for k in TRACK_NUMBER_FIELDS:
             if not (discs_agree and k in ("discnumber", "totaldiscs")):

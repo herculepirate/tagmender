@@ -5267,7 +5267,11 @@ class Engine:
                     # IDs its job wrote are no evidence: still a guess, still marked so)
                     q = self._one_release(p, out, album)
                     if q.status == "identified" and planmod.tier_of(q) == "exact":
+                        notes = still.pop("_notes", "")
                         q.guessed = still
+                        if still.get("inferred"):
+                            q.pressing_tier = "inferred"
+                            q.pressing_notes = notes or getattr(q, "pressing_notes", "") or ""
                         words = (f"pressing guessed ({still['by']}): kept as TagMender's earlier guess; nothing "
                                  "of your copy proves it (TIE-1)")
                         q.why = list(q.why) + [words]
@@ -7083,7 +7087,15 @@ class Engine:
             return {}                                     # (another release than the guess: as before)
         source = "discogs" if ref.startswith("discogs:") else "musicbrainz"
         rid = ref.split(":", 1)[1].split("+")[0] if source == "discogs" else ref
-        return {"by": m.group(2) or "a tie-break", "ref": ref, "source": source, "id": rid, "others": []}
+        out = {"by": m.group(2) or "a tie-break", "ref": ref, "source": source, "id": rid, "others": []}
+        if str(m.group(2) or "").startswith("inferred") or \
+                str((t.get("tagmender_pressing") or [""])[0]).casefold() == "inferred":
+            # (PRS-1: an earlier inference stays one - never proof on a second run (MOV-5b, SET-0), its
+            # tier and its notes kept: the run is idempotent)
+            out["inferred"] = True
+            note = str((t.get("tagmender_notes") or [""])[0])
+            out["_notes"] = note if note.startswith("pressing ") else ""
+        return out
 
     def _tie_guessed(self, p, out, album=None):
         """TIE-1 (decided 2026-11-20, replacing the 2026-11-17 proposal): the matcher's pick among

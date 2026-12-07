@@ -1317,13 +1317,12 @@ def _set_total(prop) -> int:
 
 
 def _proven(prop) -> bool:
-    """DSC-12: an album proven exactly - never a pick only the closest of pressings alike (guessed_pick), a
-    tie-break's suggestion, album known. A pressing PRS-1 inferred from the copy's clues counts here (ARCHITECTURE_V2
-    1b, decided 2026-12-06: the album is identified, only which of its pressings rests on clues), as a TIE-1
-    pick written in full does; MOV-5b alone (asked_to_file) still files it below the organize score only when
-    proven."""
-    return prop.status == "identified" and tier_of(prop) == "exact" and not getattr(prop, "guessed_pick", False) \
-        and not getattr(prop, "suggested", None) and not getattr(prop, "held", "")   # (DSC-12a: a held box disc)
+    """DSC-12: an album proven exactly - its pressing of the tier "proven" (pressing_tier_of): never a pick only
+    the closest of pressings alike (guessed_pick), a tie-break's guess or suggestion, a pressing PRS-1 inferred
+    from the copy's clues (review 2026-12-06: an inference is no proof anywhere - SET-0, MOV-5b, WAT-1,
+    DSC-12 -, also when a later run keeps it from the files' own IDs), album known."""
+    return prop.status == "identified" and tier_of(prop) == "exact" and pressing_tier_of(prop) == "proven" \
+        and not getattr(prop, "held", "")   # (DSC-12a: a held box disc)
 
 
 def _beside_siblings(prop) -> str:
@@ -1434,7 +1433,7 @@ def _kept_in_set(prop, whole_here=False, unresolved=False) -> str:
             return "\x00" + sorted(x.name for x in tied)[0]
     if unresolved:
         return ""
-    if ((_lone_discs(prop) and not whole_here) or _in_box_folder(prop)) and _set_like_parent(prop) and \
+    if ((_lone_discs(prop, True) and not whole_here) or _in_box_folder(prop)) and _set_like_parent(prop) and \
             not _files_name_release(prop):
         return _beside_siblings(prop)
     return ""
@@ -1447,7 +1446,10 @@ def _code_fold(s) -> str:
 
 def _files_name_release(prop) -> bool:
     """SET-0: the files' own tags already carry this release's ID, barcode or catalogue number (a
-    set filed before, looked at again): no new decision takes a disc out of its set."""
+    set filed before, looked at again): no new decision takes a disc out of its set. Never for a pressing only
+    inferred or guessed: the IDs a TagMender job wrote of it are its own guess read back, no proof (REP-1)."""
+    if pressing_tier_of(prop) != "proven":
+        return False
     mine = {_code_fold(getattr(prop, "release_id", ""))} - {""}
     for t in prop.targets or ():
         for k in ("barcode", "catalognumber", "musicbrainz_albumid"):
@@ -1567,9 +1569,12 @@ def _disc_folder_moves(entry, targets=None, proven=True) -> None:
                      "names, and no folder of that disc is beside it: " + ", ".join(stay))
 
 
-def _lone_discs(prop) -> bool:
-    """DSC-12: an album proven exactly (_proven) that brings some discs only of a release of two or more."""
-    if not _proven(prop):
+def _lone_discs(prop, any_pressing=False) -> bool:
+    """DSC-12: an album proven exactly (_proven) that brings some discs only of a release of two or more.
+    ANY_PRESSING (SET-0): an album identified exactly whatever its pressing's tier - a disc whose pressing is
+    inferred or guessed is kept in its set as one proven is."""
+    if not (_proven(prop) if not any_pressing else
+            (prop.status == "identified" and tier_of(prop) == "exact" and not getattr(prop, "held", ""))):
         return False
     total = _set_total(prop)
     mine = {d for d in _prop_discs(prop) if not isinstance(d, tuple)} | \
@@ -3093,7 +3098,7 @@ class Planner:
                 sib = sib[1:]
                 words = (f"one release holds it together with the folder '{sib}' beside it (by every disc's "
                          f"track lengths): it is not taken out of that set alone (SET-0)")
-            elif _lone_discs(prop) and not _in_box_folder(prop):
+            elif _lone_discs(prop, True) and not _in_box_folder(prop):
                 words = (f"disc {', '.join(map(str, have))} of a {total}-disc release, beside other music "
                          f"folders ('{sib}'): the set is not proven whole, so this disc is not taken out of it (SET-0)")
             else:

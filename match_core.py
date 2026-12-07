@@ -4921,18 +4921,24 @@ def aru1_title_artists(best, scored, cfg) -> list:
     names += list(best.get("title_hit_artists") or ())
     groups = []
     for n in names:
-        if n.strip() and not any(artist_sim(n, g) >= cfg["auto_min_artist"] for g in groups):
+        # (one name whichever comes first: artist_sim either way, "Various" and "Various Artists" one)
+        n = "Various Artists" if re.fullmatch(r"\s*various(?:\s+artists)?\s*", n, re.I) else n
+        if n.strip() and not any(max(artist_sim(n, g), artist_sim(g, n)) >= cfg["auto_min_artist"]
+                                 for g in groups):
             groups.append(n)
     return groups
 
 
-def aru1_held(res, other, cfg=None):
+def aru1_held(res, other, cfg=None, hits=()):
     """ARU-1 across the databases: RES, one database's result, sure by ARU-1 alone (classify's
     best["aru1_decided"]: no artist known, the title, track count and lengths deciding) is held
     when its candidates and title hits together with OTHER's (the other database's result) hold
     releases of the title by two artists or more. Each database is classified alone, and the
     other's search may answer after it (2026-12-07 review: a rival only Discogs found let
-    MusicBrainz's pick through). RES as it was otherwise."""
+    MusicBrainz's pick through). HITS: the artists the album's title searches have found by now
+    (album "title_hit_artists" and "title_hit_artists_dg"), counted too - a Discogs rival its
+    search found stays a rival when the release's details then fail and Discogs gives no result
+    (wave B review). RES as it was otherwise."""
     best = (res or {}).get("best")
     if not best or res.get("status") != "auto" or not best.get("aru1_decided"):
         return res
@@ -4940,7 +4946,7 @@ def aru1_held(res, other, cfg=None):
     if isinstance(best["aru1_decided"], dict):
         cfg.update(best["aru1_decided"])                 # (the thresholds classify decided by)
     theirs = list((other or {}).get("scored") or ([other["best"]] if (other or {}).get("best") else []))
-    hits = [h for s in [best] + theirs for h in s.get("title_hit_artists") or ()]
+    hits = [h for s in [best] + theirs for h in s.get("title_hit_artists") or ()] + list(hits or ())
     rivals = aru1_title_artists(dict(best, title_hit_artists=tuple(hits)),
                                 list(res.get("scored") or [best]) + theirs, cfg)
     if len(rivals) < 2:
@@ -7881,10 +7887,10 @@ def lengths_all_agree(b) -> bool:
                 and not b.get("conflict") and not b.get("missing"))
 
 
-def combine(mb_result, dg_result, countries=None, prefs=None):
+def combine(mb_result, dg_result, countries=None, prefs=None, hits=()):
     """_combine's pick, a record pick whose only proof is a catalogue number other pressings of
-    the album carry too made TIE-1's guess (VIN-11, shared_record_number)."""
-    return shared_record_number(_combine(mb_result, dg_result, countries, prefs), mb_result, dg_result)
+    the album carry too made TIE-1's guess (VIN-11, shared_record_number). hits: aru1_held's."""
+    return shared_record_number(_combine(mb_result, dg_result, countries, prefs, hits), mb_result, dg_result)
 
 
 _CATNO_CODES = ("catalogue number", "catalogue number (folder name)", "catalogue number (OCR)")
@@ -7963,7 +7969,7 @@ def shared_record_number(res, mb_result, dg_result):
                                notes=list(best.get("notes") or []) + [f"pressing guessed: {by} (VIN-11)"]))
 
 
-def _combine(mb_result, dg_result, countries=None, prefs=None):
+def _combine(mb_result, dg_result, countries=None, prefs=None, hits=()):
     """Discogs first: it lists far more pressings (catalogue numbers, licensed
     editions) than MusicBrainz. A confident Discogs match decides the pressing; the
     MusicBrainz release of that SAME pressing, when there is one, comes along
@@ -7977,10 +7983,11 @@ def _combine(mb_result, dg_result, countries=None, prefs=None):
     are sure of different pressings, the preference only breaks a tie: evidence about your
     copy that only one pick has decides for it, evidence on both sides is a review, and the
     release your files are already tagged with is kept; only then does the preferred
-    database's pick stand, in place of a guess. Neither: as above."""
+    database's pick stand, in place of a guess. Neither: as above. hits: the artists the album's
+    title searches found now (aru1_held)."""
     prefer = preferred_source(mb_result, dg_result)
     # ARU-1: an unknown artist decided by one database alone, held if the other's answer names a rival
-    mb_result, dg_result = aru1_held(mb_result, dg_result), aru1_held(dg_result, mb_result)
+    mb_result, dg_result = aru1_held(mb_result, dg_result, hits=hits), aru1_held(dg_result, mb_result, hits=hits)
     mb_result, dg_result = _yields_to_lengths(mb_result, dg_result), _yields_to_lengths(dg_result, mb_result)
     mb_result, dg_result = _yields_to_audio(mb_result, dg_result), _yields_to_audio(dg_result, mb_result)
     mb_result, dg_result = _yields_to_cd(mb_result, dg_result, prefs), _yields_to_cd(dg_result, mb_result, prefs)
@@ -8411,6 +8418,11 @@ def album_wide_company(key: str) -> bool:
     return key.startswith("discogs_company_") and key[len("discogs_company_"):] in ALBUM_WIDE_COMPANIES
 
 
+def _number_is_one(v) -> bool:
+    """A disc number or total that reads 1 ("1", "01", "1/1")."""
+    return bool(re.fullmatch(r"\s*0*1\s*(?:/\s*0*1\s*)?", str(v)))
+
+
 def album_only_tags(tags, tied, same_recordings=False, other_kind=False, media_held=False, code_tie=False):
     """One file's tags, kept to what every tied pressing shares: release IDs, catalogue
     numbers, barcode, ASIN and a pressing's own notes and companies (pressed by, distributed
@@ -8442,8 +8454,12 @@ def album_only_tags(tags, tied, same_recordings=False, other_kind=False, media_h
         # disc n of N is its own, whatever tracks one pressing adds to a disc)
         # (every pressing of one disc is disc 1 of 1, whatever its format: a CD and a download tied,
         # 2026-12-07 benchmark c0206)
+        # (that clause keeps only a 1 of 1: a box's disc renumbered to its one-disc layout, "disc 3
+        # of 5", or a side-less multi-LP's disc keeps no set numbering - wave B review)
+        one_of_one = all(_number_is_one(v) for v in tags.get("discnumber") or ()) and \
+            all(str(v).strip() == "" or _number_is_one(v) for v in tags.get("totaldiscs") or ())
         discs_agree = not other_kind and (same({",".join(t.get("formats") or ()) for t in tied})
-                                          or {len(t.get("layout") or ()) for t in tied} == {1}) and \
+                                          or ({len(t.get("layout") or ()) for t in tied} == {1} and one_of_one)) and \
             same({len(t.get("layout") or ()) for t in tied}) and all(t.get("layout") for t in tied)
         for k in TRACK_NUMBER_FIELDS:
             if not (discs_agree and k in ("discnumber", "totaldiscs")):

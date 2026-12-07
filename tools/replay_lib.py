@@ -377,6 +377,7 @@ class Recording:
         self.ocr = dict(data.get("ocr") or {})            # ocr_cache key -> value (text)
         self.lock = threading.Lock()
         self.misses = []                                   # (replay) what was asked and not recorded
+        self.miss_count = 0                                # (replay) how many (misses keeps the first 500)
 
     def as_dict(self) -> dict:
         with self.lock:
@@ -384,6 +385,7 @@ class Recording:
 
     def miss(self, what: str) -> None:
         with self.lock:
+            self.miss_count += 1
             if len(self.misses) < 500:
                 self.misses.append(what[:300])
 
@@ -563,10 +565,22 @@ def patch_urlopen(rec: Recording, mode: str):
     recorded by RecordingHttp) or answered from REC (mode "replay"). Returns the original."""
     real = urllib.request.urlopen
 
+    def serve(hit, url):
+        if "error" in hit:
+            raise urllib.error.URLError(f"replay: {hit['error']}")
+        if hit.get("status", 200) >= 400:
+            raise urllib.error.HTTPError(url, hit["status"], "replay", {}, io.BytesIO(b""))
+        return _Answer(base64.b64decode(hit.get("body") or ""), hit.get("status", 200), url,
+                       {"Content-Type": hit.get("ctype", "")})
+
     def recording(req, *a, **kw):
         if getattr(_TLS, "in_http", False):
             return real(req, *a, **kw)
         key, url = _raw_key(req)
+        with rec.lock:
+            hit = rec.raw.get(key)
+        if hit is not None:                                # (recorded before - a re-capture: not asked again)
+            return serve(hit, url)
         try:
             with real(req, *a, **kw) as r:
                 body = r.read()
@@ -591,12 +605,7 @@ def patch_urlopen(rec: Recording, mode: str):
         if hit is None:
             rec.miss(f"url {key}")
             raise urllib.error.URLError("replay: not recorded")
-        if "error" in hit:
-            raise urllib.error.URLError(f"replay: {hit['error']}")
-        if hit.get("status", 200) >= 400:
-            raise urllib.error.HTTPError(url, hit["status"], "replay", {}, io.BytesIO(b""))
-        return _Answer(base64.b64decode(hit.get("body") or ""), hit.get("status", 200), url,
-                       {"Content-Type": hit.get("ctype", "")})
+        return serve(hit, url)
 
     urllib.request.urlopen = recording if mode == "record" else replaying
     return real
@@ -761,13 +770,17 @@ def apply_changes_copy(paths: dict, plan: dict, album_dir: Path, out_dir: Path) 
 
 
 def plan_variants(case: dict, skel: dict, case_dir: Path, work: Path, make_engine, *, originals=None,
-                  rec: Recording | None = None, mode: str = "replay", progress=print) -> dict:
+                  rec: Recording | None = None, mode: str = "replay", progress=print,
+                  variants=VARIANTS, replan: bool = True, keep=None) -> dict:
     """Each variant rebuilt in WORK and planned with make_engine(dest), then re-planned on its own
-    output tags (idempotence). Returns {variant: {"plan": brief, "replan": brief, "seconds", ...}}."""
+    output tags (idempotence; REPLAN false: not). Returns {variant: {"plan": brief, "replan":
+    brief, "plan_seconds", "plan_misses" (what the step asked that REC does not hold), ...}}.
+    KEEP(variant, album_dir, plan), given, is called with each first plan before its tree goes.
+    The capture records the re-plan's answers too, so the replay's re-plan is answered (RPL-1)."""
     import match_albums as ma
     out = {}
     parents = [p for p in (case.get("parents") or []) if p]
-    for variant in VARIANTS:
+    for variant in variants:
         vroot = work / variant
         if vroot.exists():
             shutil.rmtree(vroot)
@@ -784,7 +797,7 @@ def plan_variants(case: dict, skel: dict, case_dir: Path, work: Path, make_engin
             dest = vroot / f"Dest-{step}"
             dest.mkdir(parents=True, exist_ok=True)
             if step == "replan":
-                if not res.get("_plan"):
+                if not res.get("_plan") or not replan:
                     break
                 album2 = vroot / "Replan" / "Music"
                 album2 = album2.joinpath(*parents, skel["name"])
@@ -799,6 +812,7 @@ def plan_variants(case: dict, skel: dict, case_dir: Path, work: Path, make_engin
             _REL.update(tpaths)
             eng = make_engine(dest)
             t = time.perf_counter()
+            missed = rec.miss_count if rec is not None else 0
             try:
                 plan = eng.plan(target)
                 err = None
@@ -806,6 +820,7 @@ def plan_variants(case: dict, skel: dict, case_dir: Path, work: Path, make_engin
                 import traceback
                 plan, err = None, f"{type(exc).__name__}: {exc}"[:300] + "\n" + traceback.format_exc()[-1500:]
             took = time.perf_counter() - t
+            res[f"{step}_misses"] = (rec.miss_count - missed) if rec is not None else 0
             if plan is not None:
                 res[step] = summarize_plan(plan, target, dest, tpaths)
                 if step == "plan":
@@ -814,6 +829,8 @@ def plan_variants(case: dict, skel: dict, case_dir: Path, work: Path, make_engin
                 res[step] = {"error": err}
             res[f"{step}_seconds"] = round(took, 1)
             progress(f"    {variant} {step}: {took:.0f}s" + (f" ERROR {err.splitlines()[0]}" if err else ""))
+        if keep is not None and res.get("_plan") is not None:
+            keep(variant, album_dir, res["_plan"])
         res.pop("_plan", None)
         out[variant] = res
         shutil.rmtree(vroot, ignore_errors=True)
@@ -972,7 +989,8 @@ class CaseSession:
             self.db_path.unlink()
         db = sqlite3.connect(str(self.db_path))
         db.execute("CREATE TABLE IF NOT EXISTS ocr_cache (key TEXT PRIMARY KEY, value TEXT)")
-        rows = rec.ocr.items() if mode == "replay" else (seed_ocr or {}).items()
+        # (record: the user's cache's readings, and any recorded before - a re-capture)
+        rows = rec.ocr.items() if mode == "replay" else {**(seed_ocr or {}), **rec.ocr}.items()
         db.executemany("INSERT OR REPLACE INTO ocr_cache VALUES (?,?)",
                        [(k, v) for k, v in rows if not k.startswith("doc:")])
         db.commit()
@@ -1111,7 +1129,8 @@ def score_variant(skel: dict, expected: dict, res: dict, variant: str) -> dict:
     fails = []
     plan = res.get("plan") or {}
     if "error" in plan or not plan:
-        return {"ok": False, "fails": ["error"], "error": (plan or {}).get("error", "no plan")[:300]}
+        return {"ok": False, "status": "fail", "fails": ["error"], "inconclusive": [],
+                "error": (plan or {}).get("error", "no plan")[:300]}
     tags_now = {e["rel"]: (e.get("tags") or {}) for e in skel.get("files") or () if e.get("kind") == "audio"}
     subst = {s["as"]: s["rel"] for s in res.get("substituted") or ()}
     where, ids_of, album_of = {}, {}, {}
@@ -1173,18 +1192,24 @@ def score_variant(skel: dict, expected: dict, res: dict, variant: str) -> dict:
         fails.append("wrong_join")
     if release_bad:
         fails.append("wrong_release")
-    # idempotence: the re-plan on the plan's own tags gives the same releases, and holds nothing
+    # idempotence: the re-plan on the plan's own tags gives the same releases, and holds nothing.
+    # RPL-1: when the plan or the re-plan asked what the recording does not hold (each such miss
+    # answered "nothing there"), a difference proves nothing: inconclusive, neither pass nor fail
     rp = res.get("replan") or {}
     idem = None
+    inconclusive = []
+    misses = (res.get("plan_misses") or 0) + (res.get("replan_misses") or 0)
     if rp and "error" not in rp:
         a1 = sorted({str(a.get("release_id")) for a in plan.get("albums") or () if a.get("release_id")})
         a2 = sorted({str(a.get("release_id")) for a in rp.get("albums") or () if a.get("release_id")})
         idem = a1 == a2 and not any(a.get("held") and not a.get("held_ok") for a in rp.get("albums") or ())
         if a1 and not idem:
-            fails.append("not_idempotent")
+            (inconclusive if misses else fails).append("not_idempotent")
     elif rp and "error" in rp:
         fails.append("replan_error")
-    return {"ok": not fails, "fails": fails, "held": held, "unresolved": unresolved, "splits": splits,
+    status = "fail" if fails else "inconclusive" if inconclusive else "pass"
+    return {"ok": status == "pass", "status": status, "fails": fails, "inconclusive": inconclusive,
+            "misses": misses, "held": held, "unresolved": unresolved, "splits": splits,
             "joins": joins, "release_checked": sum(1 for g in expected.get("groups") or () if g.get("release")),
             "release_bad": len(release_bad), "pressing_unproven": len(unproven), "idempotent": idem, "tiers": tiers,
             "releases": sorted({str(a.get("release_id")) for a in plan.get("albums") or () if a.get("release_id")})}

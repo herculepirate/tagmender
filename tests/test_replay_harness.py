@@ -83,6 +83,33 @@ PROFILE = {"name": "default", "operation": "move", "destination": "/nonexistent"
            "acoustid": "off", "ocr": "off", "artwork": {"enabled": False}}
 
 
+def _import_replay_run():
+    """tools/replay_run.py, imported without keeping what its import does to the process (its
+    own XDG folders; every socket refused - kept while the test runs, which is offline anyway)."""
+    env = dict(_os.environ)
+    argv = sys.argv[:]
+    sys.argv = [sys.argv[0]]
+    try:
+        import replay_run as rr
+    finally:
+        sys.argv = argv
+        _os.environ.clear()
+        _os.environ.update(env)
+    return rr
+
+
+def _import_replay_capture():
+    """tools/replay_capture.py (its import sets XDG_STATE_HOME below the replay home and turns
+    the shared pace on: put back)."""
+    env = dict(_os.environ)
+    try:
+        import replay_capture as rc
+    finally:
+        _os.environ.clear()
+        _os.environ.update(env)
+    return rc
+
+
 class ReplayHarness(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(_tempfile.mkdtemp(prefix="tm-replay-test-"))
@@ -206,6 +233,143 @@ class ReplayHarness(unittest.TestCase):
         self.assertNotIn("wrong_release", s["fails"])
         res["plan"]["albums"][1]["release_id"] = "other"
         self.assertIn("wrong_release", rl.score_variant(skel, exp, res, "no_ids")["fails"])
+
+    def test_recapture_missing_fetches_only_what_the_replay_missed(self):
+        # RPL-1: a case whose replay asked what was never recorded is completed by asking only
+        # that (through TagMender's Http), and its replay is then answered in full
+        rc, rr = _import_replay_capture(), _import_replay_run()
+        cid = "synthetic-fill"
+        cdir = rc._HOME / "cases" / cid
+        skel = rl.capture_skeleton(self.folder, cdir)
+        rl.write_json(cdir / "skeleton.json", skel)
+        case = dict(self._case(skel, cdir), id=cid)
+        rec, calls = rl.Recording(), []
+        with mock.patch.object(ma.Http, "_fetch", fake_fetch(calls)):
+            with rl.CaseSession(case, rec, "record", self.tmp / "w1") as s:
+                got = rl.plan_variants(case, skel, cdir, self.tmp / "w1" / "trees", s.make_engine,
+                                       originals=self.folder, rec=rec, mode="record", progress=lambda *a: None)
+                case["settings"] = s.snap
+        self.assertTrue(rec.http)
+        # (as a capture made before TagMender asked these: the release's own look-ups unrecorded)
+        removed = {k for k in rec.http if f"/ws/2/release/{RID}" in k}
+        self.assertTrue(removed)
+        kept = {k: v for k, v in rec.http.items() if k not in removed}
+        rec.http = kept
+        rl.write_json(cdir / "case.json", case)
+        rl.write_json(cdir / "record.json.gz", rec.as_dict())
+        scores = {v: rl.score_variant(skel, case["expected"], got[v], v) for v in got}
+        rl.write_json(cdir / "capture.json", {"status": "ok", "results": got, "scores": scores})
+        no_net = mock.patch.object(ma.Http, "_fetch", no_fetch)
+
+        with no_net:
+            r1 = rr.run_case(cdir, self.tmp / "r1")
+        self.assertGreater(r1["misses"], 0)
+        # (the release's look-ups, and what TagMender asks when they say nothing: a web search)
+        self.assertTrue(any(any(k in m for k in removed) for m in r1["missed"]), r1["missed"])
+        self.assertEqual(len(r1["missed"]), r1["misses"])
+        rl.write_json(rc._HOME / "runs" / "20990101-000000-replay.json",
+                      {"summary": {}, "results": [r1, {"id": "other-case", "misses": 0}]})
+
+        calls.clear()
+        with mock.patch.object(ma.Http, "_fetch", fake_fetch(calls)):
+            self.assertEqual(rc.main(["--recapture-missing"]), 0)
+        asked = [u for _h, u in calls]
+        self.assertEqual(sorted(set(asked)), sorted(removed))       # (only what was missing)
+        self.assertEqual(len(asked), len(set(asked)))                # (each once)
+        rec2 = rl.Recording.load(cdir / "record.json.gz")
+        self.assertTrue(removed <= set(rec2.http))
+        self.assertEqual({k: rec2.http[k] for k in kept}, kept)     # (what was recorded is kept as it was)
+        cap = rl.read_json(cdir / "capture.json")
+        self.assertEqual(cap["status"], "ok")
+        self.assertEqual(cap["recaptured"]["http"], len(removed))
+        self.assertEqual(cap["recaptured"]["from_run"], "20990101-000000-replay.json")
+        self.assertFalse((rc._HOME / "cases" / "other-case").exists())
+
+        with no_net:
+            r2 = rr.run_case(cdir, self.tmp / "r2")
+        self.assertEqual((r2["misses"], r2["missed"]), (0, []))
+        for v in rl.VARIANTS:
+            self.assertEqual(r2["scores"][v]["status"], "pass", (v, r2["scores"][v]))
+            self.assertTrue(r2["scores"][v]["idempotent"], v)
+
+        # nothing missed in the latest run: nothing asked
+        rl.write_json(rc._HOME / "runs" / "20990101-000001-replay.json", {"summary": {}, "results": [r2]})
+        calls.clear()
+        with mock.patch.object(ma.Http, "_fetch", fake_fetch(calls)):
+            self.assertEqual(rc.main(["--recapture-missing"]), 0)
+        self.assertEqual(calls, [])
+
+    def test_capture_gives_a_recorded_url_answer_without_asking_again(self):
+        import base64
+        import urllib.request
+        rec = rl.Recording({"raw": {"GET https://example.invalid/a": {
+            "status": 200, "ctype": "application/json", "body": base64.b64encode(b'{"x": 1}').decode()}}})
+        live = []
+
+        def real(req, *a, **kw):
+            live.append(req)
+            raise OSError("network off")
+        with mock.patch.object(urllib.request, "urlopen", real):
+            orig = rl.patch_urlopen(rec, "record")
+            try:
+                with urllib.request.urlopen("https://example.invalid/a") as r:
+                    self.assertEqual(r.read(), b'{"x": 1}')
+                with self.assertRaises(OSError):
+                    urllib.request.urlopen("https://example.invalid/b")
+            finally:
+                urllib.request.urlopen = orig
+        self.assertEqual(live, ["https://example.invalid/b"])
+        self.assertEqual(rec.raw["GET https://example.invalid/b"], {"error": "OSError"})
+
+    def test_not_idempotent_with_misses_is_inconclusive(self):
+        # RPL-1: a re-plan that asked what the recording does not hold proves nothing either way
+        skel = {"files": [{"rel": "0.flac", "kind": "audio", "tags": {"album": ["A"]}}]}
+        exp = rl.expected_of(skel)
+
+        def res(replan_release, plan_misses=0, replan_misses=0, held=""):
+            return {"plan": {"albums": [{"tier": "exact", "release_id": RID, "held": held, "files": [
+                        {"src": "0.flac", "dst": "DEST/X/A/0.flac", "ids": {}}]}]},
+                    "replan": {"albums": [{"tier": "exact", "release_id": replan_release, "held": "", "files": [
+                        {"src": "0.flac", "dst": "DEST/X/A/0.flac", "ids": {}}]}]},
+                    "plan_misses": plan_misses, "replan_misses": replan_misses}
+        s = rl.score_variant(skel, exp, res("other", replan_misses=4), "no_ids")
+        self.assertEqual((s["status"], s["ok"], s["fails"], s["inconclusive"]),
+                         ("inconclusive", False, [], ["not_idempotent"]))
+        s = rl.score_variant(skel, exp, res("other", plan_misses=2), "no_ids")
+        self.assertEqual((s["status"], s["fails"], s["inconclusive"]), ("inconclusive", [], ["not_idempotent"]))
+        s = rl.score_variant(skel, exp, res("other"), "no_ids")             # (nothing missed: a failure)
+        self.assertEqual((s["status"], s["ok"], s["fails"], s["inconclusive"]),
+                         ("fail", False, ["not_idempotent"], []))
+        s = rl.score_variant(skel, exp, res(RID, replan_misses=3), "no_ids")   # (the same release: passes)
+        self.assertEqual((s["status"], s["ok"], s["fails"], s["inconclusive"]), ("pass", True, [], []))
+        s = rl.score_variant(skel, exp, res("other", replan_misses=3, held="waits"), "no_ids")
+        self.assertEqual((s["status"], s["fails"], s["inconclusive"]), ("fail", ["held"], ["not_idempotent"]))
+
+    def test_run_report_counts_inconclusive_apart(self):
+        rr = _import_replay_run()
+
+        def result(name, statuses):
+            return {"id": name, "name": name, "interventions": [{"n": 1, "class": "C"}], "expected_release": 0,
+                    "misses": 3, "drift_from_capture": {}, "brief": {},
+                    "scores": {v: {"ok": st == "pass", "status": st,
+                                   "fails": ["held"] if st == "fail" else [],
+                                   "inconclusive": ["not_idempotent"] if st == "inconclusive" else []}
+                               for v, st in statuses.items()}}
+        results = [result("p", {"as_is": "pass", "no_ids": "pass"}),
+                   result("i", {"as_is": "pass", "no_ids": "inconclusive"}),
+                   result("f", {"as_is": "fail", "no_ids": "inconclusive"})]
+        s = rr.summarize(results, {"p": {"status": "ok"}, "i": {"status": "ok"}, "f": {"status": "ok"}})
+        self.assertEqual((s["passing"], s["failing"], s["inconclusive"]), (1, 1, 1))
+        self.assertEqual(s["inconclusive_by_variant"], {"as_is": 0, "no_ids": 2})
+        self.assertEqual(s["by_class"]["C"]["inconclusive"], 1)
+        self.assertEqual(rr.case_status(results[1]), "inconclusive")
+        md = rr.report_md(s, results)
+        self.assertIn("- inconclusive (idempotence not measured: a plan or its re-plan asked what was not recorded): 1", md)
+        self.assertIn("## Inconclusive cases", md)
+        failing = md.split("## Failing cases")[1].split("## Inconclusive cases")[0]
+        self.assertIn("- f ", failing)
+        self.assertNotIn("- i ", failing)
+        self.assertIn("- i ", md.split("## Inconclusive cases")[1])
 
     def test_urls_never_keep_a_credential(self):
         self.assertEqual(rl.redact_url("https://api.acoustid.org/v2/lookup?client=SECRET&duration=3"),

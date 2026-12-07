@@ -109,6 +109,28 @@ class NoCodeTwice(te.Base):
         self.assertEqual([fe["changes"] for fe in again["files"]], [{}] * len(again["files"]))
 
 
+class StaleTierWithoutResolvedMark(te.Base):
+    """REL-2 review 1 finding 3 (2026-12-07): a profile that writes no TAGMENDER=Resolved mark
+    (mark_resolved off) still reconciles the tier - a catalogue pick written by an earlier run, now
+    proven by the copy's barcode, is told "proven" and its catalogue notes go."""
+    catno = "CAT-1"
+    http = NoCodeTwice.http
+    def test_REL2_a_proven_release_clears_an_old_catalogue_tier_without_the_resolved_mark(self):
+        self.barcodes = {"mb-p1": "4988009812345", "mb-p2": "5099749123456"}
+        self.d = self.album("Band P", "Album P", barcode="4988009812345")
+        old = "release by catalogue number: musicbrainz mb-p1 (CD; DE; 2005; CAT-1); also on musicbrainz mb-p2"
+        for f in sorted(self.d.glob("*.flac")):
+            tagio.write(f, {"tagmender_pressing": ["catalogue"], "tagmender_notes": [old]})
+        eng = self.engine(self.http(), mark_resolved=False)
+        p = eng.identify(eng.albums_in(self.d)[0])
+        self.assertEqual((str(p.release_id), pl.pressing_tier_of(p)), ("mb-p1", "proven"), p.why)
+        changes = pl.build([p], eng.profile)["albums"][0]["files"][0]["changes"]
+        self.assertNotIn("tagmender", changes, "no Resolved mark in this profile")
+        self.assertEqual(changes.get("tagmender_pressing"), ["proven"])
+        self.assertIn("tagmender_notes", changes)
+        self.assertIsNone(changes["tagmender_notes"], "the old catalogue notes removed")
+
+
 class KeptFromTheFiles(te.Base):
     """engine._still_guessed: the matcher kept the release the files are tagged with, TagMender's own
     inference read back - still an inference, its notes kept."""

@@ -3525,7 +3525,11 @@ class Planner:
                         entry["notes"].append(line)
                     target.pop("tagmender", None)
                     target.pop("tagmender_reason", None)
-            if identified and not held and target.get("tagmender"):
+            if identified and not held and (target.get("tagmender") or (
+                    not p["mark_resolved"] and not getattr(prop, "busy_closest", "")
+                    and (before.get("tagmender_pressing") or before.get("tagmender_notes")))):
+                # (REL-2 review, 2026-12-07: without the Resolved mark, a tier or notes an earlier run
+                # left are still reconciled - never while a busy database keeps the earlier mark)
                 # PRS-1 (ARCHITECTURE_V2 1b item 4): the pressing's tier - proven, inferred, or the
                 # original standing in - and what decided it (the runner-up, the clues)
                 # (written whenever the pressing is inferred; "proven" and "original" - already told by

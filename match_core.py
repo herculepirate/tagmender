@@ -8415,6 +8415,11 @@ def album_wide_company(key: str) -> bool:
     return key.startswith("discogs_company_") and key[len("discogs_company_"):] in ALBUM_WIDE_COMPANIES
 
 
+def _number_is_one(v) -> bool:
+    """A disc number or total that reads 1 ("1", "01", "1/1")."""
+    return bool(re.fullmatch(r"\s*0*1\s*(?:/\s*0*1\s*)?", str(v)))
+
+
 def album_only_tags(tags, tied, same_recordings=False, other_kind=False, media_held=False, code_tie=False):
     """One file's tags, kept to what every tied pressing shares: release IDs, catalogue
     numbers, barcode, ASIN and a pressing's own notes and companies (pressed by, distributed
@@ -8446,8 +8451,12 @@ def album_only_tags(tags, tied, same_recordings=False, other_kind=False, media_h
         # disc n of N is its own, whatever tracks one pressing adds to a disc)
         # (every pressing of one disc is disc 1 of 1, whatever its format: a CD and a download tied,
         # 2026-12-07 benchmark c0206)
+        # (that clause keeps only a 1 of 1: a box's disc renumbered to its one-disc layout, "disc 3
+        # of 5", or a side-less multi-LP's disc keeps no set numbering - wave B review)
+        one_of_one = all(_number_is_one(v) for v in tags.get("discnumber") or ()) and \
+            all(str(v).strip() == "" or _number_is_one(v) for v in tags.get("totaldiscs") or ())
         discs_agree = not other_kind and (same({",".join(t.get("formats") or ()) for t in tied})
-                                          or {len(t.get("layout") or ()) for t in tied} == {1}) and \
+                                          or ({len(t.get("layout") or ()) for t in tied} == {1} and one_of_one)) and \
             same({len(t.get("layout") or ()) for t in tied}) and all(t.get("layout") for t in tied)
         for k in TRACK_NUMBER_FIELDS:
             if not (discs_agree and k in ("discnumber", "totaldiscs")):

@@ -54,5 +54,29 @@ class ARU1_DiscogsDetailFailure(te.Base):
                 self.assertEqual(p.status, "identified", p.why)
 
 
+class DSC14_OneDiscTieKeepsOnlyOneOfOne(unittest.TestCase):
+    TIED = [{"formats": ["CD"], "layout": [11]}, {"formats": ["Digital Media"], "layout": [11]}]
+
+    def test_DSC14_box_disc_numbering_dropped_in_a_one_disc_tie(self):
+        # (a box's disc renumbered to its one-disc layout, tagged "disc 3 of 5", tied with a CD and a
+        # download of one disc: its set numbering is not theirs)
+        tags = {"album": ["Album X"], "discnumber": ["3"], "totaldiscs": ["5"], "tracknumber": ["2"],
+                "totaltracks": ["11"]}
+        out = mc.album_only_tags(dict(tags), self.TIED)
+        self.assertNotIn("discnumber", out)
+        self.assertNotIn("totaldiscs", out)
+        # (disc 1 of a side-less multi-LP: 1 of 2 is no one-disc pressing's either)
+        out = mc.album_only_tags(dict(tags, discnumber=["1"], totaldiscs=["2"]), self.TIED)
+        self.assertNotIn("discnumber", out)
+        self.assertNotIn("totaldiscs", out)
+
+    def test_DSC14_one_of_one_or_no_total_kept(self):
+        tags = {"album": ["Album X"], "discnumber": ["1"], "totaldiscs": ["1"], "tracknumber": ["2"]}
+        out = mc.album_only_tags(dict(tags), self.TIED)
+        self.assertEqual((out.get("discnumber"), out.get("totaldiscs")), (["1"], ["1"]))
+        out = mc.album_only_tags({"album": ["Album X"], "discnumber": ["1"]}, self.TIED)
+        self.assertEqual(out.get("discnumber"), ["1"])
+
+
 if __name__ == "__main__":
     unittest.main()

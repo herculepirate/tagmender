@@ -18,10 +18,10 @@ import executor  # noqa: E402
 import plan as pl  # noqa: E402
 
 
-def release(rid, artist, title, group, n=3, date="2005-03-01", aid="a-1"):
+def release(rid, artist, title, group, n=3, date="2005-03-01", aid="a-1", step=10000):
     """A one-CD MusicBrainz release of N tracks (10 s, 20 s, ... long) in release group GROUP, its
     tracks titled otherwise than your files ("Q0", "Q1" ...: nothing lines them up by title)."""
-    r = te.mb_release(rid, artist, title, lens=[10000 * (i + 1) for i in range(n)], aid=aid)
+    r = te.mb_release(rid, artist, title, lens=[step * (i + 1) for i in range(n)], aid=aid)
     r["media"] = r["media"][:1]
     for t in r["media"][0]["tracks"]:
         t["title"] = t["recording"]["title"] = "Q" + t["title"][1:]
@@ -111,6 +111,31 @@ class NamesOriginal(te.Base):
         _eng, p, a = self.plan_of(d, rels)
         self.assertNotIn("musicbrainz_releasegroupid", a["files"][0]["changes"], p.why)
         self.assertFalse(p.kept_in_place, p.why)
+
+    def test_ORN1_lengths_compared_and_most_disagreeing_write_nothing(self):
+        # (the benchmark's false identifications: as many tracks, every length another album's)
+        d = self.album("Band N", "Album N", n=4)
+        _eng, p, a = self.plan_of(d, [release("mb-long", "Band N", "Album N", "rg-long", n=4, step=170000)])
+        self.assertNotIn("musicbrainz_releasegroupid", a["files"][0]["changes"], p.why)
+        self.assertFalse(any("(ORN-1)" in w for w in p.why), p.why)
+
+    def test_ORN1_various_artists_names_no_album(self):
+        d = self.album("Various Artists", "Album N", n=4)
+        _eng, p, a = self.plan_of(d, [release("mb-va", "Various Artists", "Album N", "rg-va")])
+        self.assertNotIn("musicbrainz_releasegroupid", a["files"][0]["changes"], p.why)
+        self.assertFalse(any("(ORN-1)" in w for w in p.why), p.why)
+
+    def test_ORN1_a_set_of_other_disc_count_is_no_fit(self):
+        # (your two discs of two tracks against the group's one 4-track CD: no release holds your discs)
+        d = self.album("Band N", "Album N", n=4)
+        for i, f in enumerate(sorted(d.glob("*.flac"))):
+            import subprocess
+            tmp = f.with_suffix(".tmp.flac")
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(f), "-metadata", f"disc={1 + i // 2}",
+                            "-metadata", f"track={1 + i % 2}", "-c", "copy", str(tmp), "-y"], check=True)
+            tmp.replace(f)
+        _eng, p, a = self.plan_of(d, [release("mb-one", "Band N", "Album N", "rg-one", n=5)])
+        self.assertNotIn("musicbrainz_releasegroupid", a["files"][0]["changes"], p.why)
 
 
 if __name__ == "__main__":

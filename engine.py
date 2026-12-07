@@ -9092,6 +9092,13 @@ class Engine:
         if not why or not all(ORN_GATES.match(w) for w in why) or \
                 float(best.get("artist_sim") or 0) < ORN_MIN_SIM or float(best.get("title_sim") or 0) < ORN_MIN_SIM:
             return None
+        if ma._VARIOUS_HEAD.fullmatch(str(album.get("artist") or best.get("artist") or "").strip()):
+            return None              # (an album artist "Various Artists" names no album: its title alone)
+        m = re.match(r"durations (\d+)/(\d+) agree", next((e for e in evidence_of(out, best)
+                                                           if str(e).startswith("durations ")), ""))
+        if m and int(m.group(2)) and int(m.group(1)) * 2 < int(m.group(2)):
+            return None              # (the lengths compared, and most disagree: another album of the name)
+        lengths_agree = bool(m and int(m.group(2)))
         named = [str(s.get("id")) for s in out.get("mb_scored") or ()
                  if float(s.get("artist_sim") or 0) >= ORN_MIN_SIM and float(s.get("title_sim") or 0) >= ORN_MIN_SIM]
         if not named:
@@ -9124,12 +9131,10 @@ class Engine:
             if not media:
                 return False
             if len(mine) > 1 or len(media) == 1:
-                return all(d <= len(media) and abs(k - media[d - 1]) <= slack for d, k in mine.items()) and \
-                    (slack or len(mine) == len(media))
+                # (as many discs, each within SLACK tracks: a 2-disc copy is no 3-disc set's)
+                return len(mine) == len(media) and \
+                    all(d <= len(media) and abs(k - media[d - 1]) <= slack for d, k in mine.items())
             return abs(n - sum(media)) <= slack * len(media)      # (your discs not told apart: the whole)
-        m = re.match(r"durations (\d+)/(\d+) agree", next((e for e in evidence_of(out, best)
-                                                           if str(e).startswith("durations ")), ""))
-        lengths_agree = bool(m and int(m.group(2)) and int(m.group(1)) * 2 >= int(m.group(2)))
         best_group = ""
         if str(best.get("source") or "") in ("mb", "musicbrainz"):
             best_group = next((g for g, doc in groups.items()

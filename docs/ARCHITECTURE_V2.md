@@ -357,3 +357,19 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    the plugin repository changes only with the owner's go-ahead. A known failing test blocks a
    push; only the owner chooses `--no-verify`. Adapted from a published plan-first method;
    the dropped parts (many-agent roster, PR-bot cycle) conflict with the two-worker limit.
+9. **Steps 1-7 under way (owner, 2026-12-07):** the owner asked for §5 steps 1-7 and allowed local
+   commits in the plugin repository for them (never pushed). Step 1 closed with: the plugin's
+   unmerged CRD-5 / cache / OCR-gate branch fast-forwarded and its TagMender copies refreshed
+   (the mapping parity test passes again); independent reviews of every existing test edited on
+   this branch and of OUT-2, and their material findings fixed. Choices (mine, 2026-12-07, open
+   to the owner): (a) the watcher's shipped default (WAT-2) is what the suite checks; the
+   profile-as-written override is set per test, never suite-wide; (b) a release-group listing
+   MusicBrainz does not answer no longer ends its search: the hits found are scored, the album
+   looked up again (OUT-1); (c) a closest decided while the preferred database is down claims no
+   pressing (tier "original", no notes naming the pick) and a closest split into versions stays
+   where it is rather than being split into folders beside (HF-4, OUT-2); (d) an unticked guessed
+   box disc marked Resolved (DSC-12a) is left to step 4's confidence tier in every album's tags.
+   Baseline for every later change: tools/run_gen_benchmark.py --n 1000 --seed 11 --perturb mix at
+   61ec039 - right album 86.4 %, 0 held, 0 wrong joins, 14 wrong moves (one Discogs-only 5-disc
+   set split on its folder names: step 7), 3 false identifications, idempotent 99.5 %; run file
+   kept outside the repository (benchmark/gen/base-61ec039).

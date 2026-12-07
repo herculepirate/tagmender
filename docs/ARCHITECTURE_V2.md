@@ -29,11 +29,21 @@ closest release) and listed afterwards - never a stop.
 3. **Either way, every credit** of the release and its recordings: producer, mixer, engineers,
    performers with instruments, composer, lyricist, arranger, conductor, orchestra, labels,
    ISRCs, work data - from MusicBrainz relationships and Discogs credits, merged.
-4. **Pressing fields are written only when proven** (barcode, catalogue number, label, country,
-   date of that pressing - the owner's 12-02/12-04 rule; the copy's own scanned barcode is always
-   written). Otherwise the base is the original release in the copy's format, every album-wide tag
-   and credit pooled from the album's releases, the original date. This is how "rely on the
-   original release and every aspect of it" (12-06) is read.
+4. **The pressing is inferred, not only proven** (owner, 2026-12-06, superseding "pressing fields
+   only when proven"): every clue is scored across all releases of the album -
+   - the copy's codes (scanned or tagged barcode, catalogue number, matrix, disc ID): decisive;
+   - format from the audio itself: CD rip (44.1 kHz/16 bit, sector-aligned lengths, rip log/cue),
+     vinyl rip (run-in/out, drift, side gaps), cassette, SACD/DSD, hi-res download, lossy download;
+   - each pressing's own track lengths (different masterings differ by seconds), track count and
+     bonus tracks, disc count;
+   - folder and file names (year, label, catalogue number, country, "Japan", "MFSL", "Remaster",
+     "Deluxe", edition words) and existing tags (label, date, country, catalogue number);
+   - companions (scans' text, rip log's drive/date, notes, cue sheet titles);
+   - the owner's preferred countries and formats as a weak prior.
+   The best-scoring pressing is written with all its fields, at the tier "pressing proven" when a
+   code decides it, "pressing inferred" otherwise; the runner-up and the deciding clues go to the
+   album's notes tag. Only when nothing separates the pressings at all does the original release
+   in the copy's format stand in (album-wide tags and credits pooled, original date).
 4b. **On a clash, the closest wins** and the tagging moves forward; the evidence and the
    runner-up are written to the album's TagMender notes tag, so a later run can revisit it.
 5. **Holds exist only for filing**: an album whose set is not proven whole is tagged where it
@@ -97,8 +107,8 @@ Adopted:
    release a day); edited existing tests are diffed by a reviewer; nothing sets
    TAGMENDER_WATCH_MAY_MOVE outside tests.
 Deferred: full core extraction, CoverUp, AcoustID as a selector, per-disc watcher moves.
-Correction to 1d item 1 (2026-12-06, requirements trace): the *closest* choice picks the release
-and original for album-wide tags; a guessed pressing's own fields are not written (1b item 4).
+Pressing (owner, 2026-12-06): inferred from every clue and written with its fields at the
+"pressing inferred" tier (1b item 4); the verifiers of item 1 still veto a contradicted guess.
 
 ## 1e. Requirements trace (2026-12-06)
 All 120 owner requirements, extracted from every session with quotes and dates, are kept privately
@@ -119,7 +129,7 @@ All 120 owner requirements, extracted from every session with quotes and dates, 
 | K. Process (independent review, measured, versions/tags, Fable advisor, ownership) | 1d item 8 | followed | - |
 | L. Privacy and safety | (constraints) | followed | - |
 
-Open conflicts resolved: pressing fields only when proven (above); the vinyl bracket in the Album
+Open conflicts resolved: the pressing is inferred from every clue and written at its tier (1b item 4); the vinyl bracket in the Album
 tag (the later rule) wins over "comment only"; the plugin keeps no tag-from-names option while
 TagMender keeps its own; concurrency only after live measurement.
 

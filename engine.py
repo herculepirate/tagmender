@@ -2364,23 +2364,49 @@ def _content_discs(g) -> list:
     return [(None, sorted(g.files, key=_track_order))]
 
 
-def _lengths_share(mine, releases, cfg):
+VINYL_EDGE_S = 6.0      # (F5: a record side's run-in or run-out silence on its first or last track, s)
+
+
+def _vinyl_edges(det) -> set:
+    """F5: the tracks (0-based, in the release's order) that are a record side's first or last -
+    sides told by the tracks' numbers' letters ("A1", "B3"), else each vinyl medium's first and
+    last - of MusicBrainz release DET's vinyl media; empty when it has none."""
+    out, k = set(), 0
+    for m in (det or {}).get("media") or ():
+        tracks = [t for t in m.get("tracks") or () if not (t.get("recording") or {}).get("video")]
+        if mc.media_kind(m.get("format")) == "vinyl" and tracks:
+            sides = [re.match(r"\s*([A-Za-z]+)", str(t.get("number") or "")) for t in tracks]
+            keys = [s.group(1).upper() if s else "" for s in sides]
+            for i in range(len(tracks)):
+                if i in (0, len(tracks) - 1) or (keys[i] and (keys[i] != keys[i - 1] or keys[i] != keys[i + 1])):
+                    out.add(k + i)
+        k += len(tracks)
+    return out
+
+
+def _lengths_share(mine, releases, cfg, edges=None):
     """ORN-1: the best share of your files' lengths MINE (s, in order) that agree with a release's
     (RELEASES: each release's track lengths in order, 0 where unlisted), lined up in order with
     tracks missing or files too many (the most agreeing pairs in order) - None when your files or
-    every release list too few lengths to compare (half its tracks at least)."""
+    every release list too few lengths to compare (half its tracks at least). EDGES (F5), each
+    release's tracks that are a record side's first or last (_vinyl_edges) - given only for lossless
+    files that are no CD sectors, a record's rip: those tracks agree VINYL_EDGE_S longer too (the
+    run-in and run-out silence), never another track."""
     if not mine or not all(x > 0 for x in mine):
         return None
     best = None
-    for theirs in releases:
+    for r, theirs in enumerate(releases):
         if not theirs or sum(1 for x in theirs if x > 0) * 2 < len(theirs):
             continue
+        edge = (edges[r] if edges and r < len(edges) else None) or set()
         row = [0] * (len(theirs) + 1)
         for f in mine:
             prev = 0
             for j, c in enumerate(theirs, 1):
                 cur = row[j]
-                row[j] = prev + 1 if c > 0 and mc.duration_ok(f, c, cfg) else max(row[j], row[j - 1])
+                tol = max(cfg["duration_tol_s"], cfg["duration_tol_pct"] * c)
+                ok = c > 0 and (mc.duration_ok(f, c, cfg) or (j - 1 in edge and -tol <= f - c <= VINYL_EDGE_S + tol))
+                row[j] = prev + 1 if ok else max(row[j], row[j - 1])
                 prev = cur
         share = row[-1] / len(mine)
         best = share if best is None else max(best, share)
@@ -9388,6 +9414,9 @@ class Engine:
         ws = "https://musicbrainz.org/ws/2"
         groups = {}                                   # release group -> its listing (release browse, media)
         heard = {}                                    # release group -> its scored releases' track lengths (s)
+        rims = {}                                     # (F5: and each one's record sides' first and last tracks)
+        audio = album.get("audio") or {}
+        record_rip = bool(audio.get("lossless")) and not audio.get("cd_frames")    # (a record's rip, not a CD's)
         try:
             for rid in named[:ORN_LOOKUPS]:
                 # (the candidate as the matcher read it - its saved answer - for its tracks' lengths;
@@ -9404,6 +9433,7 @@ class Engine:
                 except Exception:                     # noqa: BLE001 - its lengths unknown
                     secs = []
                 heard.setdefault(gid, []).append(secs)
+                rims.setdefault(gid, []).append(_vinyl_edges(det) if record_rip else set())
                 if gid not in groups:
                     groups[gid] = self.http.get_json(f"{ws}/release?release-group={gid}&inc=media&limit=100&fmt=json",
                                                      "mb") or {}
@@ -9443,7 +9473,7 @@ class Engine:
         # (the lengths compared here, the candidates' own tracklists against your files, a track
         # missing or one too many: the matcher compares none for another track count)
         mine_secs = [float(t.get("secs") or 0) for t in album.get("tracks") or ()]
-        agree = {g: _lengths_share(mine_secs, heard.get(g) or (), self.cfg) for g in fit}
+        agree = {g: _lengths_share(mine_secs, heard.get(g) or (), self.cfg, rims.get(g)) for g in fit}
         known = {g: a for g, a in agree.items() if a is not None}
         top = max(known.values()) if known else None
         by_len = {g for g, a in known.items() if a == top}

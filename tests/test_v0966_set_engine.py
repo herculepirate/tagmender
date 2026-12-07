@@ -240,6 +240,34 @@ class IDX1DiscPlacedByName(F1Base):
                          [(p.source_dir, p.status, p.release_id, len(p.files)) for p in props])
 
 
+class ORN1VinylRunInOut(unittest.TestCase):
+    """F5: a record ripped to lossless files that are no CD sectors carries the run-in and run-out
+    silence on each side's first and last track; ORN-1's lengths share (names agreeing already)
+    allows each side's first and last track VINYL_EDGE_S more - never any other track."""
+
+    def setUp(self):
+        import match_core as mc
+        self.cfg = mc.DEFAULT_CFG
+
+    def det(self, fmt='12" Vinyl'):
+        return {"media": [{"format": fmt, "tracks": [{"number": n, "length": 200000} for n in ("A1", "A2", "A3", "B1", "B2", "B3")]}]}
+
+    def test_ORN1_vinyl_edges_are_each_sides_first_and_last(self):
+        self.assertEqual(engine._vinyl_edges(self.det()), {0, 2, 3, 5})
+        self.assertEqual(engine._vinyl_edges(self.det("CD")), set())
+
+    def test_ORN1_run_in_and_run_out_on_a_sides_edges_agree(self):
+        theirs = [200.0] * 6
+        mine = [204.5, 200.0, 205.0, 203.5, 200.0, 204.8]
+        self.assertEqual(engine._lengths_share(mine, [theirs], self.cfg), 2 / 6)
+        self.assertEqual(engine._lengths_share(mine, [theirs], self.cfg, [{0, 2, 3, 5}]), 1.0)
+
+    def test_ORN1_the_allowance_is_never_for_a_middle_track(self):
+        theirs = [200.0, 180.0, 220.0, 240.0, 160.0, 210.0]
+        mine = [200.0, 185.0, 220.0, 240.0, 165.0, 210.0]
+        self.assertEqual(engine._lengths_share(mine, [theirs], self.cfg, [{0, 2, 3, 5}]), 4 / 6)
+
+
 class F1Helper(F1Base):
     def test_SET1_IDX1_present_discs_agree_within_the_index_tolerance(self):
         (gid,) = self.build([("Gathered", BOX)])

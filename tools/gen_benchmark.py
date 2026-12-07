@@ -57,7 +57,7 @@ for p in (ROOT, ROOT / "tools"):
 import release_index as ri  # noqa: E402
 import index_http as ih  # noqa: E402
 
-GEN_VERSION = 4                    # (3: the review kinds - lying_identity, bonus_edition, inbox_unrelated, loose tracks;
+GEN_VERSION = 5                    # (5: same_title_other_artist holds other releases' lengths; 3: the review kinds - lying_identity, bonus_edition, inbox_unrelated, loose tracks;
                                    # 4: NEG_KINDS - frankenstein, same_title_other_artist, numeric_titles, other_performance)
 # (the library root every case is planned from: named as a music library is, never read as an
 # artist or an album)
@@ -446,9 +446,9 @@ _NEG_PERTS = ("drift", "mp3", "m4a", "bad_tags", "missing_track", "extra_track")
 #                (one each, different release groups: no release holds them), untagged or tagged as a
 #                made-up album of a made-up artist, in a neutral folder ("New folder", "Stuff",
 #                "Downloads") or an "Artist - Album" folder of made-up names
-# same_title_other_artist  (N2) a single-disc release's tracks and lengths tagged / foldered as a
-#                made-up artist's; the release and every release of the same discs hidden, its group's
-#                other releases kept - the same title by the real artist is still in the index
+# same_title_other_artist  (N2) another artist's album of a release's title: its track count, OTHER
+#                releases' lengths (gen 5), tagged / foldered as a made-up artist's; the release kept in
+#                the index as the trap
 # numeric_titles (N3) a single-disc release, kept and known, whose track titles start with a number
 #                ("2 Minutes To Midnight": index_http.numeric_title, the stub serving the same) in files
 #                named "NN-<title>" tagged album / artist / title / track, no disc tag - a normal known
@@ -1117,13 +1117,37 @@ def _pick_single(sampler, side, conn, siblings=False):
     return info, relaxed
 
 
+def _other_lengths(sampler, rng, n, exclude_group):
+    """N real track lengths of releases outside EXCLUDE_GROUP, one per release group (None if not found)."""
+    lens, groups = [], {exclude_group}
+    for _ in range(n * 30):
+        inf, _r = sampler.pick("1", known=True, tries=200)
+        if not inf:
+            break
+        g = inf.get("release_group_gid") or inf["gid"]
+        cand = [x for x in (_audio(inf)[0]["lengths_ms"] or []) if 60_000 < x < 600_000]
+        if g in groups or not cand:
+            continue
+        lens.append(rng.choice(cand))
+        groups.add(g)
+        if len(lens) == n:
+            return lens
+    return None
+
+
 def make_same_title_case(cw: CaseWriter, conn, side, sampler, rng):
-    """N2 (NEGATIVE, unknown): a release's tracks and lengths tagged and foldered as a made-up
-    artist's; the release (and the same discs) hidden, its group's other releases kept."""
-    info, relaxed = _pick_single(sampler, side, conn, siblings=True)
+    """N2 (NEGATIVE, unknown): ANOTHER artist's album of the same title - a release's title and
+    track count, the lengths of other releases' tracks (gen 5; gen 4 used the release's own, which
+    made the files that very album), tagged and foldered as a made-up artist's; the release itself
+    left in the index as the trap: naming it (or its group) is a false identification."""
+    info, relaxed = _pick_single(sampler, side, conn, siblings=False)
     if not info:
         return None
-    m = _audio(info)[0]
+    m0 = _audio(info)[0]
+    other = _other_lengths(sampler, rng, m0["track_count"], info.get("release_group_gid") or info["gid"])
+    if not other:
+        return None
+    m = dict(m0, lengths_ms=other)
     title, year = info.get("title") or "", ih.group_year(info.get("release_group_gid"), info["gid"])
     fake = _made_up(rng)
     while fake.casefold() == (info.get("artist") or "").casefold():
@@ -1136,7 +1160,7 @@ def make_same_title_case(cw: CaseWriter, conn, side, sampler, rng):
     files = cw.disc_files(info, m, top, tags, title, 1, year, "title", False)
     cw.unit_plan = {}
     cw.log.append({"unit": info["gid"], "same_title_other_artist": fake})
-    lay = _hide_pressing(cw, conn, side, info, m["lengths_ms"])
+    lay = {"title_visible": True}
     cw.units.append(_unknown_unit("same_title_other_artist", files, info["gid"], info.get("release_group_gid")))
     return {"kind": "same_title_other_artist", "expect": "unknown",
             "layout": {"tags": tags, "parent": where, "relaxed": relaxed, **lay},

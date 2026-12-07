@@ -430,3 +430,17 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    artists, numeric titles, other performers of one work) so the gate measures false
    identifications where they happen. An album written album-wide from its original by names
    (ORN-1) or by an aligned index hit is tagged in place, never filed (WAT-2 amended).
+15. **Wave A closed, new baseline (mine, 2026-12-07):** the review's wrong-album findings fixed
+   (TRK-13 whole-folder discs, ARU-1 folder artist / 1 s lengths / two-artist hold, IDX-1 back to 6
+   tracks with the album-wide fallback only on a count or numbering refusal and 8 compared tracks
+   or agreeing names, ORN-1 comparing lengths itself and choosing groups by them - more than half
+   must agree; a deliberate tightening, as a wrong album is worse than none). Gate at ee8305a
+   (generator 3): right album 90.5 %, false identifications 3, held 0, wrong joins 0, wrong moves
+   14, idempotent 99.6 %; full suite 7,129 tests. The benchmark now holds negatives (generator 4:
+   albums in no database, same titles by other artists, numeric titles, other performances; 57 of
+   1,000 cases, the others unchanged); generator 5 makes "same title, other artist" another album
+   of that title, the real release left as the trap. New baseline at 22955fe (generator 4): right
+   album 90.5 %, false identifications 5 (one other performance, one same title), held 0, wrong
+   joins 0, wrong moves 14, idempotent 99.6 %. Wave B's list: a Discogs-only rival for ARU-1
+   (thread timing), one-digit disc boxes, numeric titles' discs, other performances within the
+   length tolerance, exact content hits under 7 tracks need agreeing names, sets left split.

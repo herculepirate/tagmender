@@ -1399,6 +1399,20 @@ def _in_box_folder(prop) -> bool:
     return _engine.strong_box_name(src.parent.name)
 
 
+def _unproven_set_part(prop) -> bool:
+    """WAT-2 (review 2026-12-06): an album not proven exactly (_proven) that may be part of a set -
+    tagged with fewer discs than its release has, or a folder beside other music folders in a
+    parent named as a set or a box: the watcher's file_tagged never files it unasked (the SET-0
+    holds before it judge exact albums; this one could be a box's disc filed apart)."""
+    if _proven(prop):
+        return False
+    total = _set_total(prop)
+    mine = {d[0] if isinstance(d, tuple) else d for d in _prop_discs(prop)}
+    if total >= 2 and len(mine) < total:
+        return True
+    return bool((_set_like_parent(prop) or _in_box_folder(prop)) and _beside_siblings(prop))
+
+
 def _set_like_parent(prop) -> bool:
     """SET-0: the album's parent folder is named as a set - a box beyond doubt, an album ("2013 -
     The Original Mono Recordings"), or the release's own title - never a downloads, genre,
@@ -3149,7 +3163,8 @@ class Planner:
                 entry["label"] = "Skipped"
                 return entry
             op = "in_place"
-        elif op in ("copy", "move") and partial and (self.asked_to_file(prop, partial=True) or self.file_tagged) and \
+        elif op in ("copy", "move") and partial and (self.asked_to_file(prop, partial=True) or (
+                self.file_tagged and not _unproven_set_part(prop))) and \
                 not getattr(prop, "disc_folder", None):
             # MOV-6: you asked for this Partial album to be filed: it is, from the tags it has
             # (its mark stays Partial) - what you ask for is done. WAT-2: the watcher files it unasked
@@ -3191,8 +3206,8 @@ class Planner:
                 entry["label"] = "Skipped"
                 return entry
             op = "in_place"
-        elif op in ("copy", "move") and not organize_ok and (self.asked_to_file(prop) or
-                                                            (self.file_tagged and identified)):
+        elif op in ("copy", "move") and not organize_ok and (self.asked_to_file(prop) or (
+                self.file_tagged and identified and not _unproven_set_part(prop))):
             # MOV-5: you asked for this album to be filed (the app's "… anyway", the CLI's
             # --file-below-score): the score gates what is done unasked, never what you ask for.
             # WAT-2: the watcher files every album it tagged

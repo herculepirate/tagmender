@@ -223,9 +223,23 @@ class WAT1_WholeDropSettled(unittest.TestCase):
         os.utime(self.unit / "CD2" / "02.flac", None)                 # (CD2 still arriving)
         w._drop_walks = {}
         self.assertTrue(w.drop_unsettled(self.root, self.mover(), g))
-        w.log.info.assert_called()
+        w.log.warning.assert_called()                                 # (the first hold is told, visibly)
+        w._drop_walks = {}
+        self.assertTrue(w.drop_unsettled(self.root, self.mover(), g))
+        w.log.info.assert_called()                                    # (later passes: quietly)
         for kind in ("copy", "in_place"):                             # (never held: they never split a drop)
             self.assertFalse(w.drop_unsettled(self.root, self.mover(kind), g))
+
+    def test_WAT2_a_drop_that_never_settles_is_held_one_day_at_most(self):
+        # (review 2026-12-06: a stale partial download never holds a drop for ever)
+        w, g = self.watcher_and_group(self.unit / "CD1")
+        (self.unit / "CD2" / "04.flac.part").write_bytes(b"x")
+        self.assertTrue(w.drop_unsettled(self.root, self.mover(), g))
+        key = next(iter(w._held_since))
+        w._held_since[key] -= watcher.DISC_WAIT_FOR
+        w._drop_walks = {}
+        self.assertFalse(w.drop_unsettled(self.root, self.mover(), g))
+        self.assertTrue(any("not settled for" in str(c) for c in w.log.warning.call_args_list))
 
     def test_WAT2_the_drop_is_walked_again_right_before_the_move(self):
         w, g = self.watcher_and_group(self.unit / "CD1")
@@ -291,6 +305,35 @@ class WAT1_Box(Base):
         self.assertEqual(len(homes), 1, moved)                       # (one album folder: the set whole)
         self.assertFalse(box.exists())
         self.assertEqual({(tagio.read(p).get("discnumber") or [""])[0] for p in moved}, {"1", "2"})
+
+
+class WAT2_UnprovenSetPart(unittest.TestCase):
+    """plan._unproven_set_part (review 2026-12-06): the watcher's file_tagged never files unasked an
+    album not proven exactly that may be one disc of a set."""
+    def setUp(self):
+        import test_v0942_set0_plan_wide as w
+        self.w = w
+        self.case = w.PlanWide("test_SET0_disc_numbered_siblings_by_their_stem")
+        self.case.setUp()
+
+    def tearDown(self):
+        self.case.tearDown()
+
+    def test_WAT2_a_partial_disc_beside_its_siblings_in_a_set_folder_is_not_filed_unasked(self):
+        import plan as pl
+        d1, f1 = self.case.folder("Inbox", "2013 - The Box", "CD One")
+        self.case.folder("Inbox", "2013 - The Box", "CD Two")
+        p = self.w.prop(d1, f1, tier="album_only", album="The Box")
+        self.assertTrue(pl._unproven_set_part(p))
+        # (fewer discs than its release, wherever it is)
+        d3, f3 = self.case.folder("Inbox", "Lone Disc")
+        self.assertTrue(pl._unproven_set_part(self.w.prop(d3, f3, tier="album_only", total=3)))
+        # (one album of an artist's folder beside the artist's other albums: filed)
+        d4, f4 = self.case.folder("Inbox", "Band J", "2001 - First")
+        self.case.folder("Inbox", "Band J", "2003 - Second")
+        self.assertFalse(pl._unproven_set_part(self.w.prop(d4, f4, tier="album_only", album="First")))
+        # (an album proven exactly: the SET-0 holds judge it)
+        self.assertFalse(pl._unproven_set_part(self.w.prop(d1, f1, album="The Box")))
 
 
 if __name__ == "__main__":

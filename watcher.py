@@ -849,6 +849,7 @@ class Watcher:
         self.stop_pass = False
         self._rechecked = set()
         self._drop_walks = {}            # (WAT-2: each dropped unit walked once a pass: drop_unit)
+        self._own_moves = set()          # (WAT-2: the drops an album was filed from, this pass only)
         version_since(db)                # (HF-8: from before any album this version looks at)
         later = []                       # HF-3: retries (and re-checks), after every new album of the pass
         for root, prof in self.roots():
@@ -1149,9 +1150,27 @@ class Watcher:
                     pass
             else:
                 walks[str(folder)] = audio
+        held = self.__dict__.setdefault("_held_since", {})
         if unit_settled(folder, audio, prof, walks):
+            held.pop(str(folder), None)
             return False
-        self.log.info("%s: not looked at yet - the drop %s is still being copied in (WAT-2)", g.folder, folder)
+        since = held.setdefault(str(folder), time.time())
+        if time.time() - since >= DISC_WAIT_FOR:
+            # (review 2026-12-06: a stale partial download or a file some program keeps changing
+            # never holds a drop for ever - after DISC_WAIT_FOR each album settles on its own; the
+            # plan's set holds (SET-0) still keep a set's discs together)
+            if since not in self.__dict__.setdefault("_held_told", set()):
+                self._held_told.add(since)
+                self.log.warning("%s: the drop %s has not settled for %d hours (a partial download or a file "
+                                 "still changing in it?) - its albums are looked at one by one now (WAT-2)",
+                                 g.folder, folder, DISC_WAIT_FOR // 3600)
+            return False
+        if str(folder) not in self.__dict__.setdefault("_held_logged", set()):
+            self._held_logged.add(str(folder))
+            self.log.warning("%s: waiting - the drop %s is still being copied in or changing; it is filed "
+                             "once all of it has settled (WAT-2)", g.folder, folder)
+        else:
+            self.log.info("%s: not looked at yet - the drop %s is still being copied in (WAT-2)", g.folder, folder)
         return True
 
     def _look_set_members(self, db, g, props, prof, status, attempts, a, worst):

@@ -1,9 +1,10 @@
-# WAT-1 (docs/ARCHITECTURE_V2.md 1d item 6, docs/MATCHING_RULES.md): the watcher files a dropped
-# top-level folder into the library as ONE unit when its plan files every music file of the drop
-# into one album folder (one album, or one joined set) - it cannot split a set; any other plan (two
-# album folders, files left behind) is tagged in place, as WAT-0 did for every drop. The library
-# inside the watched folder is still left alone; copy profiles and TAGMENDER_WATCH_MAY_MOVE=1 are
-# unchanged. Synthetic audio (ffmpeg), mocked databases; no real album or artist.
+# WAT-1 (2026-12-06), amended the same day by WAT-2 (owner decision, docs/ARCHITECTURE_V2.md 3.6 /
+# 6.5): the one-unit restriction is gone - any plan the move profile makes is applied (a drop's
+# albums each into its own library folder; SET-0's plan-wide check still never splits a set). What
+# stays is the whole-drop settle protection: a dropped top-level folder is not looked at until every
+# file under it has settled (a disc settled beside another still being copied would be filed alone,
+# splitting a box) - it is left for the next pass, unrecorded - and the drop is judged again right
+# before the move. Synthetic audio (ffmpeg), mocked databases; no real album or artist.
 import os
 import subprocess
 import sys
@@ -86,18 +87,55 @@ class WAT1_OneUnit(Base):
         self.assertEqual(len(self.audio_in(self.dest)), 3)
         self.assertEqual(self.audio_in(self.inbox), [])
 
-    def test_WAT1_a_drop_whose_plan_would_split_it_is_tagged_in_place(self):
-        # (one dropped folder holding two albums: two album folders - never filed part by part)
+    def test_WAT2_a_drop_of_two_albums_is_filed_whole_once_settled(self):
+        # (was: WAT1 "a drop whose plan would split it is tagged in place" - each album goes to its own folder)
         prof = self.profile()
         batch = self.inbox / "Batch"
         batch.mkdir()
         a = self.drop("Band X", "Album X", where=batch)
         b = self.drop("Band Y", "Album Y", where=batch)
         self.tick(prof)
+        self.assertEqual(len(self.audio_in(self.dest)), 6)
+        self.assertFalse(a.exists() or b.exists())
+
+    def test_WAT2_a_disc_settled_beside_one_still_being_copied_waits_and_is_filed_whole_later(self):
+        prof = self.profile()
+        batch = self.inbox / "Batch"
+        batch.mkdir()
+        a = self.drop("Band X", "Album X", where=batch)
+        b = self.drop("Band Y", "Album Y", where=batch)
+        os.utime(b / "02.flac", None)                          # (the second still arriving)
+        os.utime(batch, None)
+        res = self.tick(prof)
+        self.assertEqual(res, {}, res)                          # (not looked at: no record, no attempt)
         self.assertEqual(self.audio_in(self.dest), [])
         self.assertTrue(a.exists() and b.exists())
-        self.assertTrue(tagio.read(self.audio_in(a)[0]).get("tagmender"))      # (tagged where it is)
-        self.assertTrue(tagio.read(self.audio_in(b)[0]).get("tagmender"))
+        self.assertFalse(tagio.read(self.audio_in(a)[0]).get("tagmender"))     # (nothing written)
+        db = watcher._db()
+        try:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM processed").fetchone()[0], 0)
+        finally:
+            db.close()
+        twf.settle(self.inbox)                                  # (the copy finished and settled)
+        res = self.tick(prof)
+        self.assertEqual(len(self.audio_in(self.dest)), 6, res)
+        self.assertEqual(self.audio_in(self.inbox), [])
+
+    def test_WAT2_a_drop_changed_during_the_pass_is_not_filed(self):
+        prof = self.profile()
+        d = self.drop("Band X", "Album X")
+        real = watcher.planmod.build
+
+        def build(*a, **kw):
+            plan = real(*a, **kw)
+            (d / "04.flac.part").write_bytes(b"")               # (a download starts while the pass runs)
+            return plan
+        with mock.patch.object(watcher.planmod, "build", build):
+            res = self.tick(prof)
+        self.assertEqual(res, {}, res)
+        self.assertEqual(self.audio_in(self.dest), [])
+        self.assertTrue(d.exists())
+        self.assertEqual(len(self.audio_in(d)), 3)
 
     def test_WAT1_the_library_inside_the_watched_folder_is_still_left_alone(self):
         self.dest = self.inbox / "Library"
@@ -110,58 +148,30 @@ class WAT1_OneUnit(Base):
         self.assertTrue(lib_album.exists())
 
     def test_WAT1_a_copy_profile_is_unchanged(self):
+        # (a copy profile never holds a drop: it never splits one - its originals stay)
         prof = self.profile(operation="copy")
-        self.assertIsNone(watcher.filing_profile(prof, watcher.watch_profile(prof)))
+        self.assertFalse(watcher.drop_guard(prof))
+        self.assertIs(watcher.watch_profile(prof), prof)
 
     def test_WAT1_the_full_override_runs_the_profile_as_it_is(self):
         prof = self.profile()
         os.environ["TAGMENDER_WATCH_MAY_MOVE"] = "1"
-        w = watcher.watch_profile(prof)
-        self.assertIs(w, prof)
-        self.assertIsNone(watcher.filing_profile(prof, w))
+        self.assertIs(watcher.watch_profile(prof), prof)
+        self.assertFalse(watcher.drop_guard(prof))
 
     def test_WAT1_an_unresolved_album_is_never_moved_aside(self):
         prof = self.profile(unresolved={"action": "move", "move_to": str(self.tmp / "aside")})
-        f = watcher.filing_profile(prof, watcher.watch_profile(prof))
-        self.assertEqual((f["operation"], f["unresolved"]["action"]), ("move", "mark"))
-
-
-class WAT1_OneUnitRules(unittest.TestCase):
-    """one_unit on plans written by hand: one album folder, every file of the drop, nothing else."""
-
-    def entry(self, pairs, status="ready", **kw):
-        return dict({"status": status, "files": [{"src": s, "dst": d, "op": "move"} for s, d in pairs]}, **kw)
-
-    def test_one_album_folder_disc_folders_included(self):
-        plan = {"albums": [self.entry([("/in/Box/CD1/1.flac", "/lib/A/Disc 01/1.flac"),
-                                       ("/in/Box/CD2/1.flac", "/lib/A/Disc 02/1.flac")])]}
-        self.assertEqual(watcher.one_unit(plan, ["/in/Box/CD1/1.flac", "/in/Box/CD2/1.flac"]), "/lib/A")
-
-    def test_two_album_folders_split_it(self):
-        plan = {"albums": [self.entry([("/in/Box/CD1/1.flac", "/lib/A/1.flac")]),
-                           self.entry([("/in/Box/CD2/1.flac", "/lib/B/1.flac")])]}
-        self.assertEqual(watcher.one_unit(plan, ["/in/Box/CD1/1.flac", "/in/Box/CD2/1.flac"]), "")
-
-    def test_a_file_left_behind(self):
-        plan = {"albums": [self.entry([("/in/Box/CD1/1.flac", "/lib/A/1.flac")])]}
-        self.assertEqual(watcher.one_unit(plan, ["/in/Box/CD1/1.flac", "/in/Box/CD2/1.flac"]), "")
-
-    def test_tagged_in_place_or_kept_with_its_set(self):
-        plan = {"albums": [self.entry([("/in/Box/1.flac", "/in/Box/1.flac")])]}
-        self.assertEqual(watcher.one_unit(plan, ["/in/Box/1.flac"]), "")
-        plan = {"albums": [self.entry([("/in/Box/1.flac", "/lib/A/1.flac")], set_kept={"sibling": "x"})]}
-        self.assertEqual(watcher.one_unit(plan, ["/in/Box/1.flac"]), "")
-        plan = {"albums": [self.entry([("/in/Box/1.flac", "/lib/A/1.flac")], status="unresolved")]}
-        self.assertEqual(watcher.one_unit(plan, ["/in/Box/1.flac"]), "")
+        w = watcher.watch_profile(prof)
+        self.assertEqual((w["operation"], w["unresolved"]["action"]), ("move", "mark"))
 
 
 class WAT1_WholeDropSettled(unittest.TestCase):
-    """Review 2026-12-06: the whole drop settled before one-unit filing (a disc settled beside one still
-    being copied is not filed alone); the trial plan built only when the album holds every file of the
-    drop; each drop walked once a pass."""
+    """Review 2026-12-06 (kept by WAT-2): the whole drop settled before filing (a disc settled beside
+    one still being copied is not filed alone); each drop walked once a pass."""
 
     def setUp(self):
         import tempfile
+        self._was = os.environ.pop("TAGMENDER_WATCH_MAY_MOVE", None)
         self.root = Path(tempfile.mkdtemp(prefix="tm-wat1-"))
         self.unit = self.root / "Band T - Twin Set"
         self.files = []
@@ -176,6 +186,8 @@ class WAT1_WholeDropSettled(unittest.TestCase):
 
     def tearDown(self):
         import shutil
+        if self._was is not None:
+            os.environ["TAGMENDER_WATCH_MAY_MOVE"] = self._was
         shutil.rmtree(self.root, ignore_errors=True)
 
     @staticmethod
@@ -187,7 +199,7 @@ class WAT1_WholeDropSettled(unittest.TestCase):
     def audio(self):
         return [Path(os.path.realpath(str(f))) for f in self.files]
 
-    def test_WAT1_a_disc_still_being_copied_keeps_the_drop_from_one_unit_filing(self):
+    def test_WAT1_a_disc_still_being_copied_keeps_the_drop_unsettled(self):
         self.assertTrue(watcher.unit_settled(self.unit, self.audio(), self.prof))
         os.utime(self.unit / "CD2" / "02.flac", None)                 # (CD2 still arriving)
         self.assertFalse(watcher.unit_settled(self.unit, self.audio(), self.prof))
@@ -196,34 +208,35 @@ class WAT1_WholeDropSettled(unittest.TestCase):
         self.age(self.unit, 3600)
         self.assertFalse(watcher.unit_settled(self.unit, self.audio(), self.prof))
 
-    def watcher_and_props(self, files):
+    def watcher_and_group(self, folder):
         w = watcher.Watcher.__new__(watcher.Watcher)
         w.log = mock.Mock()
         w._drop_walks = {}
-        p = mock.Mock(files=[str(f) for f in files], parts=[])
-        g = mock.Mock(folder=self.unit / "CD1", files=[str(f) for f in files])
-        return w, [p], g
+        return w, mock.Mock(folder=folder, files=[])
 
-    def test_WAT1_no_trial_plan_unless_the_album_holds_the_whole_drop(self):
-        w, props, g = self.watcher_and_props(self.files[:2])                # (CD1 only)
-        with mock.patch.object(watcher.planmod, "build") as build:
-            self.assertIsNone(w._filed_whole(props, self.prof, self.root, g, (), "job"))
-            build.assert_not_called()
-        w, props, g = self.watcher_and_props(self.files)
-        os.utime(self.unit / "CD2" / "02.flac", None)
-        with mock.patch.object(watcher.planmod, "build") as build:
-            self.assertIsNone(w._filed_whole(props, self.prof, self.root, g, (), "job"))
-            build.assert_not_called()                                       # (not settled: no trial either)
+    def mover(self, kind="move"):
+        return watcher.pf.from_dict({"name": "p", "operation": kind, "destination": "/lib" if kind != "in_place" else "", "watch": {"settle_minutes": 5}})
 
-    def test_WAT1_a_drop_changed_during_the_pass_is_judged_again_before_the_move(self):
-        w, props, g = self.watcher_and_props(self.files)
-        home = str(self.root / "lib" / "A")
-        with mock.patch.object(watcher.planmod, "build", return_value={"albums": []}), \
-                mock.patch.object(watcher, "one_unit", return_value=home):
-            self.assertIsNotNone(w._filed_whole(props, self.prof, self.root, g, (), "job"))   # (cached: settled)
-            new = self.unit / "CD2" / "03.flac"
-            new.write_bytes(b"x")                                            # (a file arrives in the pass)
-            self.assertIsNone(w._filed_whole(props, self.prof, self.root, g, (), "job"))
+    def test_WAT2_an_unsettled_drop_holds_the_album_of_a_settled_disc(self):
+        w, g = self.watcher_and_group(self.unit / "CD1")
+        self.assertFalse(w.drop_unsettled(self.root, self.mover(), g))
+        os.utime(self.unit / "CD2" / "02.flac", None)                 # (CD2 still arriving)
+        w._drop_walks = {}
+        self.assertTrue(w.drop_unsettled(self.root, self.mover(), g))
+        w.log.info.assert_called()
+        for kind in ("copy", "in_place"):                             # (never held: they never split a drop)
+            self.assertFalse(w.drop_unsettled(self.root, self.mover(kind), g))
+
+    def test_WAT2_the_drop_is_walked_again_right_before_the_move(self):
+        w, g = self.watcher_and_group(self.unit / "CD1")
+        self.assertFalse(w.drop_unsettled(self.root, self.mover(), g))        # (cached: settled)
+        (self.unit / "CD2" / "03.flac").write_bytes(b"x")                     # (a file arrives in the pass)
+        self.assertFalse(w.drop_unsettled(self.root, self.mover(), g))        # (the pass's answer, cached)
+        self.assertTrue(w.drop_unsettled(self.root, self.mover(), g, fresh=True))
+
+    def test_WAT2_loose_tracks_of_the_watched_folder_are_not_a_drop_to_hold(self):
+        w, g = self.watcher_and_group(self.root)
+        self.assertFalse(w.drop_unsettled(self.root, self.mover(), g))
 
     def test_WAT1_each_drop_is_walked_once_a_pass(self):
         walks = {}

@@ -428,9 +428,17 @@ def _both_marks(before, after, profile) -> bool:
     return bool(ok and ok()) and marks.both_marks(before, after)
 
 
-def diff_tags(before: dict, target: dict, profile, confidence: float, extra_removals=(), proven=frozenset()):
+# DSC-14b / DSC-16 / DSC-12a (review 2026-12-06): the pressing fields a closest box - not every disc of it
+# proven, written without a tick - writes only where a file has none: a disc's own barcode, catalogue
+# number or label is never replaced by the box's
+CLOSEST_FILL_ONLY = frozenset({"barcode", "catalognumber", "label", "releasecountry", "asin", "media"})
+
+
+def diff_tags(before: dict, target: dict, profile, confidence: float, extra_removals=(), proven=frozenset(),
+              fill_only=frozenset()):
     """(changes {field: [..] | None}, rows [{field, before, after, action}]). PROVEN: fields the
-    proof of the album replaces whatever the confidence (ALB-6: proven_fields)."""
+    proof of the album replaces whatever the confidence (ALB-6: proven_fields). FILL_ONLY: fields
+    written only where the file has none, whatever the confidence (CLOSEST_FILL_ONLY)."""
     changes, rows = {}, []
     replace_ok = confidence >= _threshold(profile, "replace_min_confidence")
     if "albumartist" in target and "albumartists" not in target:
@@ -491,6 +499,8 @@ def diff_tags(before: dict, target: dict, profile, confidence: float, extra_remo
         if not b:
             changes[f] = a
             rows.append({"field": f, "before": b, "after": a, "action": "added"})
+        elif f in fill_only:
+            rows.append({"field": f, "before": b, "after": b, "action": "kept (the closest: your value stays)"})
         elif pol == "fill_missing" and not (f == "grouping" and _both_marks(b, a, profile)):
             rows.append({"field": f, "before": b, "after": b, "action": "preserved"})
         elif f == "grouping" and pol == "fill_missing":
@@ -3349,8 +3359,11 @@ class Planner:
         # REP-2: the credits TagMender's own earlier jobs wrote that this identification gives the
         # file no more (CRD-1 scoped a Discogs credit to its tracks): taken back - only on an
         # album proven again (exact, at the replace threshold, not held, every database answering)
+        # (DSC-14b / DSC-16 / DSC-12a: a closest box, not every disc proven - its pressing fields fill
+        # only, no credit taken back, its unproven mark kept)
+        closest_box = identified and bool(set_hold or getattr(prop, "guessed_pick", False))
         own_credits = self._own_credits(prop, kept, tag_conf) \
-            if identified and not (partial or album_only or unproven or held) else {}
+            if identified and not (partial or album_only or unproven or held or closest_box) else {}
         stale_credits = {}
         for f in kept:
             try:
@@ -3485,7 +3498,8 @@ class Planner:
                                                                    or getattr(prop, "kept_in_place", "")) and \
                 before.get("tagmender_reason") and \
                 str((before.get("tagmender") or [""])[0]).lower() in ("unresolved", "partial") else []
-            if identified and not (partial or album_only or guessed or unproven) and before.get("discogs_pressing"):
+            if identified and not (partial or album_only or guessed or unproven or set_hold
+                                   or getattr(prop, "guessed_pick", False)) and before.get("discogs_pressing"):
                 removals.append("discogs_pressing")      # (PRF-1: proven now - the plugin's mark goes too)
             # an earlier run's gap list and web page, once the album as identified now carries
             # neither (the folder is complete again, or a release was proven since)
@@ -3565,7 +3579,8 @@ class Planner:
                 if tot_ in v_inside and before.get(num_) and before.get(tot_):
                     before_d[num_] = [f"{before[num_][0]}/{before[tot_][0]}"]
             changes, rows = diff_tags(before_d, target, p, conf if identified else 100.0, removals,
-                                      proven_fields(prop) if identified else frozenset())
+                                      proven_fields(prop) if identified else frozenset(),
+                                      fill_only=CLOSEST_FILL_ONLY if closest_box else frozenset())
             if identified:
                 _numbered_with_ids(before_d, target, p, changes, rows)
                 _total_with_number(before_d, target, p, changes, rows)

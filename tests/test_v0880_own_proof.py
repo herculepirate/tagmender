@@ -885,6 +885,30 @@ class HeldSetsWriteTheRelease(te.Base):
         self.assertTrue(ch["tagmender_reason"][0].startswith("disc_not_proven: "), ch)
         self.assertEqual(a["files"][0]["dst"], a["files"][0]["src"])        # (never filed on it unasked)
 
+    def test_set_hold_fills_pressing_fields_only_and_keeps_the_unproven_mark(self):
+        # (review 2026-12-06: a disc's own barcode and label are never replaced by the closest box's;
+        # an empty catalogue number is filled; DISCOGS_PRESSING=unproven stays)
+        import tagio
+        d = self.folder()
+        for f in d.glob("*.flac"):
+            tagio.write(f, {"barcode": ["111111111111"], "label": ["Own Label"], "discogs_pressing": ["unproven"]})
+        p = self.prop(d, tier="exact", provider="musicbrainz", release_id="mb-box",
+                      reason="disc_not_proven: One album of 'Box' ...", reason_codes=["disc_not_proven"],
+                      targets=[{"album": ["Box"], "title": [f"T{i}"], "discnumber": ["2"], "totaldiscs": ["3"],
+                                "tracknumber": [str(i + 1)], "musicbrainz_albumid": ["mb-box"],
+                                "barcode": ["222222222222"], "label": ["Box Label"], "catalognumber": ["BOX 1"]}
+                               for i in range(3)])
+        a = planmod.build([p], self.engine(te.FakeHttp()).profile)["albums"][0]
+        ch = a["files"][0]["changes"]
+        self.assertEqual(ch.get("discnumber"), ["2"], ch)                 # (the set's disc n of N still written)
+        self.assertNotIn("barcode", ch)
+        self.assertNotIn("label", ch)
+        self.assertEqual(ch.get("catalognumber"), ["BOX 1"])
+        self.assertNotIn("discogs_pressing", ch)
+        rows = {r["field"]: r["action"] for r in a["files"][0].get("rows") or a["files"][0].get("diff") or ()}
+        if rows:
+            self.assertTrue(rows.get("barcode", "").startswith("kept"), rows)
+
     def test_a_held_web_album_still_only_fills_what_is_empty(self):
         d = self.folder()
         p = self.prop(d, tier="partial", provider="web:Deezer", reason_codes=[],

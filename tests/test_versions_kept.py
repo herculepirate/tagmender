@@ -168,7 +168,13 @@ class KeepVersion(Base):
                     if self.answer == "raise":
                         raise ma.ProviderUnavailable("mb", "outage", "503")
                     return None
-                return super().get_json(url, host)
+                got = super().get_json(url, host)
+                if host == "mb" and "/ws/2/release/?" in url and isinstance(got, dict):
+                    # (the search hits as this test was written: naming no release group - only the
+                    # version view reads the group here)
+                    got = dict(got, releases=[{k: v for k, v in r.items() if k != "release-group"}
+                                              for r in got.get("releases") or ()])
+                return got
 
         for answer in ("raise", None):
             d = self.folder()

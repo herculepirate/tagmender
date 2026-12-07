@@ -299,6 +299,19 @@ class ReplayHarness(unittest.TestCase):
             self.assertEqual(rc.main(["--recapture-missing"]), 0)
         self.assertEqual(calls, [])
 
+    def test_capture_never_records_local_musicbrainz_answers(self):
+        # LOC-1: a capture (and --recapture-missing, the same process) records MusicBrainz's own
+        # answers - the local dump switched off before any TagMender module is imported
+        import subprocess
+        env = {k: v for k, v in _os.environ.items() if k != "TAGMENDER_NO_MB_LOCAL"}
+        env["TAGMENDER_REPLAY_HOME"] = str(self.tmp / "home")
+        code = ("import sys; sys.path[:0] = [{r!r}, {t!r}]; import replay_capture, os; "
+                "print(os.environ.get('TAGMENDER_NO_MB_LOCAL'))").format(r=str(ROOT), t=str(ROOT / "tools"))
+        out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.stdout.strip(), "1", out.stderr[-2000:])
+        src = (ROOT / "tools" / "replay_capture.py").read_text(encoding="utf-8")
+        self.assertLess(src.index('os.environ["TAGMENDER_NO_MB_LOCAL"] = "1"'), src.index("import replay_lib"))
+
     def test_capture_gives_a_recorded_url_answer_without_asking_again(self):
         import base64
         import urllib.request

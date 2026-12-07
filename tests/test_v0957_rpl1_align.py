@@ -137,6 +137,7 @@ class AlignEndToEnd(h.ReplayHarness):
     test_capture_rebuild_replay_and_score = None
     test_recapture_missing_fetches_only_what_the_replay_missed = None
     test_capture_gives_a_recorded_url_answer_without_asking_again = None
+    test_capture_never_records_local_musicbrainz_answers = None
     test_not_idempotent_with_misses_is_inconclusive = None
     test_run_report_counts_inconclusive_apart = None
     test_scoring_catches_a_split_a_hold_and_a_wrong_release = None

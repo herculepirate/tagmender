@@ -52,6 +52,9 @@ _HOME = Path(os.environ.get("TAGMENDER_REPLAY_HOME") or "~/.local/share/tagmende
 _USER_STATE = Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "tagmender"
 os.environ["XDG_STATE_HOME"] = str(_HOME / "_scratch" / "state")
 os.environ["TAGMENDER_NO_PLUGINS"] = "1"
+# MusicBrainz's own answers only (LOC-1): a local MusicBrainz dump (mb_data.sqlite) would answer
+# inside Http.get_text, and the recording would keep those local answers as MusicBrainz's
+os.environ["TAGMENDER_NO_MB_LOCAL"] = "1"
 _ROOT = Path(__file__).resolve().parent.parent
 os.environ["TAGMENDER_DISCOGS_PLUGIN"] = str(_ROOT / "plugins_builtin" / "discogs")
 os.environ.pop("TAGMENDER_PACE_ALONE", None)

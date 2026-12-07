@@ -67,7 +67,7 @@ class Closest(te.Base):
         best = {"source": "musicbrainz", "id": "mb-b", "title": "Album B", "artist": "Band B", "confidence": 97.0}
         base = dict(source_dir=str(d), files=[str(f) for f in sorted(d.glob("*.flac"))],
                     provider_errors={"musicbrainz": "rate_limited"})
-        eng._last_out = {"best": best}
+        eng._best_of = {str(d): best}
         p = eng._closest_while_busy(pl.Proposal(**base, status="unresolved", reason_codes=["rate_limited"]))
         self.assertEqual((p.status, p.tier, p.busy_closest), ("identified", "album_only", "MusicBrainz"))
         self.assertLess(p.confidence, 90)                            # (fills only; the later answer replaces it)
@@ -77,6 +77,64 @@ class Closest(te.Base):
         self.assertNotIn("musicbrainz_albumid", ch)
         self.assertEqual(ch.get("tagmender"), ["Partial"])
         self.assertEqual({fe["dst"] for fe in a["files"]}, {fe["src"] for fe in a["files"]})
+
+    # (review 2026-12-06: the album's own answer, above the review floor; every part of a set or split;
+    # HF-4 at the exact tier fills only)
+    def busy(self, d, **kw):
+        base = dict(source_dir=str(d), files=[str(f) for f in sorted(d.glob("*.flac"))],
+                    provider_errors={"musicbrainz": "rate_limited"})
+        return pl.Proposal(**dict(base, status="unresolved", reason_codes=["rate_limited"], **kw))
+
+    def test_OUT2_the_closest_is_the_albums_own_answer_above_the_review_floor(self):
+        d = self.album("Band B", "Album B")
+        eng = self.mover(te.FakeHttp())
+        disc = {"source": "musicbrainz", "id": "mb-x", "title": "Other", "artist": "Band X", "confidence": 99.0}
+        eng._last_out = {"best": disc}                               # (the last disc read, not this album)
+        self.assertEqual(eng._closest_while_busy(self.busy(d)).status, "unresolved")
+        weak = {"source": "musicbrainz", "id": "mb-b", "title": "Album B", "artist": "Band B", "confidence": 41.0}
+        eng._best_of = {str(d): weak}
+        self.assertEqual(eng._closest_while_busy(self.busy(d)).status, "unresolved")       # (below the floor)
+        eng._best_of = {str(d): dict(weak, confidence=75.0)}
+        self.assertEqual(eng._closest_while_busy(self.busy(d)).tier, "album_only")
+
+    def test_HF4_every_part_and_the_exact_tier_fills_only(self):
+        d1, d2 = self.album("Band H", "Album H", folder="Album H/CD1"), self.album("Band H", "Album H", folder="Album H/CD2")
+        eng = self.mover(te.FakeHttp(), source="musicbrainz_preferred")
+        eng.cfg["prefer_source"] = "musicbrainz"
+        errs = {"musicbrainz": "outage"}
+
+        def exact(d):
+            fs = [str(f) for f in sorted(d.glob("*.flac"))]
+            return pl.Proposal(source_dir=str(d), files=fs, status="identified", tier="exact", confidence=99.0,
+                               provider="discogs", release_id="905", provider_errors=dict(errs),
+                               targets=[{"album": ["Album H"], "barcode": ["123"], "discogs_release_id": ["905"]}
+                                        for _ in fs], names_proven=["album"], album_proven=True)
+        first, part = exact(d1), exact(d2)
+        first.parts = [part]
+        got = eng._closest_while_busy(first)
+        for q in [got] + list(got.parts):
+            self.assertEqual((q.tier, q.busy_closest), ("album_only", "MusicBrainz"), q.source_dir)
+            self.assertLess(q.confidence, 90)
+            self.assertEqual((q.names_proven, q.album_proven), ([], False))
+            self.assertNotIn("barcode", q.targets[0])
+        self.assertIs(eng._closest_while_busy(got), got)                 # (once: never twice)
+        self.assertEqual(sum("(HF-4)" in w for w in got.why), 1)
+
+    def test_OUT2_an_album_title_tagmender_wrote_is_no_name_of_your_files(self):
+        from unittest import mock
+        import match_albums as ma
+        d = self.album("Band K", "Album K")
+        files = sorted(d.glob("*.flac"))
+        eng = self.mover(te.FakeHttp())
+        out = {"best": {"artist_sim": 1.0, "title_sim": 1.0, "confidence": 70.0}, "why": ["durations unavailable"]}
+        base = dict(source_dir=str(d), files=[str(f) for f in files])
+        self.assertIsNotNone(eng._known_from_own_tags(out, files, base))
+        hist = ("", {str(f): {"album": ([], ["Album K"])} for f in files}, {})
+        with mock.patch.object(ma, "tagmender_originals", return_value=hist):
+            self.assertIsNone(eng._known_from_own_tags(out, files, base))   # (the busy closest, read back)
+        hist = ("", {str(f): {"album": (["Album K (yours)"], ["Album K"])} for f in files}, {})
+        with mock.patch.object(ma, "tagmender_originals", return_value=hist):
+            self.assertIsNotNone(eng._known_from_own_tags(out, files, base))
 
     def test_VER1_a_version_no_release_is_is_tagged_in_place(self):
         d = self.album("Band I", "Album I", folder="1990 - Album I (Instrumental)")

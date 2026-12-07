@@ -5089,6 +5089,12 @@ class Engine:
         provider_error schedule, the app's retry) - the later answer replaces it."""
         if not isinstance(p, planmod.Proposal):
             return p
+        if getattr(p, "parts", None):
+            # (a set planned disc by disc, a folder's versions: every part as its first - none keeps the
+            # other database's pressing whole while the preferred one is down)
+            p.parts = [self._closest_while_busy(q) for q in p.parts]
+        if getattr(p, "busy_closest", ""):
+            return p                                     # (decided so already: a disc read alone)
         errs = getattr(p, "provider_errors", None) or {}
         names = {"musicbrainz": "MusicBrainz", "mb": "MusicBrainz", "discogs": "Discogs"}
         down = sorted({names[k] for k, v in errs.items() if k in names and v in ("outage", "rate_limited",
@@ -5099,8 +5105,13 @@ class Engine:
         if p.status == "unresolved":
             if not set(p.reason_codes or ()) & planmod.BUSY_CODES or getattr(self, "_trialling", False):
                 return p
-            best = ((getattr(self, "_last_out", None) or {}).get("best") or {})
-            if not best or (p.release_id and str(best.get("id") or "") != str(p.release_id)):
+            # (the album's own answer - never the last disc's of a set read disc by disc - and only a
+            # candidate the matcher would show for review: below it, nothing is the closest)
+            best = (getattr(self, "_best_of", None) or {}).get(str(p.source_dir)) or {}
+            floor = float((self.cfg or {}).get("review_min_confidence") or mc.DEFAULT_CFG["review_min_confidence"])
+            if not best or (p.release_id and str(best.get("id") or "") != str(p.release_id)) \
+                    or float(best.get("confidence") or 0) < floor \
+                    or (best.get("artist_sim") is not None and float(best["artist_sim"]) < ORG_MIN_ARTIST):
                 return p
             words = (f"{said} did not answer: written from the closest found so far, {best.get('artist')} - "
                      f"{best.get('title')}, album-wide only; looked up again by itself (OUT-2)")
@@ -5125,6 +5136,11 @@ class Engine:
             p.tier = "album_only"
             import levels
             p.targets = [levels.restrict(t, self.profile, tier="album_only") for t in p.targets or []]
+        # (as _closest_kept: below replace_min_confidence, it fills what your tags lack and replaces no
+        # value of them - no spelling of the other database's taken for proven)
+        thr = planmod._threshold(self.profile, "replace_min_confidence")
+        p.confidence = min(float(p.confidence or 0), max(0.0, float(thr) - 0.1))
+        p.names_proven, p.album_proven = [], False
         p.kept_in_place, p.busy_closest = words, name
         p.reason_codes = [code]
         p.reason = reasons.encode(words, [code])
@@ -5228,6 +5244,8 @@ class Engine:
             self.log.info("AI for %s: %d requests, %d answers from the cache", g.folder,
                           out["ai"]["calls"], out["ai"]["cache_hits"], extra={"provider": "ai"})
         self._last_out = out                         # (the matcher's answer: _versions_split's candidates)
+        # (OUT-2: this album's own best candidate - never a disc's read after it - for _closest_while_busy)
+        self.__dict__.setdefault("_best_of", {})[str(g.folder)] = (out or {}).get("best")
         # (HF-4 amended, ARCHITECTURE_V2 1b: the preferred database down holds nothing - the album is
         # decided from the other one and written album-wide, _closest_while_busy)
         trialling = getattr(self, "_trialling", False)      # DSC-10: a whole-set search, nothing more
@@ -8946,12 +8964,18 @@ class Engine:
                 and best.get("artist_sim", 0) >= mc.DEFAULT_CFG["auto_min_artist"]
                 and best.get("title_sim", 0) >= 0.75):
             return None
+        # (REP-1: an album title TagMender's own job wrote where the file had none - the closest of a busy
+        # database, OUT-2 / HF-4 - is its history read back, never your files naming the album)
+        _folder, before, _foreign = ma.tagmender_originals([str(f) for f in files])
         for f in files:
             try:
                 t = tagio.read(f)
             except Exception:
                 return None
             if not (t.get("album") and (t.get("albumartist") or t.get("artist"))):
+                return None
+            was = ma._before_tagmender(before.get(str(f)), "album", t.get("album"))
+            if was is not None and not any(str(v).strip() for v in was):
                 return None
         return planmod.Proposal(**base, status="identified", tier="album_only", targets=[{} for _ in files],
                                 known_from_tags=True, confidence=float(best.get("confidence") or 0), evidence=evidence_of(out, best),

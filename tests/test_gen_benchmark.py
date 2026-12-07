@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -553,6 +554,375 @@ class GenBench(unittest.TestCase):
         self.assertEqual(r2.returncode, 0, r2.stderr[-3000:])
         self.assertNotRegex(r2.stdout, r"(?m)^(ok  |FAIL) c\d+")
         self.assertEqual(json.loads(sorted(work.glob("report-*.json"))[-1].read_text())["summary"]["cases"], 8)
+
+
+# --------------------------------------------------------------------------
+# Generator version 6 (--real, ARCHITECTURE_V2 decision 20): the files and the stub carry the
+# local MusicBrainz data's real titles, artists, dates and recording lengths; units whose every
+# length is made up are scored apart; a hidden pressing whose own group is all hidden is unknown
+# --------------------------------------------------------------------------
+
+def _gb(n: int) -> bytes:
+    import uuid
+    return uuid.UUID(int=(0x5EED << 96) | n).bytes
+
+
+def real_title(rid, pos, i):
+    return f"Real Song {rid}.{pos}.{i}"
+
+
+def write_mb_data(index_path, out, rec_len=None, year=None, track_artist=None) -> Path:
+    """A tiny mb_data.sqlite (mb_local.DDL) holding every release of the index at INDEX_PATH, as
+    the real one does (built from the same dump): the same release ids and MBIDs, titles
+    real_title(release, disc, track), each artist credit's artist under a name of its own
+    ("Person N", the credit "Duo Name"), the index's track lengths (unknown ones unknown).
+    REC_LEN(release, disc, track, index length): the recording's length (default: the track's);
+    YEAR(release): its release event's year (default none); TRACK_ARTIST(release, disc, track):
+    a track's own artist credit (default the release's)."""
+    import mb_local
+    rec_len = rec_len or (lambda _r, _p, _i, ln: ln or None)
+    year = year or (lambda _r: None)
+    track_artist = track_artist or (lambda _r, _p, _i: None)
+    conn = ri.open_index(index_path)
+    d = sqlite3.connect(out)
+    d.executescript(mb_local.DDL)
+    d.executemany("INSERT INTO meta VALUES (?, ?)", [("data_schema_version", "2"),
+                                                     ("dump_timestamp", "2026-12-05 00:22:21.855108+00")])
+    d.execute("INSERT INTO enum VALUES ('status', 1, 'Official', ?)", (_gb(1),))
+    fmts, acs, rgs, n = {}, {}, {}, [1000]
+
+    def nid():
+        n[0] += 1
+        return n[0]
+
+    def fmt_id(name):
+        if name not in fmts:
+            fmts[name] = len(fmts) + 1
+            d.execute("INSERT INTO enum VALUES ('format', ?, ?, ?)", (fmts[name], name, _gb(nid())))
+        return fmts[name]
+
+    def ac_for(credit):
+        if credit not in acs:
+            ac = acs[credit] = len(acs) + 1
+            d.execute("INSERT INTO artist VALUES (?, ?, ?, ?, NULL, NULL, '')",
+                      (ac, _gb(nid()), f"Person {ac}", f"Person {ac}"))
+            d.execute("INSERT INTO acn VALUES (?, 0, ?, ?, '')", (ac, ac, credit))
+        return acs[credit]
+    for rid, gid, title, credit, rg, barcode in conn.execute(
+            "SELECT id, gid, title, artist_credit_name, release_group_gid, barcode FROM release ORDER BY id").fetchall():
+        info = ri.release_info(conn, rid)
+        ac = ac_for(credit or "")
+        if rg not in rgs:
+            rgs[rg] = len(rgs) + 1
+            d.execute("INSERT INTO release_group VALUES (?, ?, ?, ?, NULL, '')",
+                      (rgs[rg], mb_local.gid_bytes(rg), title, ac))
+        d.execute("INSERT INTO release VALUES (?, ?, ?, ?, ?, 1, NULL, NULL, NULL, ?, '', -1)",
+                  (rid, mb_local.gid_bytes(gid), title, ac, rgs[rg], barcode))
+        if year(rid):
+            d.execute("INSERT INTO release_event VALUES (?, NULL, ?, NULL, NULL)", (rid, year(rid)))
+        for m in info["media"]:
+            mid = nid()
+            d.execute("INSERT INTO medium VALUES (?, ?, ?, ?, ?, ?)",
+                      (mid, _gb(mid), rid, m["position"], fmt_id(m["format"]), m["title"] or ""))
+            for i, ln in enumerate(m["lengths_ms"] or [0] * m["track_count"], 1):
+                tid, rec = nid(), nid()
+                ta = track_artist(rid, m["position"], i)
+                tac = ac_for(ta) if ta else ac
+                name = real_title(rid, m["position"], i)
+                d.execute("INSERT INTO track VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+                          (tid, _gb(tid), rec, mid, i, str(i), name, tac, ln or None))
+                d.execute("INSERT INTO recording VALUES (?, ?, ?, ?, ?, '', 0)",
+                          (rec, _gb(rec), name, tac, rec_len(rid, m["position"], i, ln)))
+    d.executescript(mb_local.INDEXES)
+    d.executescript(mb_local.FINISH)
+    d.commit()
+    d.close()
+    conn.close()
+    return Path(out)
+
+
+class GenBenchReal(unittest.TestCase):
+    """Gen 6 on a tiny FakeDump index and its tiny data file: KNOWN (lengths known), LOST (no
+    lengths in the index, its recordings' known), NONE (no lengths anywhere), VA (a compilation:
+    each track its own artist)."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(ROOT / "tests"))
+        from test_release_index import FakeDump
+        cls.tmp = Path(tempfile.mkdtemp(prefix="tm-genbench-real-"))
+        d = FakeDump(seed=5)
+        d.add("artist_credit", id=10, name="Duo Name")
+        d.add("artist_credit", id=11, name="Various Artists")
+        cls.known = d.add_release("Known Album", [{"lengths": [200_000, 210_000, 220_000, 230_000]}], ac=10)
+        cls.lost = d.add_release("Lost Lengths", [{"lengths": [None] * 4}], ac=10)
+        cls.none = d.add_release("No Lengths At All", [{"lengths": [None] * 4}], ac=10)
+        cls.va = d.add_release("Various Hits", [{"lengths": [180_000, 190_000, 195_000]}], ac=11)
+        dump = cls.tmp / "mbdump.tar.bz2"
+        d.write(dump)
+        cls.index = cls.tmp / "index.sqlite"
+        ri.build_index(dump, cls.index, progress=lambda _m: None, decompressor="python", check_md5=False, force=True)
+        lost, none, va = cls.lost[0], cls.none[0], cls.va[0]
+        cls.rec_len = lambda r, _p, i, ln: ln or (None if r == none else 150_000 + 1000 * i)   # noqa: E731
+        cls.mb = write_mb_data(cls.index, cls.tmp / "mb_data.sqlite", rec_len=cls.rec_len,
+                               year=lambda r: 1987 if r != lost else None,
+                               track_artist=lambda r, _p, i: f"Singer {i}" if r == va else None)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def _info(self, rel):
+        conn = ri.open_index(self.index)
+        try:
+            return ri.release_info(conn, rel[0])
+        finally:
+            conn.close()
+
+    def _search(self, http, q):
+        import urllib.parse as up
+        return [r["id"] for r in http.get_json(
+            f"https://musicbrainz.org/ws/2/release/?query={up.quote(q)}&fmt=json&limit=15", "mb")["releases"]]
+
+    # ---- R1: the stub ------------------------------------------------------
+    def test_real_stub_serves_the_data_files_titles_recordings_and_dates(self):
+        rid, gid = self.known
+        http = ih.IndexHttp(self.index, work_dir=self.tmp / "cache", mb_data=self.mb)
+        plain = ih.IndexHttp(self.index, work_dir=self.tmp / "cache")
+        rel = http.get_json(f"https://musicbrainz.org/ws/2/release/{gid}?inc=recordings+artist-credits&fmt=json", "mb")
+        tracks = rel["media"][0]["tracks"]
+        self.assertEqual([t["title"] for t in tracks], [real_title(rid, 1, i) for i in range(1, 5)])
+        self.assertEqual([t["length"] for t in tracks], [200_000, 210_000, 220_000, 230_000])
+        self.assertEqual(rel["date"], "1987")
+        self.assertEqual(rel["artist-credit"][0]["name"], "Duo Name")
+        self.assertEqual(rel["artist-credit"][0]["artist"]["name"], "Person 1")
+        dconn = ih.open_real(self.mb)
+        recs = [r[0] for r in dconn.execute(
+            "SELECT r.gid FROM track t JOIN recording r ON r.id = t.recording JOIN medium m ON m.id = t.medium "
+            "WHERE m.release = ? ORDER BY t.position", (rid,))]
+        self.assertEqual([t["recording"]["id"] for t in tracks], [str(__import__("uuid").UUID(bytes=b)) for b in recs])
+        made_up = plain.release(gid)["media"][0]["tracks"][0]["title"]
+        self.assertNotEqual(made_up, real_title(rid, 1, 1))
+        # (a track the index has no length for: no track length, the recording's known)
+        lost = http.release(self.lost[1])["media"][0]["tracks"]
+        self.assertEqual([t["length"] for t in lost], [None] * 4)
+        self.assertEqual([t["recording"]["length"] for t in lost], [151_000, 152_000, 153_000, 154_000])
+        # (numeric_titles: the real titles with a number first)
+        http.numeric_gids = {gid}
+        self.assertEqual(http.release(gid)["media"][0]["tracks"][0]["title"], ih.numeric_title(real_title(rid, 1, 1)))
+        http.numeric_gids = set()
+        # (the group, its releases with tracklists, the artist)
+        rg = rel["release-group"]["id"]
+        self.assertEqual(http.release_group(rg)["first-release-date"], "1987")
+        page = http.get_json(f"https://musicbrainz.org/ws/2/release?release-group={rg}&inc=recordings&limit=100&fmt=json",
+                             "mb")
+        self.assertEqual(page["releases"][0]["media"][0]["tracks"][1]["title"], real_title(rid, 1, 2))
+        aid = rel["artist-credit"][0]["artist"]["id"]
+        self.assertEqual(http.get_json(f"https://musicbrainz.org/ws/2/artist/{aid}?inc=aliases&fmt=json", "mb")["name"],
+                         "Person 1")
+        # (the real search sidecar holds the credited artists' own names too)
+        self.assertIn(gid, self._search(http, 'release:"Known Album" AND artist:"Person 1"'))
+        self.assertNotIn(gid, self._search(plain, 'release:"Known Album" AND artist:"Person 1"'))
+        self.assertIn(gid, self._search(plain, 'release:"Known Album" AND artist:"Duo Name"'))
+        dconn.close()
+
+    def test_a_hidden_release_is_absent_from_the_real_answers_too(self):
+        rid, gid = self.known
+        hid = ih.hidden_db_create(self.tmp / "hidden-real.sqlite")
+        http = ih.IndexHttp(self.index, work_dir=self.tmp / "cache", hidden_db=hid, mb_data=self.mb)
+        rg = http.release(gid)["release-group"]["id"]
+        self.assertIsNotNone(http.release_group(rg))
+        full = ri.open_index(self.index)
+        ih.set_hidden(hid, full, [gid])
+        http.reset()
+        try:
+            self.assertIsNone(http.release(gid))
+            self.assertIsNone(http.get_json(f"https://musicbrainz.org/ws/2/release/{gid}?inc=recordings&fmt=json", "mb"))
+            self.assertNotIn(gid, self._search(http, 'release:"Known Album" AND artist:"Duo Name"'))
+            page = http.get_json(f"https://musicbrainz.org/ws/2/release?release-group={rg}&inc=recordings&fmt=json", "mb")
+            self.assertEqual(page["releases"], [])
+            self.assertIsNone(http.release_group(rg))
+            self.assertIsNotNone(ih.real_release(ih.open_real(self.mb), gid))        # (the data file: untouched)
+        finally:
+            ih.set_hidden(hid, full, [])
+            full.close()
+        http.reset()
+        self.assertIsNotNone(http.release(gid))
+
+    # ---- R2: the files -----------------------------------------------------
+    def _disc(self, rel, real=True, name="d"):
+        import random
+        info = self._info(rel)
+        cw = gb.CaseWriter(self.tmp / f"{name}-{int(real)}", random.Random(3), [])
+        cw.data = ih.open_real(self.mb) if real else None
+        files = cw.disc_files(info, info["media"][0], cw.lib / "Album", "correct", info["title"], 1, cw.year(info),
+                              "title", False)
+        return cw, info, sorted(files, key=lambda r: Path(r).name)
+
+    def _len(self, p):
+        import mutagen
+        return int(round(mutagen.File(p).info.length * 1000))
+
+    def test_real_files_carry_the_real_titles_track_artists_and_dates(self):
+        import tagio
+        cw, info, files = self._disc(self.va, name="va")
+        for i, rel in enumerate(files, 1):
+            t = tagio.read(cw.dir / rel)
+            self.assertEqual(t["title"], [real_title(info["id"], 1, i)])
+            self.assertEqual(t["artist"], [f"Singer {i}"])
+            self.assertEqual(t["albumartist"], ["Various Artists"])
+            self.assertEqual(t["album"], ["Various Hits"])
+            self.assertEqual(t["date"], ["1987"])
+            self.assertIn(real_title(info["id"], 1, i), rel)
+        # (no date in the data: none written; without --real the made-up ones, as gen 5 wrote them)
+        cw, info, files = self._disc(self.lost, name="lost")
+        self.assertNotIn("date", tagio.read(cw.dir / files[0]))
+        cw, info, files = self._disc(self.va, real=False, name="va")
+        t = tagio.read(cw.dir / files[0])
+        self.assertEqual(t["title"], [ih.release_tracks(info)[(1, 1)][0]])
+        self.assertEqual(t["artist"], ["Various Artists"])
+        self.assertEqual(t["date"], [str(ih.group_year(info["release_group_gid"], info["gid"]))])
+
+    def test_unknown_lengths_take_the_recording_length_and_random_ones_are_counted(self):
+        cw, info, files = self._disc(self.lost, name="lost-len")
+        self.assertEqual(info["media"][0]["lengths_ms"], [0] * 4)
+        for i, rel in enumerate(files, 1):
+            self.assertLessEqual(abs(self._len(cw.dir / rel) - (150_000 + 1000 * i)), 14)
+        self.assertEqual(cw.random_files, set())
+        cw, _info, files = self._disc(self.lost, real=False, name="lost-len")    # (no data file: random)
+        self.assertEqual(cw.random_files, set(files))
+        cw, _info, files = self._disc(self.none, name="none-len")                # (no length anywhere)
+        self.assertEqual(cw.random_files, set(files))
+
+    def test_a_unit_whose_lengths_are_all_random_is_unreachable(self):
+        import random
+        side = sqlite3.connect(f"file:{ih.build_sidecar(self.index, self.tmp / 'cache', progress=None)}?mode=ro",
+                               uri=True)
+        conn = ri.open_index(self.index)
+        got = {}
+        for name, rel, real in (("lost", self.lost, True), ("lost-plain", self.lost, False), ("none", self.none, True),
+                                ("known", self.known, True)):
+            cw = gb.CaseWriter(self.tmp / f"unit-{name}", random.Random(7), [])
+            cw.data = ih.open_real(self.mb) if real else None
+            gb.make_set_case(cw, conn, self._info(rel), random.Random(7), [], "1", side=side)
+            gb.mark_random_lengths(cw)
+            u = cw.units[0]
+            got[name] = (u["random_lengths"], u["unreachable"])
+        self.assertEqual(got, {"lost": (0, False), "lost-plain": (4, True), "none": (4, True), "known": (0, False)})
+        conn.close()
+        side.close()
+
+    # ---- the scorer --------------------------------------------------------
+    def _plan(self, d, rid=None, rg=None, status="identified"):
+        ch = {"musicbrainz_releasegroupid": [rg]} if rg else {}
+        return {"albums": [{"identification": {"status": status, "release_id": rid},
+                            "files": [{"src": str(d / "Music/a.flac"), "op": "move", "dst": "/x/A/a.flac",
+                                       "changes": ch}]}]}
+
+    def test_an_unreachable_unit_is_reported_apart_never_in_album_pct(self):
+        import run_gen_benchmark as rgb
+        d = self.tmp / "score-unreachable"
+        unit = {"name": "release", "role": "release", "gid": "G1", "group": "RG1", "accept_gids": ["G1"],
+                "accept_groups": ["RG1"], "files": {"Music/a.flac": 1}, "keep_together": True,
+                "random_lengths": 1, "unreachable": True}
+        case = {"units": [unit]}
+        r = rgb.score_case(case, d, self._plan(d, status="unresolved"), {"G1": "RG1"}.get)
+        u = r["units"][0]
+        self.assertEqual((u["outcome"], u["unreachable"], r["case_ok"]), ("unreachable", True, True))
+        r.update({"id": "c1", "kind": "set", "seconds": 1.0, "perturbations": []})
+        s = rgb.summarize([r])
+        self.assertEqual((s["overall"]["known"], s["overall"]["unreachable"]), (0, 1))
+        self.assertIsNone(s["overall"]["right_album_pct"])
+        self.assertIn("unrch", rgb.table(s))
+        # (named right after all: still apart; named WRONG: the case fails)
+        r = rgb.score_case(case, d, self._plan(d, "G1"), {"G1": "RG1"}.get)
+        self.assertEqual((r["units"][0]["outcome"], r["case_ok"]), ("ok", True))
+        r.update({"id": "c1", "kind": "set", "seconds": 1.0, "perturbations": []})
+        o = rgb.summarize([r])["overall"]
+        self.assertEqual((o["known"], o["unreachable"], o["unreachable_ok"]), (0, 1, 1))
+        r = rgb.score_case(case, d, self._plan(d, "G9"), {"G1": "RG1", "G9": "RG9"}.get)
+        self.assertFalse(r["case_ok"])
+        # (a gen 5 case: no such field - counted as before)
+        del unit["unreachable"]
+        self.assertFalse(rgb.score_case(case, d, self._plan(d, status="unresolved"), {}.get)["units"][0]["unreachable"])
+
+    def test_a_hidden_pressing_with_only_unrelated_lookalikes_left_is_unknown(self):
+        # (decision 20: c0034, c0388, c0998 at seed 11 - the unit's own group all hidden, its accept
+        # list only lookalike releases of unrelated groups: nothing claimed is right)
+        import run_gen_benchmark as rgb
+        d = self.tmp / "score-lookalike"
+        unit = {"name": "release", "role": "release", "gid": "G1", "group": "RG1", "accept_gids": [],
+                "accept_groups": ["RG1", "RG9"], "pressing_unprovable": True, "own_group_visible": 0,
+                "files": {"Music/a.flac": 1}, "keep_together": True}
+        case = {"units": [unit], "hidden_gids": ["G1", "G2"]}
+        groups = {"G1": "RG1", "G9": "RG9"}
+        u = rgb.score_case(case, d, self._plan(d, status="unresolved"), groups.get)["units"][0]
+        self.assertEqual((u["unknown"], u["lookalike_only"], u["outcome"]), (True, True, "unknown_ok"))
+        u = rgb.score_case(case, d, self._plan(d, None, "RG9"), groups.get)["units"][0]    # (the unrelated group)
+        self.assertEqual((u["false_id"], u["outcome"], u["album"]), (True, "false_id", "wrong"))
+        # (its own group still there: the album must be found, as before)
+        unit["own_group_visible"] = 3
+        u = rgb.score_case(case, d, self._plan(d, None, "RG1"), groups.get)["units"][0]
+        self.assertEqual((u["unknown"], u["album"], u["pressing"], u["outcome"]), (False, "exact", "album_level", "ok"))
+        u = rgb.score_case(case, d, self._plan(d, status="unresolved"), groups.get)["units"][0]
+        self.assertEqual(u["outcome"], "joined_unidentified")
+        # (an older case without the count: asked of the index, with the case's hidden releases)
+        del unit["own_group_visible"]
+        asked = []
+
+        def visible(rg, hidden):
+            asked.append((rg, sorted(hidden)))
+            return 0
+        u = rgb.score_case(case, d, self._plan(d, status="unresolved"), groups.get, visible)["units"][0]
+        self.assertEqual((u["outcome"], asked[0]), ("unknown_ok", ("RG1", ["G1", "G2"])))
+        # (not a hidden pressing: never)
+        unit.pop("pressing_unprovable")
+        self.assertFalse(rgb.lookalike_only(unit, case, visible))
+
+    # ---- whole runs --------------------------------------------------------
+    def test_real_and_plain_runs_hold_the_same_releases_layouts_and_hiding(self):
+        idx = gb.build_synthetic_index(self.tmp / "syn.sqlite", seed=3)
+        mb = write_mb_data(idx, self.tmp / "syn-mb.sqlite", year=lambda r: 1990 + r % 20)
+        a, b = self.tmp / "plain-run", self.tmp / "real-run"
+        gb.generate(idx, a, n=14, seed=11, work_dir=self.tmp / "cache", progress=None, perturb="mix")
+        gb.generate(idx, b, n=14, seed=11, work_dir=self.tmp / "cache", progress=None, perturb="mix", real=str(mb))
+        n_real = 0
+        for ca in sorted(x for x in a.iterdir() if x.is_dir()):
+            pa = json.loads((ca / "case.json").read_text())
+            pb = json.loads((b / ca.name / "case.json").read_text())
+            self.assertEqual((pa["gen_version"], pa["real"], pb["real"]), (6, False, True))
+            for k in ("kind", "expect", "layout", "perturbations", "hidden_gids", "audio", "n_files"):
+                self.assertEqual(pa[k], pb[k], (ca.name, k))
+            self.assertEqual([(u["gid"], u["accept_gids"], len(u["files"])) for u in pa["units"]],
+                             [(u["gid"], u["accept_gids"], len(u["files"])) for u in pb["units"]])
+            for u in pa["units"]:
+                if u["role"] != "foreign":
+                    self.assertIn("random_lengths", u)
+                if u.get("pressing_unprovable"):
+                    self.assertIsInstance(u["own_group_visible"], int)
+            n_real += sum(1 for u in pb["units"] for f in u["files"] if "Real Song" in f)
+        self.assertGreater(n_real, 10)
+        self.assertEqual(json.loads((b / "cases.json").read_text())["real"], str(mb))
+
+    def test_end_to_end_real_run_offline(self):
+        if not (ROOT / "plugins_builtin" / "discogs" / "discogs_mapping.py").exists():
+            self.skipTest("Discogs Enrichment not found")
+        work = self.tmp / "e2e-real"
+        work.mkdir()
+        idx = gb.build_synthetic_index(work / "index.sqlite", seed=4)
+        mb = write_mb_data(idx, work / "mb_data.sqlite", year=lambda r: 2000 + r % 10)
+        env = dict(os.environ)
+        env.pop("TAGMENDER_TESTS_UNPROVEN_EXACT", None)
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "run_gen_benchmark.py"), "--index", str(idx),
+                            "--n", "5", "--seed", "4", "--real", "--mb-data", str(mb), "--work", str(work)],
+                           capture_output=True, text=True, env=env, timeout=240)
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        rep = json.loads(sorted(work.glob("report-*-real.json"))[-1].read_text())
+        s = rep["summary"]
+        self.assertEqual((s["cases"], s["errors"], s["network_attempts"]), (5, 0, 0), r.stdout[-3000:])
+        self.assertEqual((s["real"], s["gen_version"], s["wrong_joins"]), (str(mb), 6, 0))
+        self.assertIn("unreachable", s["overall"])
+        self.assertTrue(list((work / "cache").glob("search-real-*.sqlite")))
 
 
 if __name__ == "__main__":

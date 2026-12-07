@@ -5384,29 +5384,54 @@ class Http:
             local = self._mb_local(url, None)
             if local is not None:
                 return local
-        trial = self._breaker_gate(host)
         try:
-            return self._fetch(url, host, key, headers, 1 if trial else attempts, trial)
-        finally:
-            if trial:
-                self._breaker_trial_done(host)
+            trial = self._breaker_gate(host)
+            try:
+                return self._fetch(url, host, key, headers, 1 if trial else attempts, trial)
+            finally:
+                if trial:
+                    self._breaker_trial_done(host)
+        except ProviderUnavailable as exc:
+            # (LOC-1: MusicBrainz busy or down - no verdict, ARCHITECTURE_V2 1b item 6: a dump
+            # older than the refresh window, or than nothing saved newer, still answers)
+            if host == "mb" and exc.kind in self.MB_LOCAL_FALLBACK:
+                local = self._mb_local(url, float(row[1] or 0) if row else None, fallback=True)
+                if local is not None:
+                    return local
+            raise
 
     # LOC-1 (mb_local.py): MusicBrainz answered from the local data built from its dump, before
     # the network - not kept in http_cache, no pacing slot, never the host's health or busy
     # state, never an http_missing "none" (a local miss is not MusicBrainz's). A saved answer
     # newer than the dump wins; a saved answer older than --recheck-days (max_age) is asked live.
+    # The dump is itself a saved answer of its date: older than max_age, the network is asked
+    # first and the dump answers only when MusicBrainz is busy or down (MB_LOCAL_FALLBACK).
     # Off with TAGMENDER_NO_MB_LOCAL=1 or network.musicbrainz_local false.
-    def _mb_local(self, url, saved_ts):
-        """The local answer to URL, or None (none there, switched off, or SAVED_TS - the time of
-        the answer in the cache - newer than the dump)."""
+    MB_LOCAL_FALLBACK = ("outage", "rate_limited", "invalid_response")
+
+    def _mb_local_info(self, fallback=False):
+        """(mb_local, dump info) when the local data may answer now, else None: none there,
+        switched off, a stand-in Http answering by itself (a replay), or - unless FALLBACK -
+        a dump older than max_age."""
         if type(self).get_text is not Http.get_text:
-            return None                     # (a stand-in Http answering by itself: a replay)
+            return None
+        import mb_local
+        info = mb_local.dump_info()
+        max_age = getattr(self, "max_age", None)
+        if info is None or (not fallback and max_age and time.time() - info[0] > max_age):
+            return None
+        return mb_local, info
+
+    def _mb_local(self, url, saved_ts, fallback=False):
+        """The local answer to URL, or None (none there, switched off, too old - see
+        _mb_local_info - or SAVED_TS - the time of the answer in the cache - newer than the
+        dump). FALLBACK: MusicBrainz did not answer (said in the album's notes)."""
         try:
-            import mb_local
-            info = mb_local.dump_info()
-            if info is None or (saved_ts is not None and saved_ts >= info[0]):
+            got = self._mb_local_info(fallback)
+            if got is None or (saved_ts is not None and saved_ts >= got[1][0]):
                 return None
-            text = mb_local.answer(url)
+            mb_local, info = got
+            text = mb_local.answer(url, fallback=fallback)
         except Exception:                   # noqa: BLE001 - the data unreadable: the network
             return None
         if text is not None:
@@ -5415,15 +5440,15 @@ class Http:
             with stats["lock"]:
                 stats["answers"] += 1
                 stats["dump"] = info[1]
+                if fallback:
+                    stats["fallbacks"] = stats.get("fallbacks", 0) + 1
         return text
 
     def mb_local_has(self, url) -> bool:
-        """LOC-1: would get_text answer URL locally (nothing saved for it)?"""
-        if type(self).get_text is not Http.get_text:
-            return False
+        """LOC-1: would get_text answer URL locally (nothing saved for it), before the network?"""
         try:
-            import mb_local
-            return mb_local.dump_info() is not None and mb_local.has(url)
+            got = self._mb_local_info()
+            return got is not None and got[0].has(url)
         except Exception:                   # noqa: BLE001
             return False
 
@@ -10472,23 +10497,25 @@ def process(row, http, cfg, dm, args):
                 flat_layout(row.get("LayoutDir") or row["FullPath"], row.get("AlbumArtistFolder")))
     if flat:
         first["FolderReading"] = True
-    local_before = _mb_local_answers()
+    local_before, fell_before = _mb_local_answers(), _mb_local_answers(fallbacks=True)
     out = _process(first, http, cfg, dm, args, full_cfg)
     out = _process_other_reading(out, row, first, flat, http, cfg, dm, args, full_cfg)
     if _mb_local_answers() > local_before:
-        # LOC-1: said once in the album's evidence (a clue for the reviewer, never a reason)
+        # LOC-1: said once in the album's evidence (a clue for the reviewer, never a reason);
+        # a too-old dump's answer given because MusicBrainz did not answer says so
         import mb_local
-        said = mb_local.note()
+        said = mb_local.note(fallback=_mb_local_answers(fallbacks=True) > fell_before)
         if said not in (out.get("reading_notes") or ()):
             out["reading_notes"] = list(out.get("reading_notes") or []) + [said]
     return out
 
 
-def _mb_local_answers() -> int:
-    """LOC-1: the MusicBrainz answers this thread was given from the local data so far."""
+def _mb_local_answers(fallbacks=False) -> int:
+    """LOC-1: the MusicBrainz answers this thread was given from the local data so far
+    (FALLBACKS: those of a too-old dump, given because MusicBrainz did not answer)."""
     try:
         import mb_local
-        return mb_local.thread_answers()
+        return mb_local.thread_fallbacks() if fallbacks else mb_local.thread_answers()
     except Exception:                                # noqa: BLE001
         return 0
 

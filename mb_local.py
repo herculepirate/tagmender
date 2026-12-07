@@ -249,10 +249,13 @@ def dump_info() -> tuple[float, str] | None:
     return when.timestamp(), m.group(1)
 
 
-def note() -> str:
-    """What an album's notes say when MusicBrainz was answered locally for it."""
+def note(fallback=False) -> str:
+    """What an album's notes say when MusicBrainz was answered locally for it (FALLBACK: from a
+    dump older than the refresh window, because MusicBrainz did not answer)."""
     info = dump_info()
-    return f"MusicBrainz answered locally (dump {info[1] if info else '?'})"
+    said = f"MusicBrainz answered locally (dump {info[1] if info else '?'})"
+    return said + (": MusicBrainz did not answer and the dump is older than the refresh window"
+                   if fallback else "")
 
 
 def thread_answers() -> int:
@@ -260,13 +263,19 @@ def thread_answers() -> int:
     return getattr(_TL, "answers", 0)
 
 
+def thread_fallbacks() -> int:
+    """How many of them came from a too-old dump because MusicBrainz did not answer."""
+    return getattr(_TL, "fallbacks", 0)
+
+
 # --------------------------------------------------------------------------
 # URL -> answer
 # --------------------------------------------------------------------------
 
-def answer(url: str) -> str | None:
+def answer(url: str, fallback=False) -> str | None:
     """The JSON text MusicBrainz gives for URL, from the local data; None when the data cannot
-    answer it as MusicBrainz would (then the network is asked)."""
+    answer it as MusicBrainz would (then the network is asked). FALLBACK: asked because
+    MusicBrainz did not answer and the dump is older than the refresh window (thread_fallbacks)."""
     conn = _conn()
     if conn is None:
         return None
@@ -277,6 +286,8 @@ def answer(url: str) -> str | None:
     if data is None:
         return None
     _TL.answers = thread_answers() + 1
+    if fallback:
+        _TL.fallbacks = thread_fallbacks() + 1
     return json.dumps(data, ensure_ascii=False)
 
 

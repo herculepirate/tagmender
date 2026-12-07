@@ -215,6 +215,16 @@ class WAT1_WholeDropSettled(unittest.TestCase):
             self.assertIsNone(w._filed_whole(props, self.prof, self.root, g, (), "job"))
             build.assert_not_called()                                       # (not settled: no trial either)
 
+    def test_WAT1_a_drop_changed_during_the_pass_is_judged_again_before_the_move(self):
+        w, props, g = self.watcher_and_props(self.files)
+        home = str(self.root / "lib" / "A")
+        with mock.patch.object(watcher.planmod, "build", return_value={"albums": []}), \
+                mock.patch.object(watcher, "one_unit", return_value=home):
+            self.assertIsNotNone(w._filed_whole(props, self.prof, self.root, g, (), "job"))   # (cached: settled)
+            new = self.unit / "CD2" / "03.flac"
+            new.write_bytes(b"x")                                            # (a file arrives in the pass)
+            self.assertIsNone(w._filed_whole(props, self.prof, self.root, g, (), "job"))
+
     def test_WAT1_each_drop_is_walked_once_a_pass(self):
         walks = {}
         g = mock.Mock(folder=self.unit / "CD1", files=[])

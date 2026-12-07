@@ -1117,6 +1117,16 @@ class Watcher:
             self.log.info("%s: tagged in place - its plan does not file the drop %s into one album folder "
                           "(WAT-1)", g.folder, folder or "(loose tracks)")
             return None
+        if folder is not None:
+            # (the pass's walk and settle answers may be minutes old: right before the move, the drop
+            # is walked and judged again - a file arrived since keeps it in place)
+            fresh = drop_unit(root, g, libs)
+            if fresh is None or {str(f) for f in fresh[1]} != {str(f) for f in audio} or \
+                    not unit_settled(folder, fresh[1], filing):
+                self._drop_walks.pop(str(folder), None)
+                self._drop_walks.pop(("settled", str(folder)), None)
+                self.log.info("%s: tagged in place - the drop %s changed during the pass (WAT-1)", g.folder, folder)
+                return None
         self.log.info("%s: filed as one unit into %s (WAT-1)", folder or g.folder, home)
         return trial
 

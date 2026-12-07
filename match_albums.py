@@ -6354,16 +6354,22 @@ def _group_relations(http, rg, cfg, need_date=False):
     preferred formats, between a MusicBrainz and a Discogs pick (match_core.combine,
     same_album). The release types cannot (a Discogs pick has none: its types are unknown,
     and a discouraged MusicBrainz pick leaves one pressing, no choice), so they ask nothing.
-    Otherwise only an answer already in the cache is used, so no request is added - unless
-    need_date (YR-1: the group's first release date is wanted). Returns (relations, first
-    release date or "")."""
+    Otherwise only an answer already in the cache, or the local data's (LOC-1: never cached),
+    is used, so no request is added - unless need_date (YR-1: the group's first release date
+    is wanted). Returns (relations, first release date or "")."""
     url = f"https://musicbrainz.org/ws/2/release-group/{rg}?inc=url-rels&fmt=json"
     try:
         if mc.release_preferences(cfg)["formats"] or need_date:
             data = http.get_json(url, "mb") or {}
         else:
             row = http.db.execute("SELECT body FROM http_cache WHERE url=?", (url,)).fetchone()
-            data = (json.loads(row[0]) or {}) if row and row[0] else {}
+            has = getattr(http, "mb_local_has", None)
+            if callable(has) and has(url) is True and (not row or _fresh_in_cache(http, url)):
+                # (LOC-1: get_text answers it without a request - the local data, or a saved
+                # answer newer than the dump; a saved one older than the recheck days stays it)
+                data = http.get_json(url, "mb") or {}
+            else:
+                data = (json.loads(row[0]) or {}) if row and row[0] else {}
         data = data if isinstance(data, dict) else {}
         return data.get("relations") or [], str(data.get("first-release-date") or "")
     except Exception:                                  # a missing link only leaves it unknown

@@ -187,8 +187,15 @@ class Split(Folders):
                         pl.preview(p))
         for a in p["albums"]:
             self.assertEqual([fe["dst"] for fe in a["files"]], [fe["src"] for fe in a["files"]])
+        before = self.tree(top)
         executor.Executor(p).run()
-        self.assertEqual(len(list(top.rglob("*.flac"))), 8)
+        self.assertEqual(self.tree(top), before)                      # (nothing moved, companions too)
+        # (each file tagged as ITS version: the remaster's "(1)" files and the remix's apart)
+        got = {f.name: (tagio.read(f).get("musicbrainz_albumid") or [""])[0] for f in top.rglob("*.flac")}
+        self.assertEqual(len({v for k, v in got.items() if k.endswith(" (1).flac")}), 1, got)
+        self.assertEqual(len({v for k, v in got.items() if not k.endswith(" (1).flac")}), 1, got)
+        self.assertNotEqual({v for k, v in got.items() if k.endswith(" (1).flac")},
+                            {v for k, v in got.items() if not k.endswith(" (1).flac")}, got)
 
     def test_recover_after_a_crash_puts_everything_back(self):
         top = self.mixed_folder()

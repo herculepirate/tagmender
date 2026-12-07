@@ -84,6 +84,20 @@ class TIR1_ConfidenceTier(te.Base):
                          ["ambiguous_release: pressing guessed: discogs:908 "
                           "(the closest: nothing of your copy proves this pressing)"])
 
+    def test_TIR1_a_discogs_led_pick_with_its_musicbrainz_twin_names_both(self):
+        # (review 2026-12-07: provider "discogs+musicbrainz" is a Discogs pick - its ref is TIE-1's
+        # "discogs:<id>+<mbid>", never the bare Discogs number labelled MusicBrainz)
+        d = self.folder()
+        p = self.prop(d, guessed_pick=True, provider="discogs+musicbrainz", release_id="908",
+                      targets=[{"album": ["Album"], "discogs_release_id": ["908"],
+                                "musicbrainz_albumid": ["mb-twin"]} for _ in range(3)])
+        a = planmod.build([p], self.engine(te.FakeHttp()).profile)["albums"][0]
+        self.assertEqual(a["files"][0]["changes"].get("tagmender_reason"),
+                         ["ambiguous_release: pressing guessed: discogs:908+mb-twin "
+                          "(the closest: nothing of your copy proves this pressing)"])
+        self.assertEqual((a["identification"]["guessed"]["source"], a["identification"]["guessed"]["id"]),
+                         ("discogs", "908"))
+
     def test_TIR1_a_barcode_proven_album_stays_resolved(self):
         d = self.folder()
         self.assertEqual(planmod.pressing_tier_of(self.prop(d)), "proven")

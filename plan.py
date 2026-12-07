@@ -4090,7 +4090,7 @@ class Planner:
             self._one_home(entry, prop)                  # SET-0: one album, one folder
         if identified:
             self._join_files(entry, prop)
-        if identified and op == "in_place" and not renaming:
+        if identified and op == "in_place" and not renaming and not kept_here:
             _disc_folder_moves(entry, targets, _proven(prop))   # DSC-19
         if identified and not kept_here:                 # (HLD-1: tagged where it is, nothing filed)
             # MED-22c: never two layers of one disc in one folder - in this plan, or beside a copy of
@@ -5744,8 +5744,14 @@ def _inferred_guess(prop) -> dict:
     rid = str(getattr(prop, "release_id", "") or "")
     if not rid:
         return {}
-    source = "discogs" if str(getattr(prop, "provider", "") or "") == "discogs" else "musicbrainz"
-    return {"source": source, "id": rid, "ref": f"discogs:{rid}" if source == "discogs" else rid,
+    source = "discogs" if str(getattr(prop, "provider", "") or "").startswith("discogs") else "musicbrainz"
+    ref = rid
+    if source == "discogs":
+        # (as engine.suggestion_of: a Discogs pick MusicBrainz lists as the same pressing is the pair)
+        twin = next((str(v[0]) for t in (getattr(prop, "targets", None) or ())
+                     for v in [t.get("musicbrainz_albumid")] if v), "")
+        ref = f"discogs:{rid}+{twin}" if twin else f"discogs:{rid}"
+    return {"source": source, "id": rid, "ref": ref,
             "url": str(getattr(prop, "url", "") or ""), "by": CLOSEST_BY, "others": []}
 
 

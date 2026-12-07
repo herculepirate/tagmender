@@ -4963,7 +4963,8 @@ class Engine:
         # (TIR-1: the box's IDs, codes and title TagMender's own earlier job wrote as this guess are no
         # evidence on a later run - the disc stays the guess it was)
         guess = next((m for m in map(_own_guess, metas) if m), None)
-        own_guess = bool(guess and rid and rid in guess.group(1))
+        # (the release compared exactly: "discogs:908+<mbid>" names 908 and that MBID, never 90)
+        own_guess = bool(guess and rid and rid in {x.split(":", 1)[-1] for x in guess.group(1).split("+")})
         if codes & mine and not own_guess:
             return prop                                  # (the files say the box)
         # DSC-12a: a disc your copy does not prove - no rip log whose exact disc ID is on that disc of

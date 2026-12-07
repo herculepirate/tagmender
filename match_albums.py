@@ -6185,7 +6185,7 @@ def mb_search(http, album, cfg):
         chosen += [{"id": v["id"]} for v in exact[:4 if same else 8]]
         # (PRS-1: the album's pressings not all compared - its listing cut short, versions of
         # your track count left unfetched - infer none)
-        if data is None or int((data or {}).get("release-count") or 0) > len((data or {}).get("releases") or ()) \
+        if int((data or {}).get("release-count") or 0) > len((data or {}).get("releases") or ()) \
                 or len(exact) > (4 if same else 8):
             pool_cut(album, "mb")
         have = {r["id"] for r in chosen}
@@ -6961,7 +6961,7 @@ def discogs_search(http, album, cfg, dm):
         found = False
         cap = MASTER_VERSIONS_WITH_CODES if (barcodes or mine) else MASTER_VERSIONS
         pages = (data or {}).get("pagination") or {}
-        if data is None or len(versions) > cap or int(pages.get("pages") or 1) > 1:
+        if len(versions) > cap or int(pages.get("pages") or 1) > 1:
             pool_cut(album, "discogs")          # (PRS-1: versions left uncompared)
         for i, v in enumerate(versions[:cap]):
             if found and i >= MASTER_VERSIONS and vprio(v)[0]:

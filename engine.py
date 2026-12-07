@@ -2203,6 +2203,29 @@ def _content_discs(g) -> list:
     return [(None, sorted(g.files, key=_track_order))]
 
 
+def _lengths_share(mine, releases, cfg):
+    """ORN-1: the best share of your files' lengths MINE (s, in order) that agree with a release's
+    (RELEASES: each release's track lengths in order, 0 where unlisted), lined up in order with
+    tracks missing or files too many (the most agreeing pairs in order) - None when your files or
+    every release list too few lengths to compare (half its tracks at least)."""
+    if not mine or not all(x > 0 for x in mine):
+        return None
+    best = None
+    for theirs in releases:
+        if not theirs or sum(1 for x in theirs if x > 0) * 2 < len(theirs):
+            continue
+        row = [0] * (len(theirs) + 1)
+        for f in mine:
+            prev = 0
+            for j, c in enumerate(theirs, 1):
+                cur = row[j]
+                row[j] = prev + 1 if c > 0 and mc.duration_ok(f, c, cfg) else max(row[j], row[j - 1])
+                prev = cur
+        share = row[-1] / len(mine)
+        best = share if best is None else max(best, share)
+    return best
+
+
 def _numbered_as_discs(prop, discs, mapping) -> bool:
     """IDX-1: every file of PROP tagged with the disc the index mapped its disc of DISCS to (MAPPING
     {disc index: the release's disc}) and the place it holds on that disc (its order in DISCS)."""
@@ -9133,7 +9156,11 @@ class Engine:
         release group of those candidates - one group; several same-named ones: the one your folder or
         tag year names, else the one holding exactly your track count, else none - when some release of
         it holds your copy's discs within a track each, or half your lengths agree with the best
-        candidate's (a same-named single or box of other track counts is no fit). Its original
+        candidate's (a same-named single or box of other track counts is no fit). Your lengths are
+        compared here with each group's scored releases' own (_lengths_share: a track missing or one
+        too many) - chosen among the groups first by them (the year's or the count's choice
+        disagreeing with them: none), and more than half must agree; a group listing no lengths
+        whose releases all hold another track count needs your year too. Its original
         (match_core.original_in_listing: the earliest in what your copy was made from) gives the
         album's fields only (ORN_FIELDS: no release ID, no track's), below replace_min_confidence (it
         fills what your tags lack), album only, marked Partial with the original tier and a notes
@@ -9159,11 +9186,24 @@ class Engine:
             return None
         ws = "https://musicbrainz.org/ws/2"
         groups = {}                                   # release group -> its listing (release browse, media)
+        heard = {}                                    # release group -> its scored releases' track lengths (s)
         try:
             for rid in named[:ORN_LOOKUPS]:
-                rel = self.http.get_json(f"{ws}/release/{rid}?inc=release-groups&fmt=json", "mb") or {}
-                gid = str((rel.get("release-group") or {}).get("id") or "")
-                if gid and gid not in groups:
+                # (the candidate as the matcher read it - its saved answer - for its tracks' lengths;
+                # its release group from it when it names one, else looked up)
+                det = self.http.get_json(ma.mb_detail_url(rid), "mb") or {}
+                gid = str((det.get("release-group") or {}).get("id") or "")
+                if not gid:
+                    rel = self.http.get_json(f"{ws}/release/{rid}?inc=release-groups&fmt=json", "mb") or {}
+                    gid = str((rel.get("release-group") or {}).get("id") or "")
+                if not gid:
+                    continue
+                try:
+                    secs = [float(t.get("secs") or 0) for t in ma.mb_candidate(det)["tracks"]] if det.get("id") else []
+                except Exception:                     # noqa: BLE001 - its lengths unknown
+                    secs = []
+                heard.setdefault(gid, []).append(secs)
+                if gid not in groups:
                     groups[gid] = self.http.get_json(f"{ws}/release?release-group={gid}&inc=media&limit=100&fmt=json",
                                                      "mb") or {}
         except ma.ProviderUnavailable as exc:
@@ -9195,15 +9235,35 @@ class Engine:
                                if any(str(r.get("id")) == str(best.get("id")) for r in doc.get("releases") or ())), "")
         fit = {g: doc for g, doc in groups.items()
                if any(holds(r, 1) for r in doc.get("releases") or ()) or (lengths_agree and g == best_group)}
+        year = str(album.get("year") or "")[:4]
+
+        def of_year(doc):
+            return bool(year) and any(str(r.get("date") or "")[:4] == year for r in doc.get("releases") or ())
+        # (the lengths compared here, the candidates' own tracklists against your files, a track
+        # missing or one too many: the matcher compares none for another track count)
+        mine_secs = [float(t.get("secs") or 0) for t in album.get("tracks") or ()]
+        agree = {g: _lengths_share(mine_secs, heard.get(g) or (), self.cfg) for g in fit}
+        known = {g: a for g, a in agree.items() if a is not None}
+        top = max(known.values()) if known else None
+        by_len = {g for g, a in known.items() if a == top}
+        chosen = fit
         if len(fit) > 1:
-            year = str(album.get("year") or "")[:4]
-            by_year = {g: doc for g, doc in fit.items()
-                       if year and any(str(r.get("date") or "")[:4] == year for r in doc.get("releases") or ())}
-            fit = by_year if len(by_year) == 1 else {
+            by_year = {g: doc for g, doc in fit.items() if of_year(doc)}
+            chosen = by_year if len(by_year) == 1 else {
                 g: doc for g, doc in (by_year or fit).items() if any(holds(r, 0) for r in doc.get("releases") or ())}
-        if len(fit) != 1:
+            if len(chosen) == 1 and by_len and next(iter(chosen)) not in by_len:
+                return None          # (the year or the track count says one group, your lengths another)
+            if len(chosen) != 1 and len(by_len) == 1:
+                chosen = {g: fit[g] for g in by_len}       # (your lengths tell the groups apart)
+        if len(chosen) != 1:
             return None
-        gid, doc = next(iter(fit.items()))
+        gid, doc = next(iter(chosen.items()))
+        if agree.get(gid) is not None and agree[gid] * 2 <= 1:
+            # (your lengths and its releases' compared: half or more disagree - another album of the
+            # name, perhaps; a wrong album written is worse than none, ARCHITECTURE_V2 1b, 3.8b)
+            return None
+        if agree.get(gid) is None and not any(holds(r, 0) for r in doc.get("releases") or ()) and not of_year(doc):
+            return None              # (no lengths to compare, another track count: the year must name it too)
         got = self._group_original_wide(gid, doc, album, n, errors, base.get("source_dir"))
         if not got:
             return None

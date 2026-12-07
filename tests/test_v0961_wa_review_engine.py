@@ -162,6 +162,21 @@ class ORN1Lengths(te.Base):
                                                         date="2005-03-01"))])
         self.assertEqual(a["files"][0]["changes"].get("musicbrainz_releasegroupid"), ["rg-nl"], p.why)
 
+    def two_groups(self, folder):
+        # (your 5 tracks; two same-named groups of 4: rg-old's lengths agree 4/5, rg-new's 3/5)
+        d = self.album("Band N", "Album N", n=5, folder=folder)
+        new = orn.release("mb-new", "Band N", "Album N", "rg-new", n=4, date="2017-10-20")
+        new["media"][0]["tracks"][3]["length"] = 99000
+        return self.plan_of(d, [orn.release("mb-old", "Band N", "Album N", "rg-old", n=4, date="2011-11-01"), new])
+
+    def test_ORN1_the_year_naming_the_group_your_lengths_agree_less_with_writes_nothing(self):
+        _eng, p, a = self.two_groups("2017 - Album N")
+        self.assertNothingWritten(p, a)
+
+    def test_ORN1_your_lengths_choose_between_groups_nothing_else_tells_apart(self):
+        _eng, p, a = self.two_groups("Album N")
+        self.assertEqual(a["files"][0]["changes"].get("musicbrainz_releasegroupid"), ["rg-old"], p.why)
+
     def test_ORN1_a_track_missing_whose_lengths_agree_is_still_written(self):
         d = self.album("Band N", "Album N", n=4, folder="Album N")
         _eng, p, a = self.plan_of(d, [orn.release("mb-g1", "Band N", "Album N", "rg-ours", n=5)])

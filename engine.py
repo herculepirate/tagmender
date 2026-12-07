@@ -707,6 +707,18 @@ _TITLE_JOIN = re.compile(r"\s+(?:&|\+|/|and|und|et|y)\s+|\s*/\s*", re.I)
 _NAME_EXTRAS = re.compile(r"^\s*(?:19|20)\d\d\s*[-.–]\s*|\s*[\(\[\{][^\)\]\}]*[\)\]\}]")
 
 
+def _own_guess(meta):
+    """TIE-1 / TIR-1: the match of "pressing guessed: <release> (<by>)" in a file's tags (META) that
+    TagMender's own earlier job marked Partial as a guess - group 1 the release, group 2 the
+    tie-break - else None. The release IDs, album title and codes that job wrote are its own guess,
+    never evidence of the copy (_still_guessed, _disc_not_box)."""
+    if str(((meta or {}).get("tagmender") or [""])[0]).casefold() != "partial":
+        return None
+    m = re.search(r"pressing guessed: (\S+)(?: \((.*?)\)?)?\s*$",
+                  " ".join(map(str, (meta or {}).get("tagmender_reason") or ())))
+    return m if m and m.group(1) != "?" else None
+
+
 def _title_fold(text) -> str:
     return re.sub(r"[\W_]+", " ", str(text or "").casefold()).strip()
 
@@ -4948,7 +4960,11 @@ class Engine:
                  for x in (m.get(k) or ()) if x}
         mine = {mc.norm_code(x) for t in ts for k in ("barcode", "catalognumber", "musicbrainz_albumid")
                 for x in (t.get(k) or ()) if x} | {mc.norm_code(rid)}
-        if codes & mine:
+        # (TIR-1: the box's IDs, codes and title TagMender's own earlier job wrote as this guess are no
+        # evidence on a later run - the disc stays the guess it was)
+        guess = next((m for m in map(_own_guess, metas) if m), None)
+        own_guess = bool(guess and rid and rid in guess.group(1))
+        if codes & mine and not own_guess:
             return prop                                  # (the files say the box)
         # DSC-12a: a disc your copy does not prove - no rip log whose exact disc ID is on that disc of
         # the release, nor its barcode, catalogue number or release ID in the files - is matched to
@@ -4964,7 +4980,7 @@ class Engine:
         # (Disc 1) 1979-1980" are the box's "Heart" - as DSC-15 groups it)
         album = _title_fold(next((_album_title(m) for m in metas if _first(m, "album")), ""))
         mediums = {_title_fold(str((t.get("discsubtitle") or [""])[0])) for t in ts} - {""}
-        if not album or album == _title_fold(title) or album in mediums:
+        if not album or ((album == _title_fold(title) or album in mediums) and not own_guess):
             return prop
         disc = sorted(planmod._prop_discs(prop), key=planmod._disc_order)[0]
         disc = disc[0] if isinstance(disc, tuple) else disc
@@ -7114,10 +7130,8 @@ class Engine:
             t = tagio.read(files[0])
         except Exception:
             return {}
-        if str((t.get("tagmender") or [""])[0]).casefold() != "partial":
-            return {}
-        m = re.search(r"pressing guessed: (\S+)(?: \((.*?)\)?)?\s*$", " ".join(map(str, t.get("tagmender_reason") or ())))
-        if not m or m.group(1) == "?":
+        m = _own_guess(t)
+        if not m:
             return {}
         ref = m.group(1)
         ids = {str(best.get("id") or ""), str(best.get("mb_id") or ""), str(best.get("discogs_id") or "")} - {""}

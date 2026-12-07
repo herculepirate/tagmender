@@ -115,7 +115,9 @@ class DSC12a_DiscNotBox(te.Base):
         ch = a["files"][0]["changes"]
         self.assertEqual((ch.get("album"), ch.get("musicbrainz_albumid"), ch.get("totaldiscs")),
                          (["Heart"], ["mb-box"], ["3"]), ch)
-        self.assertEqual(ch.get("tagmender"), ["Resolved"])        # (a proper box disc once ticked, not Partial)
+        # (TIR-1; ARCHITECTURE_V2 §6 decision 9(d), 1d item 1: the box's disc unticked is a guessed pressing -
+        # TAGMENDER_PRESSING=inferred - so Partial "pressing guessed", never Resolved; this asserted Resolved)
+        self.assertEqual(ch.get("tagmender"), ["Partial"])
 
     def test_DSC12a_a_box_disc_is_tagged_where_it_is_unticked(self):
         # (ARCHITECTURE_V2 1b, 2026-12-06, the owner's policy: no hold for tags - the box's disc is tagged as

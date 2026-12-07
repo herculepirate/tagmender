@@ -2965,10 +2965,13 @@ class Planner:
             # TIE-1: the pressing a tie-break proposed, for you to confirm (Use Suggested Pressing,
             # Change Release, `tagmender plan PATH --release REF`)
             entry["identification"]["suggested"] = dict(prop.suggested)
-        guessed = prop.status == "identified" and tier_of(prop) == "exact" and bool(getattr(prop, "guessed", None))
+        # (TIR-1: also a pick only the closest of pressings alike - its pressing tier "inferred" - with no
+        # tie-break's account: Partial "pressing guessed", never Resolved)
+        guess = dict(getattr(prop, "guessed", None) or _inferred_guess(prop))
+        guessed = prop.status == "identified" and tier_of(prop) == "exact" and bool(guess)
         if guessed:
             # TIE-1 (2026-11-20): the pressing a tie-break picked, written in full and marked Partial
-            entry["identification"]["guessed"] = dict(prop.guessed)
+            entry["identification"]["guessed"] = guess
         partial = prop.status == "identified" and tier_of(prop) == "partial"
         # Album only (the album known, its pressing tied) is, like Partial, a release not proven
         # (levels.ALBUM_TIERS): marked TAGMENDER=Partial too, its reason "ambiguous_release:
@@ -5668,9 +5671,32 @@ def _guessed_reason(prop) -> str:
     """TAGMENDER_REASON of an album whose pressing a tie-break picked and the plan writes in full
     (TIE-1, 2026-11-20): "ambiguous_release: pressing guessed: <the release> (<the tie-break>)" - the
     release first, so a reason cut at its length limit still names it (engine._still_guessed)."""
-    g = getattr(prop, "guessed", None) or {}
+    g = getattr(prop, "guessed", None) or _inferred_guess(prop)
     by = str(g.get("by") or "a tie-break").strip()
     return reasons.encode(f"pressing guessed: {g.get('ref') or g.get('id') or '?'} ({by})", ["ambiguous_release"])
+
+
+# TIR-1: the tie-break words of a pick that is only the closest of pressings alike with no tie-break's
+# account (the box's disc DSC-12a proposes, the country order's fallback, an index's closest)
+CLOSEST_BY = "the closest: nothing of your copy proves this pressing"
+
+
+def _inferred_guess(prop) -> dict:
+    """TIR-1 (ARCHITECTURE_V2 §6 decision 9(d), 1d item 1): an exact pick whose pressing tier is
+    "inferred" (pressing_tier_of: the closest of pressings alike, guessed_pick) with no tie-break's
+    account (Proposal.guessed) is a guess all the same - TIE-1's {"source", "id", "url", "ref", "by",
+    "others"} of its own release, so it is marked Partial "pressing guessed: <release> (...)" and read
+    back by engine._still_guessed as a guess, never Resolved. {} for any other album, and for a box's
+    disc not proven (DSC-14b/16) or the closest kept in place, which carry reasons of their own."""
+    if getattr(prop, "guessed", None) or getattr(prop, "status", "") != "identified" or tier_of(prop) != "exact" \
+            or _set_hold(prop) or getattr(prop, "kept_in_place", "") or pressing_tier_of(prop) != "inferred":
+        return {}
+    rid = str(getattr(prop, "release_id", "") or "")
+    if not rid:
+        return {}
+    source = "discogs" if str(getattr(prop, "provider", "") or "") == "discogs" else "musicbrainz"
+    return {"source": source, "id": rid, "ref": f"discogs:{rid}" if source == "discogs" else rid,
+            "url": str(getattr(prop, "url", "") or ""), "by": CLOSEST_BY, "others": []}
 
 
 def _album_only_reason(prop) -> str:

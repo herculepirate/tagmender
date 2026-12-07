@@ -4870,6 +4870,18 @@ def vinyl_discs_fit(album, cand):
     return (records == cand["disc_count"]) if records else ""
 
 
+ARU1_MIN_TRACKS = 3
+
+
+def artist_unknown_fits(s, cfg) -> bool:
+    """ARU-1: a scored candidate S of an album whose artist is unknown (no artist tag, a generic
+    container's folder name) that its title, track count and lengths decide: the title agrees,
+    ARU1_MIN_TRACKS tracks at least, all there, the lengths agreeing (auto_min_duration_frac)."""
+    return bool(s.get("artist_unknown") and s.get("tracks_ok") and s.get("dur_frac") is not None
+                and s["dur_frac"] >= cfg["auto_min_duration_frac"] and s["title_sim"] >= cfg["auto_min_title"]
+                and len(s["cand"].get("tracks") or ()) >= ARU1_MIN_TRACKS)
+
+
 def score_candidate(album, cand, cfg, ocr_text=""):
     """Score one candidate against one album. Returns a dict with the
     confidence (0-100), the evidence for it and every gate that failed."""
@@ -4948,8 +4960,14 @@ def score_candidate(album, cand, cfg, ocr_text=""):
                               f"{_medium_words(cand, m, fmts.get(m))}"
                               for d, m in sorted(cand["version_media"].items())] + list(cand.get("version_notes") or []))
     t_sim = title_sim(album["title"], cand["title"])
-    pts += cfg["w_artist"] * a_sim
-    avail += cfg["w_artist"]
+    # ARU-1: no artist in your files and a generic container's folder name ("Downloads"): the
+    # artist is unknown, left out of the confidence (classify: decided on the title and lengths)
+    artist_unknown = bool(album.get("artist_unknown"))
+    if artist_unknown:
+        notes.append(f"artist unknown: your files name none, and the folder {album['artist']} names nobody")
+    else:
+        pts += cfg["w_artist"] * a_sim
+        avail += cfg["w_artist"]
     pts += cfg["w_title"] * t_sim
     avail += cfg["w_title"]
     notes.append(f"artist {a_sim:.2f}, title {t_sim:.2f}")
@@ -5347,7 +5365,8 @@ def score_candidate(album, cand, cfg, ocr_text=""):
         if conflict and a_codes and a_codes <= ocr_keys else None
     outer = bool(code.startswith("barcode")) and barcode_on_outer(album, cand.get("barcodes"))     # BAR-3
     res = {"barcode_outer": outer,
-        "confidence": conf, "conf_no_lengths": conf_no_lengths, "artist_sim": round(a_sim, 3), "title_sim": round(t_sim, 3), "lacks": lacks,
+        "confidence": conf, "conf_no_lengths": conf_no_lengths, "artist_sim": round(a_sim, 3),
+        "artist_unknown": artist_unknown, "title_sim": round(t_sim, 3), "lacks": lacks,
         "tracks_ok": tracks_ok, "aligned": aligned, "dur_frac": dur_frac, "dur_cov": round(dur_cov, 2),
         "toc_lengths": toc_lengths(album, cand, tracks_ok),
         "lengths_missing": lengths_missing, "avail": avail,
@@ -6613,6 +6632,10 @@ def classify(scored, cfg):
         best["notes"] = best["notes"] + [f"artist differs from the folder's; {proof} proves the album, "
                                          f"so it is credited as the database does "
                                          f"({best['cand'].get('artist')})"]
+    elif best["artist_sim"] < cfg["auto_min_artist"] and artist_unknown_fits(best, cfg):
+        best["notes"] = best["notes"] + [f"no artist known (your files name none): the title, the track count and "
+                                         f"every length decide, credited as the database does "
+                                         f"({best['cand'].get('artist')}) (ARU-1)"]
     elif best["artist_sim"] < cfg["auto_min_artist"]:
         why.append(f"artist similarity {best['artist_sim']:.2f} < {cfg['auto_min_artist']}"
                    + (f" (credit lacks {', '.join(best['lacks'])}; tagging from it would drop them)"

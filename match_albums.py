@@ -2407,10 +2407,24 @@ def with_reading(album, reading):
     READING is empty."""
     if not reading:
         return album
-    out = dict(album, artist=reading["artist"], title=reading["title"], read_from_folder=reading["folder"])
+    out = dict(album, artist=reading["artist"], title=reading["title"], read_from_folder=reading["folder"],
+               artist_unknown=False)
     if not out.get("year") and reading.get("year"):
         out["year"] = reading["year"]
     return out
+
+
+# ARU-1: the names of generic containers, never an artist's ("Downloads", "New folder (2)")
+_GENERIC_CONTAINER = re.compile(
+    r"(?i)\s*(?:my\s+)?(?:new\s+folder|untitled\s+folder|folder|downloads?|music|musik|musique|stuff|misc|"
+    r"incoming|unsorted|temp|tmp|desktop|audio|media|mp3s?|flac|albums?|songs|torrents?|rips?)"
+    r"(?:\s*\(\d+\)|\s+\d+)?\s*")
+
+
+def generic_container(name) -> bool:
+    """ARU-1: NAME is a generic container's ("Downloads", "New folder (2)", "Stuff"), not an
+    artist's: an album of no artist tag in it has no artist known."""
+    return bool(_GENERIC_CONTAINER.fullmatch(str(name or "")))
 
 
 _FLAT_CACHE = {}
@@ -2778,6 +2792,11 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
         # REP-1: the album title the files hold now, when it was read as before TagMender ("")
         "title_written": title_written[0][0] if title_written else "",
         "artist": set_artist(infos, album_folder) or top("artist") or artist_folder, "title": title,
+        # ARU-1: no artist in the files, and the folder they are taken from a generic container's
+        # name ("Downloads", "Stuff"): the artist is unknown, not different - when the files carry
+        # their album's title (a title read off the folder name is no second witness: FLD-2's)
+        "artist_unknown": bool(not (set_artist(infos, album_folder) or top("artist")) and top("album")
+                               and generic_container(artist_folder)),
         # QRY-5: the title the folder name gives, when it is not the album tag's (searched too)
         "folder_title": _folder_title_of(album_folder, title, set_artist(infos, album_folder) or top("artist") or artist_folder),
         # VAR-1: the files' own track artists, in order, when the album artist is "Various" - or

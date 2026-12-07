@@ -29,7 +29,12 @@ closest release) and listed afterwards - never a stop.
 3. **Either way, every credit** of the release and its recordings: producer, mixer, engineers,
    performers with instruments, composer, lyricist, arranger, conductor, orchestra, labels,
    ISRCs, work data - from MusicBrainz relationships and Discogs credits, merged.
-4. **On a clash, the closest wins** and the tagging moves forward; the evidence and the
+4. **Pressing fields are written only when proven** (barcode, catalogue number, label, country,
+   date of that pressing - the owner's 12-02/12-04 rule; the copy's own scanned barcode is always
+   written). Otherwise the base is the original release in the copy's format, every album-wide tag
+   and credit pooled from the album's releases, the original date. This is how "rely on the
+   original release and every aspect of it" (12-06) is read.
+4b. **On a clash, the closest wins** and the tagging moves forward; the evidence and the
    runner-up are written to the album's TagMender notes tag, so a later run can revisit it.
 5. **Holds exist only for filing**: an album whose set is not proven whole is tagged where it
    is (never moved apart), not held. Nothing waits for a click to be tagged.
@@ -92,6 +97,31 @@ Adopted:
    release a day); edited existing tests are diffed by a reviewer; nothing sets
    TAGMENDER_WATCH_MAY_MOVE outside tests.
 Deferred: full core extraction, CoverUp, AcoustID as a selector, per-disc watcher moves.
+Correction to 1d item 1 (2026-12-06, requirements trace): the *closest* choice picks the release
+and original for album-wide tags; a guessed pressing's own fields are not written (1b item 4).
+
+## 1e. Requirements trace (2026-12-06)
+All 120 owner requirements, extracted from every session with quotes and dates, are kept privately
+(~/.local/share/tagmender/benchmark/requirements.md). Each is mapped to this design. Status by group:
+
+| Group | Covered by | Status | Gaps closed by |
+|---|---|---|---|
+| A. Goals (no intervention, 99.99 %, any music, class fixes, self-improving) | 1a-1d, 3.8, 3.8b, 3.9 | measured: right album 86-88 % on perturbed generated music, 0 wrong moves/joins | IDX verification, local credits/titles, vinyl, replay of past interventions |
+| B. Identification and pressing (scans first, barcode is the release, proof rules, unproven -> original pooled, closest on clash, media rules, LEN-4, web last) | 1b, 3.1-3.3, 3.7c | built in today's rules; content identity added | confidence tier in tags; web evidence parsers; OCR precompute |
+| C. Data and credits (every credit, genres+styles, media, dates, vinyl brackets, edition suffixes, compilations, album artist rules, classical) | 3.2 (policy tables), CRD-5 | credits built and shared; naming rules exist in TagMender | one shared policy table (album artist, edition, media) for both products |
+| D. Box sets (one folder, Disc NN, whole folder view, learn from databases, partial sets completed over time, SACD layers) | 3.2, 3.5, 3.6b | built: SET-0/SET-1/IDX-1, partial boxes, 0 wrong moves | slices of bigger releases; Discogs-only boxes (Discogs dump) |
+| E. Databases (Discogs preferred = Discogs first, MB fills; never standalone recordings; outage: retry and move on) | 3.3b, 3.4 | preferred modes built; outage holds still exist | busy -> tag from what is known, look again later, no hold (no-holds sweep) |
+| F. Filing (profile target, holds only for moves, move all files, never split, undo, owner's naming scripts, originals untouched) | 3.5, 3.6 | built | - |
+| G. Watcher (timer, recursive, completes what it can, retries) | 3.6 | tags in place; filing paused (WAT-0) | **safe one-unit filing of a dropped folder** restores the inbox -> library flow without split risk |
+| H. Speed and stability (responsive Picard, no hidden long work, measured concurrency) | 3.7, 3.7b | cache/OCR gate built; stage timings planned | local data, two queues, live measurement |
+| I. UI/UX | 3.6, fewer states | existing app features kept | fewer row states once holds are gone |
+| J. Alignment (same decisions in both, parity on every fix) | 3 (core), alignment gate | credits shared | one decide for both (strangler), alignment test on the replay set |
+| K. Process (independent review, measured, versions/tags, Fable advisor, ownership) | 1d item 8 | followed | - |
+| L. Privacy and safety | (constraints) | followed | - |
+
+Open conflicts resolved: pressing fields only when proven (above); the vinyl bracket in the Album
+tag (the later rule) wins over "comment only"; the plugin keeps no tag-from-names option while
+TagMender keeps its own; concurrency only after live measurement.
 
 ## 2. What was wrong with the old shape (and with today's first fixes)
 1. Decisions come out of the **order of ~380 rules** (if/elif chains). A new failure got a new

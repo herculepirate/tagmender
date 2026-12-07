@@ -97,5 +97,41 @@ class TRK13_Engine(te.Base):
         self.assertEqual([t.get("tracknumber", [""])[0] for t in p.targets], [str(k) for k in range(1, 11)])
 
 
+class ARU1_FolderArtistOf(unittest.TestCase):
+    def test_ARU1_the_head_of_an_artist_album_folder_name(self):
+        self.assertEqual(ma.folder_artist_of("Elena Costa - Red Shoes", "Red Shoes"), "Elena Costa")
+        self.assertEqual(ma.folder_artist_of("Band Q - Red Shoes (2007)", "Red Shoes"), "Band Q")
+        self.assertEqual(ma.folder_artist_of("Band Q - 2007 - Red Shoes", "Red Shoes"), "Band Q")
+
+    def test_ARU1_no_artist_in_a_title_folder_name(self):
+        for name in ("Red Shoes", "2007 - Red Shoes", "[2007] Red Shoes", "Red Shoes - Disc 1", "CD1 - Red Shoes",
+                     "New folder - Red Shoes", ""):
+            self.assertEqual(ma.folder_artist_of(name, "Red Shoes"), "", name)
+
+
+class ARU1_FolderNamesTheArtist(te.Base):
+    def go(self, parent, folder, credit="Band P"):
+        d = self.album(parent, "Red Shoes", n=4, folder=folder, albumartist="")
+        other = te.mb_release("mb-p", credit, "Red Shoes", lens=[10000, 20000, 30000, 40000])
+        eng = self.engine(te.FakeHttp(mb=[other]))
+        album = eng.albums_in(d)[0]
+        return album, eng.identify(album)
+
+    def test_ARU1_another_artists_release_not_written_for_an_artist_folder_name(self):
+        for parent, folder in (("Music", "Elena Costa - Red Shoes"), ("Downloads", "Band Q - Red Shoes (2007)")):
+            _a, p = self.go(parent, folder)
+            self.assertNotEqual(p.status, "identified", (folder, p.why))
+            self.assertFalse({t.get("albumartist", [""])[0] for t in p.targets} & {"Band P"}, folder)
+
+    def test_ARU1_the_artist_the_folder_names_identifies(self):
+        _a, p = self.go("Music", "Elena Costa - Red Shoes", credit="Elena Costa")
+        self.assertEqual(p.status, "identified", p.why)
+
+    def test_ARU1_a_folder_named_as_the_title_alone_is_still_generic(self):
+        # ("Downloads/2007 - Red Shoes": a year and the title, no artist)
+        _a, p = self.go("Downloads", "2007 - Red Shoes")
+        self.assertEqual(p.status, "identified", p.why)
+
+
 if __name__ == "__main__":
     unittest.main()

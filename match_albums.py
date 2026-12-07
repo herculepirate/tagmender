@@ -2457,6 +2457,23 @@ def generic_container(name) -> bool:
     return bool(_GENERIC_CONTAINER.fullmatch(str(name or "")))
 
 
+def folder_artist_of(album_folder, title) -> str:
+    """ARU-1: the artist the album folder's own name gives ("Elena Costa - Red Shoes",
+    "Band Q - Red Shoes (2007)" -> its head), "" when it gives none: one part once its years are
+    removed ("2007 - Red Shoes"), or a head that is the title ("Red Shoes - Disc 1") or names a
+    disc or a generic container. (The split _folder_title_of reads.)"""
+    name = re.sub(r"[\(\[\{]\s*(?:19|20)\d\d\s*[\)\]\}]", " ", str(album_folder or ""))
+    parts = [x.strip() for x in re.split(r"\s+[-\u2013]\s+", name) if x.strip()]
+    parts = [x for x in parts if not re.fullmatch(r"(?:19|20)\d\d", x)]
+    if len(parts) < 2:
+        return ""
+    head = parts[0]
+    if (not re.search(r"[^\W\d_]", head) or mc.title_sim(head, title or "") >= 0.85 or generic_container(head)
+            or re.fullmatch(r"(?i)(?:cd|disc|disk|dvd|side)\s*\w{0,3}", head)):
+        return ""
+    return head
+
+
 _FLAT_CACHE = {}
 
 
@@ -2807,6 +2824,12 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
     by_tagger = bool(id_files) and not blind and (foreign_ids or not tagmender_wrote(id_files))
     tag_mb_links, tag_discogs_links, tag_urls = source_links([i for _p, i in infos])
     tag_release_mb, tag_release_discogs = tag_release_ids([i for _p, i in infos])
+    tag_artist = set_artist(infos, album_folder) or top("artist")
+    # ARU-1: no artist tag, the files' album title, in a generic container: the artist the album
+    # folder's name gives is the album's artist, compared ("Music/Elena Costa - Red Shoes") - untagged
+    # files' folder name stays FLD-2's reading (capped: the folder name its only witness)
+    named_artist = (folder_artist_of(album_folder, title)
+                    if not tag_artist and top("album") and generic_container(artist_folder) else "")
     return {
         "tags_by_tagger": by_tagger,
         # TAG-1 / REP-1: what decided the pressing when TagMender's job chose the release your
@@ -2821,14 +2844,15 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
             before_by_tagger.get(k) for k, v in before.items() if v)),
         # REP-1: the album title the files hold now, when it was read as before TagMender ("")
         "title_written": title_written[0][0] if title_written else "",
-        "artist": set_artist(infos, album_folder) or top("artist") or artist_folder, "title": title,
+        "artist": tag_artist or named_artist or artist_folder, "title": title,
         # ARU-1: no artist in the files, and the folder they are taken from a generic container's
         # name ("Downloads", "Stuff"): the artist is unknown, not different - when the files carry
-        # their album's title (a title read off the folder name is no second witness: FLD-2's)
-        "artist_unknown": bool(not (set_artist(infos, album_folder) or top("artist")) and top("album")
+        # their album's title (a title read off the folder name is no second witness: FLD-2's) -
+        # and the album folder's own name names none ("Music/Elena Costa - Red Shoes": hers, compared)
+        "artist_unknown": bool(not tag_artist and not named_artist and top("album")
                                and generic_container(artist_folder)),
         # QRY-5: the title the folder name gives, when it is not the album tag's (searched too)
-        "folder_title": _folder_title_of(album_folder, title, set_artist(infos, album_folder) or top("artist") or artist_folder),
+        "folder_title": _folder_title_of(album_folder, title, tag_artist or named_artist or artist_folder),
         # VAR-1: the files' own track artists, in order, when the album artist is "Various" - or
         # VAR-2: when they are other artists than the album artist (a tribute or compilation tagged
         # with the artist it honours: "All The Aces - Greek Motörbastards - A Tribute To Motörhead",

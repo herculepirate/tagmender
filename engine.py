@@ -1498,9 +1498,12 @@ def _present_discs_agree(gid, discs, mapping, aligned=None, named=()) -> bool:
         ref, how = media.get(int(mapping[i])), (aligned or {}).get(i) or {}
         if not ref or "missing" in how:
             return False
-        if i in named:
-            continue
         q = [int(x or 0) for x in lengths]
+        if i in named:
+            # (F4, R1: a disc placed by its folder's name compared again, track by track)
+            if not _named_disc_agrees(q, ref):
+                return False
+            continue
         if "extra" in how and 0 <= int(how["extra"]) < len(q):
             del q[int(how["extra"])]
         ok, compared, _total, _worst = release_index._compare(q, ref, release_index.DEFAULT_TOL_MS)
@@ -1526,13 +1529,38 @@ def _name_disc_no(d) -> int | None:
     return int(sib[1]) if sib else None
 
 
+def _named_disc_agrees(mine, ref) -> bool:
+    """F4 (R1, wave C review): a disc placed by its folder's name agrees with the release's medium
+    track by track - as many tracks, enough of them listed with a length (a medium listing none is
+    never placed: its track count says nothing), every track within the index's own per-track
+    tolerance, only the disc's first and last track (a record side's run-in and run-out) allowed
+    VINYL_EDGE_S longer, and the running time within NAMED_DISC_TOTAL. Never the running time alone:
+    another recording of as many tracks, its lengths permuted, has the same total."""
+    import release_index
+    if not ref or len(ref) != len(mine):
+        return False
+    known = [(k, q, r) for k, (q, r) in enumerate(zip(mine, ref)) if q > 0 and r > 0]
+    if not release_index._known_enough(len(known), len(mine)):
+        return False
+    last = len(mine) - 1
+    for k, q, r in known:
+        tol = release_index._track_tol(release_index.DEFAULT_TOL_MS, r, len(mine))
+        if abs(q - r) <= tol:
+            continue
+        if k in (0, last) and -tol <= q - r <= VINYL_EDGE_S * 1000 + tol:
+            continue
+        return False
+    return abs(sum(q for _k, q, _r in known) - sum(r for _k, _q, r in known)) <= \
+        NAMED_DISC_TOTAL * sum(r for _k, _q, r in known)
+
+
 def _placed_by_name(conn, h, dirs, lengths, owner, least=1):
     """SET-1 / IDX-1 (F4, 2026-12-07): hit H (releases_any_order's) with a disc the index did not
     match only for its lengths' tolerance (a vinyl rip's run-in, drift) counted as present: a disc
     folder (DIRS[i]) of an album (OWNER[i]) whose other discs - LEAST at least - each matched the
     release's disc its folder's name numbers, its own name numbering a disc of the release no disc
-    filled, with as many tracks as that disc and its running time within NAMED_DISC_TOTAL of it (of
-    the tracks whose length the index lists; none listed: the track count only). One
+    filled, agreeing with that disc track by track (_named_disc_agrees: the index's per-track
+    tolerance, a record side's edges a run-in longer; a medium listing no lengths never). One
     such disc an album at most. A new hit ("named": those discs' indexes - never "aligned": the other
     discs, matched track for track, say which release), else H."""
     unmatched = [i for i in range(len(dirs)) if i not in h["mapping"]]
@@ -1553,10 +1581,7 @@ def _placed_by_name(conn, h, dirs, lengths, owner, least=1):
                 any(_name_disc_no(dirs[j]) != int(h["mapping"][j]) for j in mates):
             continue
         ref, mine = media.get(n) or [], [int(x or 0) for x in lengths[i]]
-        known = [(q, r) for q, r in zip(mine, ref) if q > 0 and r > 0]
-        # (a disc the index lists no length of: its track count only - the lengths are neutral)
-        if len(ref) != len(mine) or (known and abs(sum(q for q, _r in known) - sum(r for _q, r in known))
-                                     > NAMED_DISC_TOTAL * sum(r for _q, r in known)):
+        if not _named_disc_agrees(mine, ref):
             continue
         placed[i] = gi
         free.discard(n)
@@ -1568,13 +1593,19 @@ def _placed_by_name(conn, h, dirs, lengths, owner, least=1):
                 named=sorted(placed))
 
 
+def _few_missing(n, missing) -> bool:
+    """F1 (R2, wave C review; decision 23): a box with a few discs missing - up to a fifth of its N
+    discs, N five at least (one of 3 or 4 missing is a third or a quarter: a partial box)."""
+    return n >= INDEX_SET_MISSING and 0 < len(missing) <= n // INDEX_SET_MISSING
+
+
 def _set_present_agree(info) -> bool:
     """SET-1 (F1): _present_discs_agree for a set's Group.index_set INFO (its "present" discs) - only
     for a box with a few discs missing (N // 5, one at least, of N >= 3): a partial box (discs 1 and 2
     of 5) is confirmed by every length agreeing only (gate review, c0344: two albums of an artist's
     folder taken for a "Greatest Hits" box's first two discs)."""
     present, n = info.get("present") or (), int(info.get("audio") or 0)
-    if not (n >= 3 and len(info.get("missing") or ()) <= max(1, n // INDEX_SET_MISSING)):
+    if not _few_missing(n, info.get("missing") or ()):
         return False
     return bool(present) and _present_discs_agree(
         info.get("gid"), [ls for ls, _p, _a in present], {i: p for i, (_ls, p, _a) in enumerate(present)},
@@ -3815,7 +3846,9 @@ class Engine:
             self.log.info("%s: its lengths are '%s' (%s), %d tracks only and nothing of its names agreeing: "
                           "not taken (IDX-1)", g.folder, h.get("title"), gid, sum(map(len, lengths)))
             return None
-        if aligned and gid not in named and not self._names_agree(g, h):
+        # (F4, R1: a disc placed by its folder's name is no exact hit either - its lengths did not
+        # match: decision 17's names check, as an aligned one)
+        if (aligned or h.get("named")) and gid not in named and not self._names_agree(g, h):
             # (IDX-1, decision 17: a track missing or a file too many - no length tolerance tells a
             # rip of the release from another performance of its tracklist: the files' or folder's
             # names agreeing, or the files carrying its release ID, on every path - _forced, album
@@ -3853,9 +3886,12 @@ class Engine:
         # (discs of the release missing: every disc there agrees with its medium within the index's own
         # tolerance - F1, 2026-12-07: _present_discs_agree, not the matcher's few seconds)
         hg = next((x for x in hyps if x["gid"] == gid), h)
+        # (R2: only a box with a few discs missing - a fifth at most, decision 23; a partial box needs
+        # every length agreeing)
         if got.status != "identified" or (h["missing"] and not getattr(got, "all_lengths", False) and
-                                          not _present_discs_agree(gid, lengths, hg["mapping"], hg.get("aligned"),
-                                                                   set(hg.get("named") or ()))) or \
+                                          not (_few_missing(n, h["missing"]) and
+                                               _present_discs_agree(gid, lengths, hg["mapping"], hg.get("aligned"),
+                                                                    set(hg.get("named") or ())))) or \
                 {str(f) for f in got.files} != {str(f) for f in files}:
             self.log.info("%s: '%s' (%s), found by its discs' lengths, not confirmed: %s", g.folder,
                           h.get("title"), gid, got.reason or "its track lengths do not all agree")

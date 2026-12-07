@@ -95,13 +95,15 @@ class SET1PartialBoxStaysStrict(F1Base):
 
 
 class IDX1PresentDiscsAgree(F1Base):
-    THREE = BOX[:3]
+    # (wave D, R2: a box with a few discs missing is a fifth at most of five discs or more - decision
+    # 23; one of three missing is a partial box, every length agreeing: tests/test_v0969_box_review_fixes)
+    THREE = BOX
 
     def plan(self, shift, tracks=(2,)):
-        """'Band J - Trio': discs 1 and 2 of a three-disc release (disc 3 missing), each in its disc folder,
+        """'Band J - Trio': discs 1 to 4 of a five-disc release (disc 5 missing), each in its disc folder,
         tagged with the album; disc 2's TRACKS SHIFT s off."""
         top = self.lib / "Stuff" / f"{ARTIST} - Trio"
-        for k in range(2):
+        for k in range(4):
             self.box_disc(top, f"Disc {k + 1}", k, shift if k == 1 else 0.0, tracks, album="Trio",
                           discnumber=str(k + 1))
         (gid,) = self.build([("Trio", self.THREE)])
@@ -113,7 +115,7 @@ class IDX1PresentDiscsAgree(F1Base):
         self.assertEqual(len(props), 1, [(p.source_dir, p.status, p.release_id, p.reason) for p in props])
         p = props[0]
         self.assertEqual((p.status, p.release_id), ("identified", gid), (p.reason, p.why))
-        self.assertEqual(len(p.files), 8)
+        self.assertEqual(len(p.files), 16)
 
     def test_IDX1_a_disc_beyond_the_index_tolerance_is_not_identified(self):
         _top, gid, props = self.plan(7.0, (1, 2))
@@ -234,7 +236,9 @@ class SET1DiscPlacedByName(F1Base):
         self.box_disc(top, "Alpha", 0)
         for k, (part, name) in enumerate([("Beta", "Disc 2"), ("Beta", "Disc 3"), ("Gamma", name4),
                                           ("Gamma", "Disc 5")], 1):
-            self.box_disc(top / part, name, k, 7.0 if k == 3 else 0.0, (1, 2), album=part)
+            # (wave D, R1: a record's run-in and run-out are on the disc's edge tracks - an inner track
+            # off is another recording: tests/test_v0969_box_review_fixes)
+            self.box_disc(top / part, name, k, 7.0 if k == 3 else 0.0, (0, 3), album=part)
         (gid,) = self.build([("Gathered", BOX)])
         eng = self.engine(t10.DiscHttp(mb=[box_release(gid, "Gathered")]))
         return gid, eng.proposals(self.lib)
@@ -258,8 +262,10 @@ class IDX1DiscPlacedByName(F1Base):
     def plan(self, name4="Disc 4"):
         top = self.lib / "Stuff" / "1988 - Gathered"
         for k in range(4):
-            self.box_disc(top, name4 if k == 3 else f"Disc {k + 1}", k, 7.0 if k == 3 else 0.0, (1, 2),
-                          album="Gathered", artist="Somebody", albumartist="Somebody")
+            # (wave D, R1: a disc placed by its name is no exact hit - decision 17's names must agree,
+            # the album and the release's artist, FakeDump's Miles Davis)
+            self.box_disc(top, name4 if k == 3 else f"Disc {k + 1}", k, 7.0 if k == 3 else 0.0, (0, 3),
+                          album="Gathered", artist="Miles Davis", albumartist="Miles Davis")
         (gid,) = self.build([("Gathered", BOX[:4])])
         eng = self.engine(t10.DiscHttp(mb=[box_release(gid, "Gathered", BOX[:4])]))
         return gid, eng.proposals(self.lib)

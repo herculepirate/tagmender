@@ -10,7 +10,8 @@ A case's hidden releases (not_in_db, pressing_missing, discogs_only) are hidden 
 from the engine's release index alike (index_http.install_hiding; the index is never written).
 A numeric_titles case's releases are served with track titles starting with a number, as its
 files carry them (IndexHttp.numeric_gids). The NEG_KINDS frankenstein, same_title_other_artist and
-other_performance are unknown units (below).
+other_performance are unknown units (below), and so is a soundboard (gen 7: a live show no
+database lists).
 
 Scores per unit (an album that must be one), against its case.json:
 
@@ -37,13 +38,17 @@ Scores per unit (an album that must be one), against its case.json:
 
 Results go to <work>/results-<run>.w<k>.jsonl as each case ends: a run stopped is resumed by
 running it again (--fresh starts over); --workers K runs K processes, each with its own engine
-and index connections (read-only). The summary is by perturbation, by kind and overall.
+and index connections (read-only). The summary is by perturbation, by kind and overall; a run of
+--focus boxes (gen 7) by box shape too (large, partial, original_albums, discogs_only, disc_alone,
+two_boxes).
 
     python3 tools/run_gen_benchmark.py --synthetic --n 10 --seed 1
     python3 tools/run_gen_benchmark.py --index ~/.local/share/tagmender/release_index.sqlite --n 1000 --seed 11 \
         --perturb mix --workers 6
     python3 tools/run_gen_benchmark.py --cases DIR            # cases generated before (copied, then scored)
     python3 tools/run_gen_benchmark.py --n 1000 --seed 11 --perturb mix --workers 12 --real
+    python3 tools/run_gen_benchmark.py --focus boxes --n 500 --seed 11 --workers 12 --real
+    python3 tools/run_gen_benchmark.py --perturb soundboard --n 100 --seed 11 --workers 12 --real
 
 --real (generator version 6, decision 20): the same releases and layouts, with the real track
 titles, track artists, dates and recording lengths of the local MusicBrainz data file
@@ -504,16 +509,21 @@ def summarize(results) -> dict:
          "seconds_total": round(sum(r["seconds"] for r in ok), 1),
          "seconds_max": max((r["seconds"] for r in ok), default=0)}
     overall = _bucket()
-    by_p, by_kind = {}, {}
+    by_p, by_kind, by_shape = {}, {}, {}
     for r in ok:
         _add(overall, r)
         for p in (r.get("perturbations") or ["none"]):
             _add(by_p.setdefault(p, _bucket()), r)
-        key = r["kind"] if r["kind"] != "set" else f"set:{(r.get('layout') or {}).get('stratum')}"
+        lay = r.get("layout") or {}
+        key = r["kind"] if r["kind"] not in ("set", "box") else f"{r['kind']}:{lay.get('stratum')}"
         _add(by_kind.setdefault(key, _bucket()), r)
+        if lay.get("box_shape"):                          # (gen 7, --focus boxes)
+            _add(by_shape.setdefault(lay["box_shape"], _bucket()), r)
     s["overall"] = _rates(overall)
     s["by_perturbation"] = {k: _rates(v) for k, v in sorted(by_p.items())}
     s["by_kind"] = {k: _rates(v) for k, v in sorted(by_kind.items())}
+    if by_shape:
+        s["by_shape"] = {k: _rates(v) for k, v in sorted(by_shape.items())}
     outcomes = {}
     for r in ok:
         for u in r["units"]:
@@ -523,14 +533,22 @@ def summarize(results) -> dict:
 
 
 def table(s) -> str:
-    """The summary as a text table: by perturbation, then overall."""
+    """The summary as a text table: by perturbation, then overall (a --focus boxes run: then by
+    box shape, and overall again)."""
+    out = _table(s, "perturbation", s["by_perturbation"])
+    if s.get("by_shape"):
+        out += "\n\n" + _table(s, "box shape", s["by_shape"])
+    return out
+
+
+def _table(s, title, rows_of) -> str:
     cols = [("cases", "cases"), ("units", "units"), ("right_album_pct", "album%"), ("album_or_tie_pct", "+tie%"),
             ("right_pressing_pct", "press%"), ("pressing_tie_pct", "ptie%"), ("album_level_pct", "alvl%"),
             ("unknown_ok_pct", "unk_ok%"), ("false_id", "falseid"), ("held", "held"), ("in_place", "inplace"),
             ("wrong_joins", "wjoin"), ("wrong_moves", "wmove"), ("idempotent_pct", "idem%"),
             ("discs_ok_pct", "disc%"), ("unreachable", "unrch"), ("sec_per_case", "s/case")]
-    rows = [("perturbation",) + tuple(h for _k, h in cols)]
-    for name, b in list(s["by_perturbation"].items()) + [("OVERALL", s["overall"])]:
+    rows = [(title,) + tuple(h for _k, h in cols)]
+    for name, b in list(rows_of.items()) + [("OVERALL", s["overall"])]:
         rows.append((name,) + tuple("-" if b.get(k) is None else str(b.get(k)) for k, _h in cols))
     w = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     return "\n".join("  ".join(c.rjust(w[i]) if i else c.ljust(w[i]) for i, c in enumerate(r)) for r in rows)
@@ -591,7 +609,7 @@ def worker(cfg, wk):
         todo = [c for k, c in enumerate(todo) if k % cfg["workers"] == wk]
     else:
         gen = gb.Gen(cfg["index"], cfg["n"], seed=cfg["seed"], perturb=cfg["perturb"], work_dir=work / "cache",
-                     progress=(print if wk == 0 else None), real=cfg.get("mb_data"))
+                     progress=(print if wk == 0 else None), real=cfg.get("mb_data"), focus=cfg.get("focus"))
         todo = [i for i in range(cfg["n"]) if i % cfg["workers"] == wk]
     t0, n_run = time.time(), 0
     for item in todo:
@@ -667,7 +685,9 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--perturb", default="none",
                     help=f"none, mix, or perturbations joined by ',' "
-                         f"({', '.join(gb.PERTURBATIONS + gb.NEW_PERTURBATIONS + gb.NEG_KINDS)})")
+                         f"({', '.join(gb.PERTURBATIONS + gb.NEW_PERTURBATIONS + gb.NEG_KINDS + (gb.SOUNDBOARD,))})")
+    ap.add_argument("--focus", choices=gb.FOCI,
+                    help="boxes: every case a box of one of the generator's BOX_SHAPES, scored per shape (gen 7)")
     ap.add_argument("--workers", type=int, default=1, help="worker processes (each its own engine)")
     ap.add_argument("--no-idem", action="store_true", help="do not write the tags and plan again")
     ap.add_argument("--fresh", action="store_true", help="start over: forget this run's earlier results")
@@ -702,6 +722,8 @@ def main(argv=None):
             index = str(Path(a.index).expanduser() if a.index else Path("~/.local/share/tagmender/release_index.sqlite").expanduser())
         cases_dir = None
         run = f"s{a.seed}-n{a.n}-{re.sub(r'[^a-z0-9_]+', '+', a.perturb)}"
+        if a.focus:
+            run += f"-{a.focus}"
         if a.real:
             run += "-real"
     if ri.open_index(index) is None:
@@ -719,7 +741,7 @@ def main(argv=None):
     plain = ih.build_sidecar(index, work / "cache", progress=print)
     sidecar = ih.build_sidecar(index, work / "cache", progress=print, mb_data=mb_data) if mb_data else plain
     cfg = {"work": str(work), "index": index, "sidecar": str(sidecar), "sidecar_plain": str(plain), "run": run,
-           "n": a.n, "seed": a.seed, "mb_data": mb_data,
+           "n": a.n, "seed": a.seed, "mb_data": mb_data, "focus": a.focus,
            "perturb": a.perturb, "workers": max(1, a.workers), "idem": not a.no_idem, "keep": a.keep,
            "only": a.only, "cases": str(cases_dir) if cases_dir else None}
     if cfg["workers"] == 1:
@@ -749,6 +771,7 @@ def main(argv=None):
         for k, v in w.get("unknown_requests", {}).items():
             unknown[k] = unknown.get(k, 0) + v
     summary.update({"index": index, "seed": a.seed, "n": len(results), "perturb": a.perturb, "run": run,
+                    "focus": a.focus,
                     "real": mb_data, "gen_version": gb.GEN_VERSION,
                     "workers": cfg["workers"], "wall_seconds": round(wall, 1),
                     "wall_per_1000": round(1000 * wall / max(1, len(results)), 1),
@@ -758,7 +781,8 @@ def main(argv=None):
                     "unknown_requests": dict(sorted(unknown.items(), key=lambda x: -x[1])[:20])})
     out = work / f"report-{time.strftime('%Y%m%d-%H%M%S')}-{run}.json"
     out.write_text(json.dumps({"summary": summary, "results": results}, indent=1, ensure_ascii=False), encoding="utf-8")
-    print(json.dumps({k: v for k, v in summary.items() if k not in ("by_kind", "by_perturbation", "overall")}, indent=1))
+    print(json.dumps({k: v for k, v in summary.items() if k not in ("by_kind", "by_perturbation", "by_shape", "overall")},
+                     indent=1))
     print(table(summary))
     print(f"report: {out}")
     if not a.keep:

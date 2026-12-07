@@ -31,6 +31,18 @@ a track the index has no length for takes its recording's length - random only w
 known; a unit whose every length is random is "unreachable" (scored apart). Without --real the
 files are as version 5 wrote them.
 
+Generator 7 (2026-12-07, the owner: "work on your weak points, which is basically box sets. Try a
+few soundboards as well"): --focus boxes generates ONLY multi-disc boxes, by BOX_SHAPES - large
+boxes (10-50 discs), partial boxes (some discs of one), the discs of a box named and tagged after
+their original albums ("YYYY - Original Album" in the box's folder: the box is the answer), a box
+only Discogs has, one disc of a box alone in a neutral folder, two boxes of one artist side by
+side - each case's shape in its layout ("box_shape", scored per shape). And the NEG kind
+"soundboard": a live show of a real artist no database lists (real titles of its releases in a
+show's order, every length its own, crowd and banter tracks, "YYYY-MM-DD Venue" tags and folders)
+- scored as unknown; some beside an official live album of the same titles kept in the index.
+--perturb soundboard: every case one; in --perturb mix a few (SOUNDBOARD_SHARE). Without --focus
+every case is as version 6 wrote it, but for the mix's soundboards.
+
 Ground truth per case in ``<case>/case.json`` (see ``make_case``); the run is scored by
 tools/run_gen_benchmark.py.
 
@@ -38,6 +50,8 @@ tools/run_gen_benchmark.py.
     python3 tools/gen_benchmark.py --synthetic --n 20 --out DIR      # a FakeDump index
     python3 tools/gen_benchmark.py --index PATH --n 100 --seed 11 --perturb mix --out DIR
     python3 tools/gen_benchmark.py --index PATH --n 100 --seed 11 --perturb mix --real --out DIR
+    python3 tools/gen_benchmark.py --index PATH --n 500 --seed 11 --focus boxes --real --out DIR
+    python3 tools/gen_benchmark.py --index PATH --n 100 --seed 11 --perturb soundboard --real --out DIR
 """
 from __future__ import annotations
 
@@ -64,7 +78,8 @@ for p in (ROOT, ROOT / "tools"):
 import release_index as ri  # noqa: E402
 import index_http as ih  # noqa: E402
 
-GEN_VERSION = 6                    # (5: same_title_other_artist holds other releases' lengths; 3: the review kinds - lying_identity, bonus_edition, inbox_unrelated, loose tracks;
+GEN_VERSION = 7                    # (7: --focus boxes (BOX_SHAPES) and the soundboard NEG kind - every other case
+                                   # as version 6 wrote it; 5: same_title_other_artist holds other releases' lengths; 3: the review kinds - lying_identity, bonus_edition, inbox_unrelated, loose tracks;
                                    # 4: NEG_KINDS - frankenstein, same_title_other_artist, numeric_titles, other_performance;
                                    # 6: --real - real titles, track artists, dates and recording lengths from the local
                                    # MusicBrainz data; every case records its random lengths per unit ("random_lengths",
@@ -477,6 +492,38 @@ NEG_KINDS = ("frankenstein", "same_title_other_artist", "numeric_titles", "other
 NEG_SHARE = 0.06
 NEG_WEIGHTS = (3, 2, 2, 2)
 _NEUTRAL = ("New folder", "Stuff", "Downloads")
+# (gen 7) soundboard  a live show of a real artist that no database lists: 8-20 tracks, real titles of
+#                the artist's releases in a show's order (with --real the data file's), each length
+#                its own (+15-60 % on the studio one, or another value entirely, never within 5 s / 4 %
+#                of any version the index or its recordings know), 1-3 crowd / banter tracks of
+#                0.5-3 min, tagged with the artist and "YYYY-MM-DD Venue, City" / "Live at Venue
+#                YYYY", in "Artist - YYYY-MM-DD Venue (SBD)" / "Artist/YYYY-MM-DD City" / "...
+#                [Soundboard]" - scored as unknown (LIV-1: the owner's tags kept). Variant
+#                "official_live": the titles of an official live album of the artist the index
+#                holds (kept, the trap), the lengths fresh. A NEG kind of its own: --perturb
+#                soundboard, and in a "mix" the cases the NEG stream's draw puts at its top
+#                SOUNDBOARD_SHARE (never one NEG_KINDS takes - every other case stays as it was)
+SOUNDBOARD = "soundboard"
+SOUNDBOARD_SHARE = 0.02
+_BANTER = ("Intro", "Crowd", "Encore Break", "Banter", "Tuning")
+_VENUES = (("Fillmore West", "San Francisco"), ("Winterland", "San Francisco"), ("Hammersmith Odeon", "London"),
+           ("Paradiso", "Amsterdam"), ("Olympia", "Paris"), ("Budokan", "Tokyo"), ("Capitol Theatre", "Passaic"),
+           ("Palladium", "New York"), ("Rainbow Theatre", "London"), ("Musikhalle", "Hamburg"),
+           ("Spectrum", "Philadelphia"), ("Cow Palace", "Daly City"), ("Apollo", "Manchester"),
+           ("Vorst Nationaal", "Brussels"), ("Hallenstadion", "Zurich"), ("Roxy", "Los Angeles"))
+# (gen 7, --focus boxes) the shapes of a box-focused run and their weights:
+# large            a box of 10-50 discs, every disc there
+# partial          a box of 4-50 discs, 2..n-1 of them there (a run of discs, or any)
+# original_albums  every disc named "YYYY - Original Album" and tagged as that album (its title, year,
+#                  track numbers, no disc number) in the box's folder - at least half of them the
+#                  index's standalone albums of the same artist: expected the box
+# discogs_only     a box (3-50 discs) Discogs has, hidden as discogs_only hides
+# disc_alone       one disc of a box (3+ discs) alone in a neutral folder: that disc of the box, or a
+#                  release holding it (a slice, its standalone album), or album level - never a split
+# two_boxes        two boxes (2-50 discs, other release groups) of one artist side by side: each its own
+BOX_SHAPES = ("large", "partial", "original_albums", "discogs_only", "disc_alone", "two_boxes")
+BOX_WEIGHTS = (25, 20, 20, 10, 15, 10)
+FOCI = ("boxes",)
 
 
 def choose_perturbations(rng: random.Random, kind: str) -> list[str]:
@@ -779,17 +826,25 @@ def group_of(conn, gid) -> str | None:
     return row[0] if row else None
 
 
-def make_set_case(cw: CaseWriter, conn, info, rng, relaxed, stratum, side=None):
+def make_set_case(cw: CaseWriter, conn, info, rng, relaxed, stratum, side=None, opts=None):
     """A positive case: one release, its discs laid out one of the ways people do (and as
-    CW.perturb perturbs it)."""
+    CW.perturb perturbs it). OPTS (gen 7, --focus boxes; none: as before): "keep" - only these disc
+    positions there; "whole" - never a disc missing; "top" - the folder the discs go in."""
+    opts = opts or {}
     artist, title = info.get("artist") or "", info.get("title") or ""
     year = cw.year(info)
     media = _audio(info)
     n = len(media)
     layout = {"stratum": stratum, "discs": n, "format": _fmt_class(info), "known_lengths": _known(info),
               "relaxed": relaxed}
-    partial = n >= 3 and rng.random() < 0.15
-    if partial:
+    if "keep" in opts:                                    # (gen 7: some discs of a box)
+        keep = set(opts["keep"])
+        layout["missing_discs"] = [m["position"] for m in media if m["position"] not in keep]
+        media = [m for m in media if m["position"] in keep]
+        partial = True
+    else:
+        partial = n >= 3 and not opts.get("whole") and rng.random() < 0.15
+    if partial and "keep" not in opts:
         drop = rng.choice(media[1:]) if rng.random() < 0.7 else media[0]
         media = [m for m in media if m is not drop]
         layout["missing_disc"] = drop["position"]
@@ -799,7 +854,7 @@ def make_set_case(cw: CaseWriter, conn, info, rng, relaxed, stratum, side=None):
         shape = rng.choices(["flat", "disc_dirs", "per_disc", "albums_with_discs"],
                             weights=[1, 3, 3, 2 if n >= 4 else 0])[0]
     layout["shape"] = shape
-    neutral = rng.random() < 0.35
+    neutral = False if "top" in opts else rng.random() < 0.35
     layout["parent"] = "neutral" if neutral else "box"
     tags = rng.choice(["none", "album_only", "correct", "own_album"] if shape != "flat" and n > 1 else
                       ["none", "album_only", "correct"])
@@ -808,8 +863,11 @@ def make_set_case(cw: CaseWriter, conn, info, rng, relaxed, stratum, side=None):
     if ("bad_tags" in cw.perturb or "lying_identity" in cw.perturb) and tags == "none":  # (tags that lie need tags)
         tags = "album_only" if n > 1 else "correct"
     layout["tags"] = tags
-    pname = box_name(rng, info, n, year, neutral)
-    if pname == "__ARTIST__":
+    pname = None if "top" in opts else box_name(rng, info, n, year, neutral)
+    if pname is None:
+        top = opts["top"]
+        layout["parent_name"] = top.name
+    elif pname == "__ARTIST__":
         top = cw.lib / safe(artist)
         layout["parent_name"] = "artist"
     else:
@@ -932,8 +990,9 @@ def _standalone_unit(cw, conn, rng, info, folder, tags, year, accept=None):
                      "files": files, "keep_together": True, "must_join": True, "check_discs": False})
 
 
-def artist_releases(conn, side, artist, exclude_rg=(), limit=400) -> list[int]:
-    """Release ids credited exactly to ARTIST (from the search sidecar)."""
+def artist_releases(conn, side, artist, exclude_rg=(), limit=400, media=(1, 1)) -> list[int]:
+    """Release ids credited exactly to ARTIST (from the search sidecar), of MEDIA (lo, hi) audio
+    media (default single-disc ones)."""
     p = ih._fts_phrase("artist", artist)
     if not p:
         return []
@@ -943,7 +1002,8 @@ def artist_releases(conn, side, artist, exclude_rg=(), limit=400) -> list[int]:
     for i in ids:
         row = conn.execute("SELECT artist_credit_name, audio_medium_count, release_group_gid FROM release WHERE id=?",
                            (i,)).fetchone()
-        if row and row[0] == artist and row[1] == 1 and row[2] not in exclude_rg:
+        if row and row[0] == artist and row[1] is not None and media[0] <= row[1] <= media[1] \
+                and row[2] not in exclude_rg:
             out.append(i)
     return out
 
@@ -1290,6 +1350,355 @@ def make_other_performance_case(cw: CaseWriter, conn, side, sampler, rng):
             "release": {"gid": info["gid"], "title": title, "artist": info.get("artist"), "tracks": m["track_count"]}}
 
 
+# --------------------------------------------------------------------------
+# Gen 7: soundboards (a NEG kind) and box-focused cases (--focus boxes)
+# --------------------------------------------------------------------------
+
+def _stratum(n_discs: int) -> str:
+    return next((k for k, (lo, hi) in STRATA.items() if lo <= n_discs <= hi), "10-80")
+
+
+def _studio_titles(cw: CaseWriter, infos) -> dict:
+    """{casefolded title: [title, every length a version of it has (the index's track lengths and,
+    real mode, its recordings')]} of the tracks of INFOS (the stub's titles - real mode the data
+    file's)."""
+    out = {}
+    for inf in infos:
+        names = cw.tracks(inf)
+        for m in _audio(inf):
+            for i, ln in enumerate(m["lengths_ms"] or [0] * (m["track_count"] or 0), 1):
+                t, _a, rec = names.get((m["position"], i), ("", None, 0))
+                if not (t or "").strip():
+                    continue
+                e = out.setdefault(t.casefold(), [t, []])
+                e[1] += [x for x in (ln, rec) if x and x > 0]
+    return out
+
+
+def _live_length(rng, versions) -> int:
+    """A live length of a song whose known versions are VERSIONS (ms): +15-60 % on one of them, or
+    another value entirely - never within 5 s or 4 % of any of them."""
+    for _ in range(50):
+        if versions and rng.random() < 0.7:
+            ln = int(round(rng.choice(versions) * (1 + rng.uniform(0.15, 0.60))))
+        else:
+            ln = rng.randint(150_000, 720_000)
+        if all(abs(ln - v) > max(5000, 0.04 * v) for v in versions):
+            return ln
+    return max(versions or [0]) * 2 + rng.randint(10_000, 60_000)
+
+
+def _artist_others(conn, side, sampler, rng, info, most=5) -> list:
+    """Up to MOST other releases (1-3 discs, other release groups) credited exactly to INFO's artist."""
+    if side is None:
+        return []
+    ids = artist_releases(conn, side, info["artist"], exclude_rg={info.get("release_group_gid")}, media=(1, 3))
+    rng.shuffle(ids)
+    out, groups = [], {info.get("release_group_gid")}
+    for rid in ids[:12]:
+        o = ri.release_info(conn, rid)
+        if o and sampler.usable(o) and o.get("release_group_gid") not in groups:
+            out.append(o)
+            groups.add(o.get("release_group_gid"))
+        if len(out) >= most:
+            break
+    return out
+
+
+def make_soundboard_case(cw: CaseWriter, conn, side, sampler, rng):
+    """SOUNDBOARD (NEGATIVE, unknown): a live show of a real artist no database lists - see
+    SOUNDBOARD. 30 %: variant "official_live" - the titles of an official live album of the artist
+    the index holds (kept: the trap), the lengths fresh."""
+    official = rng.random() < 0.3
+    live = None
+    if official:
+        def want_live(inf):
+            return (_real_artist(inf) and bool(re.search(r"\blive\b", inf.get("title") or "", re.I))
+                    and sum(m["track_count"] or 0 for m in _audio(inf)) >= 7)
+        live, relaxed = sampler.pick("1", None, True, tries=3000, want=want_live)
+        if live is None:                                  # (no live album of a real artist: any album stands in)
+            live, relaxed = sampler.pick("1", None, True, tries=3000, want=lambda inf: _real_artist(inf) and sum(
+                m["track_count"] or 0 for m in _audio(inf)) >= 7)
+            relaxed = list(relaxed) + ["no live album"]
+        if live is None:
+            return None
+        infos = [live] + _artist_others(conn, side, sampler, rng, live)
+        studio = _studio_titles(cw, infos)                # (every version of its titles the index knows)
+        titles = {k: studio[k] for k in _studio_titles(cw, [live])}
+    else:
+        infos, relaxed = [], []
+        for _ in range(60):
+            info, relaxed = sampler.pick("1", None, None, tries=200, want=_real_artist)
+            if not info:
+                return None
+            infos = [info] + _artist_others(conn, side, sampler, rng, info)
+            if len(_studio_titles(cw, infos)) >= 7:
+                break
+        else:
+            return None
+        titles = studio = _studio_titles(cw, infos)
+    artist = infos[0]["artist"]
+    if len(titles) < 7:
+        return None
+    n_banter = rng.randint(1, 3)
+    k = rng.randint(8, 20)
+    keys = sorted(titles)
+    rng.shuffle(keys)
+    songs = keys[:max(8 - n_banter, min(len(keys), k - n_banter))]   # (official_live: its titles, in another order)
+    tracks = [(studio[s][0], _live_length(rng, studio[s][1]), False) for s in songs]
+    banter = rng.sample(_BANTER, n_banter)
+    for b in banter:
+        ln = rng.randint(30_000, 180_000)
+        if b == "Intro":
+            tracks.insert(0, (b, ln, True))
+        elif b == "Encore Break":
+            tracks.insert(max(1, len(tracks) - rng.randint(1, 3)), (b, ln, True))
+        else:
+            tracks.insert(rng.randint(1, len(tracks)), (b, ln, True))
+    base_year = max(cw.year(inf) for inf in infos)
+    year = min(2024, base_year + rng.randint(0, 4))
+    date = f"{year}-{rng.randint(1, 12):02d}-{rng.randint(1, 28):02d}"
+    venue, city = rng.choice(_VENUES)
+    album = rng.choice([f"{date} {venue}, {city}", f"Live at {venue} {year}"])
+    folder = rng.choice(["sbd", "artist_city", "bracket"])
+    top = {"sbd": cw.lib / safe(f"{artist} - {date} {venue} (SBD)"),
+           "artist_city": cw.lib / safe(artist) / safe(f"{date} {city}"),
+           "bracket": cw.lib / safe(f"{artist} - {date} {venue}, {city} [Soundboard]")}[folder]
+    name_style = rng.choice(["nn_title", "nn_space", "t"])
+    cd = rng.random() < 0.5
+    files, lens = {}, []
+    for i, (title, ln, _b) in enumerate(tracks, 1):
+        tags = {"title": title, "artist": artist, "albumartist": artist, "album": album, "tracknumber": str(i),
+                "date": date}
+        base = {"nn_title": f"{i:02d} - {title}", "nn_space": f"{i:02d} {title}", "t": f"t{i:02d} {title}"}[name_style]
+        p = write_audio(top / safe(base), cw.audio, ln, tags, f"{cw.dir.name}|sbd|{i}", cd=cd)
+        files[cw.rel(p)] = 1
+        lens.append(ln)
+        cw.n_files += 1
+    try:                                                  # (no release of these lengths: never seen so far)
+        if any(r["kind"] == "whole" for r in ri.releases_for_discs(conn, [lens], partial_limit=0)):
+            return None
+    except sqlite3.Error:
+        pass
+    cw.log.append({"soundboard": {"songs": len(songs), "banter": banter, "date": date, "venue": venue}})
+    gid = live["gid"] if official else None
+    cw.units.append(_unknown_unit("soundboard", files, gid, live.get("release_group_gid") if official else None))
+    return {"kind": SOUNDBOARD, "expect": "unknown",
+            "layout": {"variant": "official_live" if official else "plain", "tracks": len(tracks), "songs": len(songs),
+                       "banter": len(banter), "album_tag": album, "folder": folder, "parent_name": top.name,
+                       "relaxed": relaxed, "studio_releases": len(infos)},
+            "release": {"artist": artist, "title": album, "date": date, "live_gid": gid,
+                        "live_title": live["title"] if official else None,
+                        "sources": [inf["gid"] for inf in infos],
+                        "songs": [studio[s][0] for s in songs]}}
+
+
+def original_albums(conn, sampler, info, need=1) -> dict:
+    """{disc position: the standalone single-disc release of INFO's own artist (another release
+    group) holding exactly that disc by its lengths} - stopped once NEED can no longer be met."""
+    out, artist = {}, (info.get("artist") or "").casefold()
+    aud = _audio(info)
+    misses = 0
+    for m in aud:
+        L = m["lengths_ms"] or []
+        got = None
+        if L and all(x > 0 for x in L):
+            for hit in ri.media_for_disc(conn, L):
+                if hit["release"] == info["id"] or hit["position"] != 1:
+                    continue
+                o = ri.release_info(conn, hit["release"])
+                if (o and len(_audio(o)) == 1 and sampler.usable(o) and (o.get("artist") or "").casefold() == artist
+                        and o.get("release_group_gid") != info.get("release_group_gid")):
+                    got = o
+                    break
+        if got:
+            out[m["position"]] = got
+        else:
+            misses += 1
+            if len(aud) - misses < need:
+                break
+    return out
+
+
+def _box_unit(conn, info, files, media, partial=False, check_discs=True) -> dict:
+    lens = [m["lengths_ms"] for m in media]
+    accept = (slice_equivalents if partial else equivalents)(conn, lens, info["gid"])
+    return {"name": "release", "role": "release", "gid": info["gid"], "group": info.get("release_group_gid"),
+            "accept_gids": accept, "accept_groups": groups_of(conn, accept),
+            "containing_gids": containing(conn, lens, accept),
+            "files": files, "keep_together": True, "must_join": True, "check_discs": check_discs}
+
+
+def _release_meta(info) -> dict:
+    return {"gid": info["gid"], "title": info.get("title") or "", "artist": info.get("artist") or "",
+            "discs": len(_audio(info)), "tracks": sum(m["track_count"] for m in _audio(info))}
+
+
+def make_original_albums_case(cw: CaseWriter, conn, sampler, rng):
+    """A box whose discs are named and tagged after their ORIGINAL albums ("Complete Albums
+    Collection"): each disc in "YYYY - Original Album" (the original's year and title - the box's
+    disc title or "Box (Disc n)" for a disc no standalone album holds) in the box's folder, tagged
+    album / artist / title / track / date of that album, no disc number. Expected: the box."""
+    found = {}
+
+    def want(inf):
+        aud = _audio(inf)
+        if not (2 <= len(aud) <= 50) or not _real_artist(inf):
+            return False
+        need = max(2, (len(aud) + 1) // 2)
+        origs = original_albums(conn, sampler, inf, need)
+        if len(origs) >= need:
+            found[inf["gid"]] = origs
+            return True
+        return False
+    first = rng.choices(["2", "3-9", "10-80"], weights=[2, 6, 2])[0]
+    info, relaxed = None, []
+    for st in [first] + [x for x in ("3-9", "2", "10-80") if x != first]:
+        info, relaxed = sampler.pick(st, None, True, tries=1500, want=want)
+        if info:
+            break
+    if info is None:
+        return None
+    origs = found[info["gid"]]
+    artist, title = info.get("artist") or "", info.get("title") or ""
+    year = cw.year(info)
+    media = _audio(info)
+    top = rng.choice([cw.lib / safe(artist) / safe(title), cw.lib / safe(f"{artist} - {title}")])
+    cw.begin_unit(info, media)
+    order = list(media)
+    rng.shuffle(order)
+    files, names, discs = {}, set(), []
+    for m in order:
+        o = origs.get(m["position"])
+        oy, ot = (cw.year(o), o.get("title") or "") if o else (year, (m.get("title") or "").strip()
+                                                              or f"{title} (Disc {m['position']})")
+        nm = safe(f"{oy} - {ot}")
+        while nm in names:
+            nm += " (2)"
+        names.add(nm)
+        files.update(cw.disc_files(info, m, top / nm, "album_only", ot, len(media), oy, "title", False))
+        discs.append({"position": m["position"], "original": o["gid"] if o else None, "folder": nm})
+    cw.units.append(_box_unit(conn, info, files, media))
+    return {"kind": "box", "expect": "one_album",
+            "layout": {"stratum": _stratum(len(media)), "discs": len(media), "originals": len(origs),
+                       "tags": "original_album", "parent_name": top.name, "relaxed": relaxed,
+                       "known_lengths": _known(info), "disc_folders": sorted(discs, key=lambda d: d["position"])},
+            "release": _release_meta(info)}
+
+
+def make_box_disc_alone_case(cw: CaseWriter, conn, sampler, rng):
+    """One disc of a box (3+ discs) alone in a neutral folder, untagged, tagged with the box's title
+    or fully (disc number of the box): expected that disc of the box or a release holding it
+    (slice_equivalents: a slice, its standalone album), or album level - never a split."""
+    st = rng.choice(["3-9", "3-9", "10-80"])
+    info, relaxed = sampler.pick(st, "cd", True, want=lambda inf: 3 <= len(_audio(inf)) <= 80)
+    if info is None:
+        return None
+    media = _audio(info)
+    known = [m for m in media if m["lengths_ms"] and all(x > 0 for x in m["lengths_ms"])]
+    m = rng.choice(known or media)
+    title, year = info.get("title") or "", cw.year(info)
+    top = cw.lib / rng.choice(_NEUTRAL)
+    tags = rng.choice(["none", "album_only", "correct"])
+    name_style = "track" if tags == "none" and rng.random() < 0.3 else "title"
+    cw.begin_unit(info, [m])
+    files = cw.disc_files(info, m, top, tags, title, len(media), year, name_style, False)
+    cw.units.append(_box_unit(conn, info, files, [m], partial=True, check_discs=False))
+    return {"kind": "box", "expect": "one_album_partial",
+            "layout": {"stratum": st, "discs": len(media), "disc": m["position"], "tags": tags,
+                       "parent": "neutral", "parent_name": top.name, "relaxed": relaxed,
+                       "known_lengths": _known(info)},
+            "release": _release_meta(info)}
+
+
+def make_two_boxes_case(cw: CaseWriter, conn, side, sampler, rng):
+    """Two boxes (2-50 discs, other release groups and titles) of one artist side by side - in
+    the artist's folder or as "Artist - Title" folders: each its own, never joined."""
+    pair = None
+    for _ in range(300):
+        info, relaxed = sampler.pick(rng.choice(["2", "3-9", "3-9", "10-80"]), None, True, tries=200,
+                                     want=lambda inf: _real_artist(inf) and len(_audio(inf)) <= 50)
+        if not info:
+            break
+        if side is None:
+            continue
+        others = artist_releases(conn, side, info["artist"], exclude_rg={info.get("release_group_gid")},
+                                 media=(2, 50))
+        rng.shuffle(others)
+        for rid in others[:40]:
+            o = ri.release_info(conn, rid)
+            if (o and sampler.usable(o) and (o.get("title") or "").casefold() != (info.get("title") or "").casefold()
+                    and o.get("release_group_gid") != info.get("release_group_gid")):
+                pair = (info, o, relaxed)
+                break
+        if pair:
+            break
+    if not pair:
+        return None
+    a, b, relaxed = pair
+    artist = a.get("artist") or ""
+    style = rng.choice(["artist", "side"])
+    tops = []
+    for inf in (a, b):
+        t = (cw.lib / safe(artist) / safe(inf.get("title") or "") if style == "artist"
+             else cw.lib / safe(f"{artist} - {inf.get('title') or ''}"))
+        while t in tops:
+            t = t.with_name(t.name + " (2)")
+        tops.append(t)
+    lays = []
+    for inf, t in zip((a, b), tops):
+        meta = make_set_case(cw, conn, inf, rng, relaxed, _stratum(len(_audio(inf))), side=None, opts={"top": t})
+        lays.append(meta["layout"])
+    return {"kind": "box", "expect": "separate",
+            "layout": {"stratum": _stratum(max(len(_audio(a)), len(_audio(b)))), "boxes": lays, "parent": style,
+                       "parent_name": artist if style == "artist" else "side by side", "relaxed": relaxed},
+            "release": {"artist": artist, "gids": [a["gid"], b["gid"]], "titles": [a.get("title"), b.get("title")],
+                        "discs": [len(_audio(a)), len(_audio(b))]}}
+
+
+def make_box_case(cw: CaseWriter, conn, side, sampler, rng, shape):
+    """A case of --focus boxes of SHAPE (BOX_SHAPES); None when no release of it is found."""
+    meta = None
+    if shape == "large":
+        info, relaxed = sampler.pick("10-80", "cd", rng.random() >= 0.15, want=lambda inf: 10 <= len(_audio(inf)) <= 50)
+        if info:
+            meta = make_set_case(cw, conn, info, rng, relaxed, "10-80", side=side, opts={"whole": True})
+    elif shape == "partial":
+        st = rng.choice(["3-9", "10-80"])
+        info, relaxed = sampler.pick(st, "cd", True, want=lambda inf: 4 <= len(_audio(inf)) <= 50)
+        if info:
+            pos = [m["position"] for m in _audio(info)]
+            k = rng.randint(2, len(pos) - 1)
+            if rng.random() < 0.5:                        # (a run of discs: the first ones, or from anywhere)
+                s0 = 0 if rng.random() < 0.5 else rng.randint(0, len(pos) - k)
+                keep = pos[s0:s0 + k]
+            else:
+                keep = sorted(rng.sample(pos, k))
+            meta = make_set_case(cw, conn, info, rng, relaxed, st, side=side, opts={"keep": keep})
+            meta["layout"]["kept_discs"] = keep
+    elif shape == "discogs_only":
+        st = rng.choice(["3-9", "3-9", "10-80"])
+        info, relaxed = sampler.pick(st, "cd", True,
+                                     want=lambda inf: bool(inf.get("discogs_ids")) and 3 <= len(_audio(inf)) <= 50)
+        if info is None:                                  # (no box with a Discogs link: not in the db)
+            cw.perturb = [("not_in_db" if x == "discogs_only" else x) for x in cw.perturb]
+            info, relaxed = sampler.pick(st, "cd", True, want=lambda inf: 3 <= len(_audio(inf)) <= 50)
+        if info:
+            meta = make_set_case(cw, conn, info, rng, relaxed, st, side=side, opts={"whole": True})
+    elif shape == "original_albums":
+        meta = make_original_albums_case(cw, conn, sampler, rng)
+    elif shape == "disc_alone":
+        meta = make_box_disc_alone_case(cw, conn, sampler, rng)
+    elif shape == "two_boxes":
+        meta = make_two_boxes_case(cw, conn, side, sampler, rng)
+    else:
+        raise ValueError(shape)
+    if meta:
+        meta["kind"] = "box"
+        meta["layout"]["box_shape"] = shape
+    return meta
+
+
 def plan_mix(n, rng):
     """The kinds of N cases: ~70% sets (strata 20/30/30/20 %), ~15% artist albums, ~15% compilations."""
     kinds = []
@@ -1334,10 +1743,17 @@ class Gen:
     the index): the files carry the releases' real titles, track artists and dates, and a track
     the index has no length for takes its recording's length (random only when neither is
     known). The releases, layouts and perturbations are those of the same run without it (the
-    sampling and every random draw are the same)."""
+    sampling and every random draw are the same).
 
-    def __init__(self, index_path, n, seed=1, perturb="none", work_dir=None, progress=print, real=None):
+    FOCUS (gen 7): "boxes" - every case a box of one of BOX_SHAPES (chosen per case by a stream of
+    its own, BOX_WEIGHTS); PERTURB then adds only drift / mp3 / m4a / bad_tags ("mix": one of them
+    to 40 % of the cases)."""
+
+    def __init__(self, index_path, n, seed=1, perturb="none", work_dir=None, progress=print, real=None, focus=None):
         self.index_path, self.n, self.seed, self.perturb = str(index_path), n, seed, perturb
+        self.focus = focus or None
+        if self.focus is not None and self.focus not in FOCI:
+            raise SystemExit(f"unknown focus: {self.focus} (known: {', '.join(FOCI)})")
         self.conn = ri.open_index(index_path)
         if self.conn is None:
             raise SystemExit(f"no usable release index at {index_path}")
@@ -1355,7 +1771,14 @@ class Gen:
                      f"({time.time() - t0:.0f}s)")
         self.kinds = plan_mix(n, random.Random(seed))
         self.extra = {}
-        if perturb == "mix":
+        if self.focus == "boxes":                         # (gen 7: boxes only, a shape per case)
+            self.kinds = [("box", random.Random(f"{seed}:box:{i}").choices(BOX_SHAPES, weights=BOX_WEIGHTS)[0],
+                           None, None) for i in range(n)]
+            bad = [x for x in str(perturb).split(",") if x not in ("none", "mix", "") and x not in _SECONDARY]
+            if bad:
+                raise SystemExit(f"--focus boxes: perturbation(s) {', '.join(bad)} not with it "
+                                 f"(only {', '.join(_SECONDARY)}, or mix)")
+        elif perturb == "mix":
             for i in range(n):
                 xr = random.Random(f"{seed}:extra:{i}")
                 if xr.random() < EXTRA_SHARE:
@@ -1369,19 +1792,21 @@ class Gen:
                 if i in self.extra or self.kinds[i] != base[i]:
                     continue                              # (the EXTRA stream's case: kept as it was)
                 nr = random.Random(f"{seed}:neg:{i}")
-                if nr.random() < NEG_SHARE:
+                x = nr.random()
+                if x < NEG_SHARE:
                     k = nr.choices(NEG_KINDS, weights=NEG_WEIGHTS)[0]
                     self.kinds[i], self.extra[i] = (k, None, None, None), [k]
+                elif x >= 1 - SOUNDBOARD_SHARE:           # (gen 7: the draw's top, never a NEG_KINDS one)
+                    self.kinds[i], self.extra[i] = (SOUNDBOARD, None, None, None), [SOUNDBOARD]
         else:                                             # (named NEG_KINDS: every case one of them)
-            neg = [x for x in str(perturb).split(",") if x in NEG_KINDS]
+            neg = [x for x in str(perturb).split(",") if x in NEG_KINDS + (SOUNDBOARD,)]
             for i in range(n if neg else 0):
                 k = neg[i % len(neg)]
                 self.kinds[i], self.extra[i] = (k, None, None, None), [k]
-        bad = [x for x in str(perturb).split(",") if x not in ("none", "mix", "")
-               and x not in PERTURBATIONS + NEW_PERTURBATIONS + NEG_KINDS]
+        known = PERTURBATIONS + NEW_PERTURBATIONS + NEG_KINDS + (SOUNDBOARD,)
+        bad = [x for x in str(perturb).split(",") if x not in ("none", "mix", "") and x not in known]
         if bad:
-            raise SystemExit(f"unknown perturbation(s): {', '.join(bad)} "
-                             f"(known: {', '.join(PERTURBATIONS + NEW_PERTURBATIONS + NEG_KINDS)})")
+            raise SystemExit(f"unknown perturbation(s): {', '.join(bad)} (known: {', '.join(known)})")
 
     def close(self):
         self.side.close()
@@ -1391,9 +1816,20 @@ class Gen:
 
     def perturbations(self, i) -> list[str]:
         kind = self.kinds[i][0]
+        if kind == "box":                                 # (gen 7, --focus boxes)
+            out = ["discogs_only"] if self.kinds[i][1] == "discogs_only" else []
+            if self.perturb == "mix":
+                r = random.Random(f"{self.seed}:boxperturb:{i}")
+                if r.random() < 0.4:
+                    out.append(r.choice(_SECONDARY))
+            elif self.perturb not in ("none", "", None):
+                for x in self.perturb.split(","):
+                    if x in _SECONDARY and x not in out and not ({x, *out} >= {"mp3", "m4a"}):
+                        out.append(x)
+            return out
         if self.perturb in ("none", "", None):
             return []
-        if kind in NEG_KINDS:
+        if kind in NEG_KINDS or kind == SOUNDBOARD:
             return list(self.extra[i])
         if self.perturb == "mix":
             if i in self.extra:
@@ -1440,8 +1876,24 @@ class Gen:
             meta = make_numeric_case(cw, conn, self.side, self.sampler, crng)
         elif kind == "other_performance":
             meta = make_other_performance_case(cw, conn, self.side, self.sampler, crng)
+        elif kind == SOUNDBOARD:
+            meta = make_soundboard_case(cw, conn, self.side, self.sampler, crng)
+        elif kind == "box":
+            meta = make_box_case(cw, conn, self.side, self.sampler, crng, st)
         else:
             meta = make_compilation_case(cw, conn, self.sampler, crng)
+        if meta is None and kind == "box":                # (no box of that shape: a whole box of 3-9 discs)
+            if cdir.exists():
+                shutil.rmtree(cdir)
+            cw = CaseWriter(cdir, crng, [x for x in pert if x != "discogs_only"])
+            cw.data = self.data
+            info, relaxed = self.sampler.pick("3-9", "cd", True)
+            if not info:
+                return None
+            meta = make_set_case(cw, conn, info, crng, relaxed + [f"no {st} box found"], "3-9", side=self.side,
+                                 opts={"whole": True})
+            meta["kind"] = "box"
+            meta["layout"].update({"box_shape": "fallback", "wanted_shape": st})
         if meta is None:                                  # (none found of that kind: a set instead)
             if cdir.exists():
                 shutil.rmtree(cdir)
@@ -1453,7 +1905,7 @@ class Gen:
             meta = make_set_case(cw, conn, info, crng, relaxed + [f"no {kind} found"], "2", side=self.side)
         mark_random_lengths(cw)
         case = {"id": cid, "gen_version": GEN_VERSION, "seed": self.seed, "plan_path": LIB_NAME,
-                "real": bool(self.real), **meta,
+                "real": bool(self.real), **({"focus": self.focus} if self.focus else {}), **meta,
                 "perturbations": cw.perturb, "perturb_log": cw.log, "audio": cw.audio,
                 "hidden_gids": sorted(cw.hidden),
                 "units": cw.units, "free_files": cw.free, "n_files": cw.n_files}
@@ -1462,7 +1914,8 @@ class Gen:
         return case
 
 
-def generate(index_path, out_dir, n=20, seed=1, work_dir=None, progress=print, perturb="none", real=None) -> list[dict]:
+def generate(index_path, out_dir, n=20, seed=1, work_dir=None, progress=print, perturb="none", real=None,
+             focus=None) -> list[dict]:
     """Write N cases into OUT_DIR (emptied first when it holds an earlier run); the case list."""
     out_dir = Path(out_dir)
     if out_dir.exists():
@@ -1471,7 +1924,7 @@ def generate(index_path, out_dir, n=20, seed=1, work_dir=None, progress=print, p
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
     g = Gen(index_path, n, seed=seed, perturb=perturb, work_dir=work_dir or out_dir.parent / "tm-genbench-cache",
-            progress=progress, real=real)
+            progress=progress, real=real, focus=focus)
     cases = []
     for i in range(n):
         case = g.case(i, out_dir)
@@ -1485,6 +1938,7 @@ def generate(index_path, out_dir, n=20, seed=1, work_dir=None, progress=print, p
                      f"{json.dumps(case.get('layout'), ensure_ascii=False)[:130]}")
     (out_dir / "cases.json").write_text(json.dumps({"index": str(index_path), "seed": seed, "n": n,
                                                     "perturb": perturb, "gen_version": GEN_VERSION, "real": real,
+                                                    **({"focus": focus} if focus else {}),
                                                     "cases": cases}, indent=1),
                                         encoding="utf-8")
     g.close()
@@ -1571,7 +2025,8 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--perturb", default="none",
                     help=f"none, mix, or perturbations joined by ',' "
-                         f"({', '.join(PERTURBATIONS + NEW_PERTURBATIONS + NEG_KINDS)})")
+                         f"({', '.join(PERTURBATIONS + NEW_PERTURBATIONS + NEG_KINDS + (SOUNDBOARD,))})")
+    ap.add_argument("--focus", choices=FOCI, help="boxes: every case a box of one of BOX_SHAPES (gen 7)")
     ap.add_argument("--real", action="store_true",
                     help="real titles, artists, dates and recording lengths from the MusicBrainz data file (gen 6)")
     ap.add_argument("--mb-data", default=str(DEFAULT_MB_DATA), help="the data file of --real (default: %(default)s)")
@@ -1586,7 +2041,7 @@ def main(argv=None):
         build_synthetic_index(index, seed=a.seed)
     if not index:
         index = str(ri.default_index_path())
-    generate(index, out, n=a.n, seed=a.seed, perturb=a.perturb, real=a.mb_data if a.real else None)
+    generate(index, out, n=a.n, seed=a.seed, perturb=a.perturb, real=a.mb_data if a.real else None, focus=a.focus)
     print(f"written: {out}")
 
 

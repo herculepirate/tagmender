@@ -22,8 +22,8 @@ millisecond: a second either way is no difference), so a margin never comes from
 pressing lists its lengths, nor from its listing none - only from lengths that differ beyond
 rounding and noise, a code, the media, the track and disc count, or names.
 The best pressing is "inferred" when it beats every other by INFER_MARGIN (a likelihood ratio of
-about 20 to 1) without the prior, fits the copy positively (its lengths agree and its media is not
-against, or a code of the copy is on it), and every pressing the databases list of the album was
+about 20 to 1) without the prior, fits the copy positively (its lengths agree - a pressing alone: and its
+media is not against -, or a code of the copy is on it), and every pressing the databases list of the album was
 compared (none failing or cut short); otherwise the original release in the copy's format stands
 in (ORG-1). Pure: no files, no network; match_albums gathers the evidence.
 """
@@ -309,7 +309,9 @@ def infer(files_secs: list, cands: list, kind: dict, prefs: dict | None = None, 
         prior_of[key] = prior
         code = any(k in told for k in POSITIVE_CODES)
         lengths_fit = _fits(q, c, pairs, sigma_rel)
-        fits[key] = code or (lengths_fit and fmt == 0.0) or (
+        # (lengths that fit; a pressing alone also its media not against the copy's - one alone has no
+        # other to be told from, so it must fit positively on every clue there is)
+        fits[key] = code or (lengths_fit and (fmt == 0.0 or len(rows) > 1)) or (
             # (the only pressing listed, listing no lengths: its media your copy's, nothing against it)
             len(rows) == 1 and not any(x > 0 for x in c) and len(c) == len(q) and not against
             and fmt == 0.0 and bool(e["cand"].get("formats")) and _kind_known(kind))

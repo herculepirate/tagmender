@@ -405,6 +405,43 @@ def compare(tm: dict, pl: dict, tm_misses: int = 0) -> dict:
     return {"verdict": verdict, "why": why, "fields": fields, "differs": differs}
 
 
+def gate_problems(results, known) -> list:
+    """Decision 22 step 1's gate (tests/test_alignment_gate.py): on every album both sides decided
+    with a complete recording (no miss, a path modelled), each field that differs must be listed in
+    KNOWN ({case, album, field, rule, reason}: tests/known_alignment_differences.json), and each
+    entry listed must still differ - the list only shrinks. An entry of a case not run here (no
+    such recording on this computer), or of an album now inconclusive, is not judged. Returns the
+    problems as lines ("" none)."""
+    listed = {(k["case"], k["album"], k["field"]) for k in known}
+    seen, problems = {}, []
+    for c in results:
+        case = c.get("case") or c.get("id")
+        for r in c.get("albums") or ():
+            cmp_ = r.get("compare") or {}
+            seen[(case, r.get("album"))] = cmp_
+            if cmp_.get("verdict") != "disagree":
+                continue
+            for f in cmp_.get("differs") or ():
+                if (case, r.get("album"), f) not in listed:
+                    tm, pl = r.get("tagmender") or {}, r.get("plugin") or {}
+                    problems.append(f"new disagreement: {case} / {r.get('album')} / {f}: TagMender "
+                                    f"{tm.get('tier')}/{tm.get('pressing') or '-'}/{tm.get('proof')} mb {tm.get('mb')} "
+                                    f"discogs {tm.get('discogs')}; plugin {pl.get('outcome')}/{pl.get('proof')} "
+                                    f"mb {pl.get('mb')} discogs {pl.get('discogs')}")
+    run = {c.get("case") or c.get("id") for c in results}
+    for case, album, f in sorted(listed):
+        if case not in run:
+            continue
+        cmp_ = seen.get((case, album))
+        if cmp_ is None:
+            problems.append(f"stale entry: {case} / {album} / {f}: no such album now")
+        elif cmp_.get("verdict") == "inconclusive":
+            continue
+        elif f not in (cmp_.get("differs") or ()):
+            problems.append(f"stale entry: {case} / {album} / {f}: the two now agree - remove it")
+    return problems
+
+
 def album_key(tm: dict) -> str:
     """An album of a case as the known-differences list names it: its first file, relative to the
     case (stable from run to run: no file is in two albums)."""

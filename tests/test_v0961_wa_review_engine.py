@@ -214,5 +214,39 @@ class WAT2KeptInPlace(twf.DropBase):
         self.assertEqual(tagio.read(kept[0]).get("musicbrainz_releasegroupid"), ["rg-n"])
 
 
+class WAT2IndexKeptInPlace(IDXBase, twf.DropBase):
+    def setUp(self):
+        super().setUp()
+        self._was = os.environ.pop("TAGMENDER_WATCH_MAY_MOVE", None)
+
+    def tearDown(self):
+        if self._was is not None:
+            os.environ["TAGMENDER_WATCH_MAY_MOVE"] = self._was
+        super().tearDown()
+
+    def test_WAT2_an_album_written_album_wide_from_an_aligned_index_hit_is_tagged_where_it_is(self):
+        d = self.inbox / "unknown rip"
+        mine = NINE[:4] + NINE[5:]
+        for i, s in enumerate(mine):
+            flac(d, f"Track {i + 1:02d}.flac", s, freq=300 + 20 * i)
+        (gid,) = self.build([("Pieces", [NINE])])
+        http = NoSearchHttp(mb=[idx.mb(gid, "Pieces", [NINE])])
+        prof = self.profile(providers={"web": {"enabled": False}, "discogs": {"enabled": False}})
+        old = time.time() - 3600
+        for f in [self.inbox, *self.inbox.rglob("*")]:
+            os.utime(f, (old, old))
+
+        class E(engine.Engine):
+            def __init__(s, p, **kw):
+                kw.pop("http", None)
+                super().__init__(p, http=http, **kw)
+        with mock.patch.object(watcher.eng_mod, "Engine", E):
+            watcher.Watcher([prof], once=True).tick()
+        self.assertEqual(self.audio_in(self.dest), [], "never filed on lengths alone")
+        kept = self.audio_in(d)
+        self.assertEqual(len(kept), 8)
+        self.assertEqual(tagio.read(kept[0]).get("musicbrainz_releasegroupid"), [idx.index_group(gid)])
+
+
 if __name__ == "__main__":
     unittest.main()

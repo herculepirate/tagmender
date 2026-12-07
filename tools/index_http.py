@@ -251,7 +251,7 @@ def parse_query(q: str) -> list[tuple[str, str, str]]:
 
 
 def _fts_tokens(text: str) -> list[str]:
-    return [t for t in re.findall(r"\w+", (text or "").casefold()) if t]
+    return [t for t in re.findall(r"[^\W_]+", (text or "").casefold()) if t]   # (no "_": fts5 splits there - a phrase)
 
 
 def _fts_phrase(col: str | None, text: str) -> str | None:

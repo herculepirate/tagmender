@@ -3750,6 +3750,13 @@ class Engine:
         gid = next((x for x in [h["gid"]] + alike if x in named), h["gid"])
         if prop.status == "identified" and prop.tier == "album_only" and gid not in named and not own:
             return None                                  # (album known; the files name no pressing of these)
+        if own and gid not in named and not self._names_agree(g, h):
+            # (an album your own tags name: the release its lengths find must be named by them too -
+            # album and artist each - or it is another entry of the album, perhaps another album: c0963,
+            # "Various Artists - House Classics", the index's release of its lengths credited to its DJ)
+            self.log.info("%s: its lengths are '%s' (%s) but your tags name the album otherwise: not taken (IDX-1)",
+                          g.folder, h.get("title"), h["gid"])
+            return None
         if named and gid not in named and any(release_index.release_id_for_gid(conn, x) is None for x in named):
             return None                                  # (the files name a release the index lacks: theirs)
         if prop.status == "identified" and len(parts) > 1 and \

@@ -107,20 +107,35 @@ class IDX1PresentDiscsAgree(F1Base):
 
 
 class IDX1KnownFromOwnTags(F1Base):
-    def test_IDX1_an_album_known_from_its_own_tags_only_is_looked_up_by_content(self):
-        # (c0658: the search finds another release of the title whose lengths do not compare - "album
-        # known from your own tags", nothing written; its discs' lengths are the indexed release's)
-        top = self.lib / "Stuff" / f"{ARTIST} - Trio"
+    def plan(self, who):
+        """Discs 1 and 2 of the index's 'Trio' (credited by FakeDump to Miles Davis), tagged 'Trio' by
+        WHO; the search finds only another 'Trio' by WHO whose lengths do not compare."""
+        top = self.lib / "Stuff" / f"{who} - Trio"
         for k in range(2):
             for i, s in enumerate(BOX[k]):
                 flac(top, f"{k + 1}-{i + 1:02d}.flac", s, freq=300 + 40 * k + 9 * i, title=f"{WORDS[k]} {i}",
-                     track=str(i + 1), discnumber=str(k + 1), album="Trio", albumartist=ARTIST, artist=ARTIST)
+                     track=str(i + 1), discnumber=str(k + 1), album="Trio", albumartist=who, artist=who)
         (gid,) = self.build([("Trio", BOX[:3])])
         other = [(200, 210, 220, 230), (240, 250, 260, 270)]
-        eng = self.engine(t10.DiscHttp(mb=[box_release("other-trio", "Trio", other), box_release(gid, "Trio", BOX[:3])]))
-        (p,) = eng.proposals(self.lib)
+        rel = t10.release("other-trio", "Trio", WORDS[:2], barcode="", artist=who,
+                          lens={n: [s * 1000 for s in m] for n, m in enumerate(other)})
+        eng = self.engine(t10.DiscHttp(mb=[rel, box_release(gid, "Trio", BOX[:3])]))
+        return gid, eng.proposals(self.lib)
+
+    def test_IDX1_an_album_known_from_its_own_tags_only_is_looked_up_by_content(self):
+        # (c0658: the search finds another release of the title whose lengths do not compare - "album
+        # known from your own tags", nothing written; its discs' lengths are the indexed release's,
+        # whose album and artist the tags name)
+        gid, (p,) = self.plan("Miles Davis")
         self.assertEqual((p.status, p.release_id), ("identified", gid), (p.reason, p.why))
         self.assertTrue(any("IDX-1" in n for n in p.notes or ()), p.notes)
+
+    def test_IDX1_an_album_known_from_its_own_tags_by_another_artist_writes_nothing_more(self):
+        # (c0963: tagged "Various Artists", the index's release of its lengths credited to its DJ -
+        # another entry of the album: a wrong album is worse than none, nothing of it written)
+        gid, props = self.plan("Various Artists")
+        self.assertFalse(any(p.release_id == gid or any("IDX-1" in n for n in p.notes or ()) for p in props),
+                         [(p.status, p.release_id, p.notes) for p in props])
 
 
 class SET1DiscFoldersTaggedApart(F1Base):
@@ -129,16 +144,21 @@ class SET1DiscFoldersTaggedApart(F1Base):
     discs 02 and 03 one two-disc album of the box (its two folders one album of the split's, which
     SET-1 could not tell from the others sharing the set folder)."""
 
-    def plan(self, far=False, bonus=False):
-        top = self.lib / ARTIST / f"{ARTIST} - Gathered"
+    WHO = "Miles Davis"                          # (the album artist FakeDump credits every release to)
+
+    def plan(self, far=False, bonus=False, who=WHO):
+        top = self.lib / "Stuff" / "Gathered" if who == self.WHO else self.lib / who / f"{who} - Gathered"
         for k in range(3):
             self.box_disc(top, f"{k + 1:02d}", k, 7.0 if far and k == 1 else 0.0, (1, 2), date="2020",
-                          album=WORDS[min(k, 1)])
+                          album=WORDS[min(k, 1)] if who == self.WHO else f"Gathered (Disc {k + 1})",
+                          artist=who, albumartist=who)
         if bonus:
-            flac(top / "Bonus", "01.flac", 47, freq=950, album="Extras", albumartist=ARTIST, artist=ARTIST,
+            flac(top / "Bonus", "01.flac", 47, freq=950, album="Extras", albumartist=who, artist=who,
                  title="Extra", track="1")
         (gid,) = self.build([("Gathered", BOX[:3])])
-        eng = self.engine(t10.DiscHttp(mb=[box_release(gid, "Gathered", BOX[:3])]))
+        rel = t10.release(gid, "Gathered", WORDS[:3], barcode="", artist=self.WHO,
+                          lens={n: [s * 1000 for s in m] for n, m in enumerate(BOX[:3])})
+        eng = self.engine(t10.DiscHttp(mb=[rel]))
         return top, gid, eng.proposals(self.lib)
 
     def test_SET1_disc_folders_tagged_as_albums_of_their_own_are_one_release(self):

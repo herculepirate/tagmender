@@ -2198,6 +2198,8 @@ def _sets_split(albums, proposals) -> dict:
         for k in ids:
             if k != anchor:
                 by_names(anchor, k, named)
+    def title_artist_known(ids):
+        return all(_own_artist_tag(proposals[i]).strip() for i in ids)
     live = [i for i in range(n) if not albums[i].get("split") and proposals[i].files]
     where = {i: _where_filed(albums[i]) for i in live}
     if not any(w[0] for w in where.values()):
@@ -2222,8 +2224,10 @@ def _sets_split(albums, proposals) -> dict:
                 titles.setdefault((t, fnm.fold(_own_artist_tag(proposals[ids[0]]))), []).append(ids[0])
         for ids in titles.values():                     # (sibling folders tagged as one album's discs)
             nums = [_first_disc_tag(proposals[i]) for i in ids]
-            if len(ids) >= 2 and all(nums) and len(set(nums)) == len(nums):
-                tie(ids, named="tagged")
+            if len(ids) >= 2 and title_artist_known(ids):
+                # (one album title and one album artist: one album's - two copies proven each stay
+                # apart; each folder its own disc number: one set's discs, whatever proved each)
+                tie(ids, named="tagged" if all(nums) and len(set(nums)) == len(nums) else False)
         try:
             fam = _engine.index_families(parent)
         except Exception:                                # noqa: BLE001 - no index: names only

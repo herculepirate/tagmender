@@ -584,6 +584,7 @@ class CaseWriter:
                 base = f"{i:02d} - {title}"
             if flat_prefix:
                 base = f"{pos}-{base}" if name_style != "track" else f"{pos}-Track {i:02d}"
+            base = getattr(self, "name_prefix", "") + base   # (two albums' loose tracks in one folder)
             tags = None
             if tags_mode != "none":
                 tags = {"title": title, "artist": artist, "albumartist": artist, "album": album_tag,
@@ -985,7 +986,9 @@ def make_loose_case(cw: CaseWriter, conn, sampler, rng):
     top = cw.lib / "Downloads" / rng.choice(["loose", "New folder", "music"])
     for o in picked:
         year = ih.group_year(o.get("release_group_gid"), o["gid"])
+        cw.name_prefix = safe(f"{o.get('artist')} - ", 40)
         _standalone_unit(cw, conn, rng, o, top, "correct", year)
+    cw.name_prefix = ""
     return {"kind": "loose_tracks_two_albums", "expect": "separate",
             "layout": {"albums": 2, "parent_name": top.name},
             "release": {"gids": [o["gid"] for o in picked]}}

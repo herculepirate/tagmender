@@ -17,6 +17,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -141,6 +142,16 @@ class PlanWide(unittest.TestCase):
                           (prop(du, fu, status="unresolved"), entry(fu)),
                           (prop(dp, fp, tier="album_only", album="Greatest Hits", artist="Prince"), entry(fp, "P"))])
         self.assertEqual(got, {})
+
+    def test_SET0_one_album_title_and_artist_tagged_on_both_folders(self):
+        import tagio
+        d1, f1 = self.folder("New folder", "Fest")
+        d2, f2 = self.folder("New folder", "Panique")
+        with mock.patch.object(plan, "_first_album_tag", lambda p: "fest + panique"), \
+                mock.patch.object(plan, "_own_artist_tag", lambda p: "Manau"):
+            got = self.split([(prop(d1, f1, tier="album_only"), entry(f1, "Fest")),
+                              (prop(d2, f2, status="unresolved"), entry(f2))])
+        self.assertEqual(set(got), {0, 1})
 
     def test_SET0_loose_tracks_of_two_albums_in_one_folder(self):
         d, f = self.folder("Downloads", n=6)

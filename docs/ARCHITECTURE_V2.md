@@ -472,3 +472,10 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    wrong joins 0, idempotent 99.6 %. Four existing tests that took an unnamed aligned hit now name
    the album in their folder. Set joins (SET-1, DSC-10) still accept aligned hits; wrong joins are 0
    on the benchmark - their content evidence is step 7's.
+18. **Local MusicBrainz data installed (mine, 2026-12-07; LOC-1, decision 10's condition met):** the
+   data file built from the 2026-12-05 dump (13.6 GB, layout 2 with artist countries) agrees with
+   MusicBrainz's recorded live answers on the fields the engine reads for about 98 % of the answers
+   compared (release look-ups 684 of 692); what differs is data changed after the dump or orders
+   MusicBrainz itself does not keep stable (label lists of some multi-label releases, recordings of
+   one title). It is installed beside the release index on this computer; removing the file turns
+   local answers off. Searches and the final tags' credits still go online (later slices).

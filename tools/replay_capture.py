@@ -353,9 +353,13 @@ def recapture_case(cdir: Path, run_name: str) -> dict:
     if not folder.is_dir():
         return {"status": "missing"}                      # (its fingerprints and scans come from there)
     rec = rl.Recording.load(cdir / "record.json.gz")
+    rec.no_busy = True
     before = {k: len(getattr(rec, k)) for k in ("http", "raw", "index", "fp", "ocr")}
     t0 = time.time()
     results, scores, seed_hits = plan_recorded(case, skel, cdir, folder, rec)
+    if rec.busy:
+        # (a database was busy or down: nothing of this pass is kept - its plan saw the failure)
+        return {"status": f"busy ({rec.busy} answers): left as it was, asked again later"}
     added = {k: len(getattr(rec, k)) - n for k, n in before.items()}
     case["recaptured_with"] = {"version": getattr(version, "VERSION", "?")}
     rl.write_json(cdir / "case.json", case)

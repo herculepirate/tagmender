@@ -365,6 +365,10 @@ def rebuild(skel: dict, case_dir: Path, album_dir: Path, *, variant: str = "as_i
 # The recording
 # --------------------------------------------------------------------------
 
+#: RPL-1: provider failures that say nothing of the answer (a recapture never records them)
+BUSY_KINDS = ("outage", "rate_limited", "invalid_response")
+
+
 class Recording:
     """Every answer a plan was given, by its key. Thread safe."""
 
@@ -378,6 +382,10 @@ class Recording:
         self.lock = threading.Lock()
         self.misses = []                                   # (replay) what was asked and not recorded
         self.miss_count = 0                                # (replay) how many (misses keeps the first 500)
+        # (RPL-1 recapture: a busy or down answer is never recorded - every later replay would serve
+        # it; it is counted, and the case is not saved: its gap stays, asked again later)
+        self.no_busy = False
+        self.busy = 0
 
     def as_dict(self) -> dict:
         with self.lock:
@@ -457,7 +465,10 @@ def make_http_classes():
                 try:
                     body = super().get_text(url, host, key=key, headers=headers, attempts=attempts)
                 except ma.ProviderUnavailable as exc:
-                    if "stopped" not in str(exc):
+                    if self.rec.no_busy and exc.kind in BUSY_KINDS:
+                        with self.rec.lock:
+                            self.rec.busy += 1
+                    elif "stopped" not in str(exc):
                         with self.rec.lock:
                             self.rec.http[k] = {"host": host, "error": [exc.kind, str(exc).split(": ", 1)[-1]]}
                     raise
@@ -479,7 +490,10 @@ def make_http_classes():
                 data = super().post_json(url, payload, host, headers=headers)
             except ma.ProviderUnavailable as exc:
                 with self.rec.lock:
-                    self.rec.http[k] = {"host": host, "error": [exc.kind, str(exc).split(": ", 1)[-1]]}
+                    if self.rec.no_busy and exc.kind in BUSY_KINDS:
+                        self.rec.busy += 1
+                    else:
+                        self.rec.http[k] = {"host": host, "error": [exc.kind, str(exc).split(": ", 1)[-1]]}
                 raise
             finally:
                 tls.in_http = False

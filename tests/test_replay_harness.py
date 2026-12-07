@@ -299,6 +299,38 @@ class ReplayHarness(unittest.TestCase):
             self.assertEqual(rc.main(["--recapture-missing"]), 0)
         self.assertEqual(calls, [])
 
+    def test_RPL1_a_busy_answer_during_a_recapture_is_never_recorded(self):
+        # (2026-12-07: MusicBrainz answered 503 on the first live recapture - a recorded busy answer
+        # would be served by every later replay; the case keeps its gap and is retried later)
+        rc, rr = _import_replay_capture(), _import_replay_run()
+        cid = "synthetic-busy"
+        cdir = rc._HOME / "cases" / cid
+        skel = rl.capture_skeleton(self.folder, cdir)
+        rl.write_json(cdir / "skeleton.json", skel)
+        case = dict(self._case(skel, cdir), id=cid)
+        rec, calls = rl.Recording(), []
+        with mock.patch.object(ma.Http, "_fetch", fake_fetch(calls)):
+            with rl.CaseSession(case, rec, "record", self.tmp / "w1") as s:
+                got = rl.plan_variants(case, skel, cdir, self.tmp / "w1" / "trees", s.make_engine,
+                                       originals=self.folder, rec=rec, mode="record", progress=lambda *a: None)
+                case["settings"] = s.snap
+        removed = {k for k in rec.http if f"/ws/2/release/{RID}" in k}
+        rec.http = {k: v for k, v in rec.http.items() if k not in removed}
+        rl.write_json(cdir / "case.json", case)
+        rl.write_json(cdir / "record.json.gz", rec.as_dict())
+        rl.write_json(cdir / "capture.json", {"status": "ok", "results": got})
+        with mock.patch.object(ma.Http, "_fetch", no_fetch):
+            r1 = rr.run_case(cdir, self.tmp / "r1")
+        rl.write_json(rc._HOME / "runs" / "20000101-000000-replay.json", {"summary": {}, "results": [r1]})
+        before = (cdir / "record.json.gz").read_bytes(), (cdir / "case.json").read_bytes()
+
+        def busy(*a, **k):
+            raise ma.ProviderUnavailable("mb", "outage", "503")
+        with mock.patch.object(ma.Http, "_fetch", busy):
+            self.assertEqual(rc.recapture_missing(rc._HOME / "runs" / "20000101-000000-replay.json"), 0)
+        self.assertEqual(((cdir / "record.json.gz").read_bytes(), (cdir / "case.json").read_bytes()), before)
+        self.assertNotIn("recaptured", rl.read_json(cdir / "capture.json"))
+
     def test_capture_never_records_local_musicbrainz_answers(self):
         # LOC-1: a capture (and --recapture-missing, the same process) records MusicBrainz's own
         # answers - the local dump switched off before any TagMender module is imported

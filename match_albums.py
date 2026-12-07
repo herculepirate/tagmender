@@ -848,31 +848,40 @@ def link_releases(http, album):
 # "01 - Title", "1-03 Title", "A2. Title", "03. Artist - Title": tracks named by file only
 _NAME_NUM = re.compile(r"^(?:(\d)\s*[-.]\s*)?(\d{1,3})\s*(?:[-._)]\s*|\s+)(.+)$")
 _NAME_SIDE = re.compile(r"^([A-Ha-h])(\d{1,2})\s*[-._)]?\s+(.+)$")
-# TRK-13: a two-digit disc written tight against its track, "11-01 - Title": disc 11's track 1 -
-# only when the whole folder reads so (_two_digit_discs); "11 - Title" and "12 - 99 Problems" stay a
-# track number and its title, and so does "02-2 Minutes To Midnight" in an album of "01-Aces High"
-_NAME_DISC2 = re.compile(r"^(\d{2})[-.](\d{1,3})\s*(?:[-._)]\s*|\s+)(.+)$")
+# TRK-13: a disc written tight against its track, "11-01 - Title": disc 11's track 1 - only when
+# the whole folder reads so (_two_digit_discs); "11 - Title" and "12 - 99 Problems" stay a track
+# number and its title, and so does "02-2 Minutes To Midnight" in an album of "01-Aces High". A
+# one-digit disc takes a two-digit track ("1-01 Title" .. "9-12 Title" beside "10-01 Title": a box)
+_NAME_DISC2 = re.compile(r"^(?:(\d{2})[-.](\d{1,3})|(\d)[-.](\d{2,3}))\s*(?:[-._)]\s*|\s+)(.+)$")
 
 
 def _two_digit_discs(infos):
-    """TRK-13: the files' (disc, track, rest) read off names "NN-NN Title", by position in INFOS -
-    None unless the whole folder agrees: every numbered file is so named, each disc's tracks are
-    told apart and start at 1 (or 0), and a file's track tag is the second number. A title starting
-    with a number ("08-22 Acacia Avenue", "01-99 Luftballons") is no disc."""
+    """TRK-13: the files' (disc, track, rest) read off names "NN-NN Title" (or "N-NN Title"), by
+    position in INFOS - None unless the whole folder agrees: every numbered file is so named (a
+    hidden track "00. Hidden" aside), each disc's tracks are told apart and start at 1 (or 0), and a
+    file's track tag is the second number. A disc starting at track 2 (its first track missing) is
+    read only beside another disc starting at 1. A title starting with a number ("08-22 Acacia
+    Avenue", "01-99 Luftballons") is no disc."""
     got, by_disc = {}, {}
     for k, (p, i) in enumerate(infos):
         stem = Path(p).stem
         m = _NAME_DISC2.match(stem)
         if not m:
-            if _NAME_NUM.match(stem) or _NAME_SIDE.match(stem):
+            n = _NAME_NUM.match(stem)
+            if n and not n.group(1) and int(n.group(2)) == 0:
+                continue                                   # (a hidden track numbered 0: read as before)
+            if n or _NAME_SIDE.match(stem):
                 return None                                # (numbered otherwise: the folder disagrees)
             continue
-        disc, num = int(m.group(1)), int(m.group(2))
+        disc, num = int(m.group(1) or m.group(3)), int(m.group(2) or m.group(4))
         if not disc or (i.get("num") and i["num"] != num):
             return None
-        got[k] = (disc, num, m.group(3).strip())
+        got[k] = (disc, num, m.group(5).strip())
         by_disc.setdefault(disc, []).append(num)
-    if not got or any(min(ns) > 1 or len(set(ns)) != len(ns) for ns in by_disc.values()):
+    if not got or any(len(set(ns)) != len(ns) for ns in by_disc.values()):
+        return None
+    starts = [min(ns) for ns in by_disc.values()]
+    if any(s > 2 for s in starts) or (2 in starts and (len(starts) < 2 or min(starts) > 1)):
         return None
     return got
 

@@ -846,20 +846,48 @@ def link_releases(http, album):
 
 
 # "01 - Title", "1-03 Title", "A2. Title", "03. Artist - Title": tracks named by file only
-# (TRK-13: a two-digit disc written tight against its track, "11-01 - Title": disc 11's track 1 -
-# "11 - Title" and "12 - 99 Problems" stay a track number and its title)
-_NAME_NUM = re.compile(r"^(?:(\d)\s*[-.]\s*|(\d{2})[-.](?=\d))?(\d{1,3})\s*(?:[-._)]\s*|\s+)(.+)$")
+_NAME_NUM = re.compile(r"^(?:(\d)\s*[-.]\s*)?(\d{1,3})\s*(?:[-._)]\s*|\s+)(.+)$")
 _NAME_SIDE = re.compile(r"^([A-Ha-h])(\d{1,2})\s*[-._)]?\s+(.+)$")
+# TRK-13: a two-digit disc written tight against its track, "11-01 - Title": disc 11's track 1 -
+# only when the whole folder reads so (_two_digit_discs); "11 - Title" and "12 - 99 Problems" stay a
+# track number and its title, and so does "02-2 Minutes To Midnight" in an album of "01-Aces High"
+_NAME_DISC2 = re.compile(r"^(\d{2})[-.](\d{1,3})\s*(?:[-._)]\s*|\s+)(.+)$")
+
+
+def _two_digit_discs(infos):
+    """TRK-13: the files' (disc, track, rest) read off names "NN-NN Title", by position in INFOS -
+    None unless the whole folder agrees: every numbered file is so named, each disc's tracks are
+    told apart and start at 1 (or 0), and a file's track tag is the second number. A title starting
+    with a number ("08-22 Acacia Avenue", "01-99 Luftballons") is no disc."""
+    got, by_disc = {}, {}
+    for k, (p, i) in enumerate(infos):
+        stem = Path(p).stem
+        m = _NAME_DISC2.match(stem)
+        if not m:
+            if _NAME_NUM.match(stem) or _NAME_SIDE.match(stem):
+                return None                                # (numbered otherwise: the folder disagrees)
+            continue
+        disc, num = int(m.group(1)), int(m.group(2))
+        if not disc or (i.get("num") and i["num"] != num):
+            return None
+        got[k] = (disc, num, m.group(3).strip())
+        by_disc.setdefault(disc, []).append(num)
+    if not got or any(min(ns) > 1 or len(set(ns)) != len(ns) for ns in by_disc.values()):
+        return None
+    return got
 
 
 def names_from_files(infos):
     """Fill track number, disc and title from the file names where the tags have none."""
     parsed = []
-    for p, i in infos:
+    discs2 = _two_digit_discs(infos)
+    for k, (p, i) in enumerate(infos):
         stem = Path(p).stem
         m, side = _NAME_NUM.match(stem), _NAME_SIDE.match(stem)
-        if m:
-            parsed.append((p, i, int(m.group(1) or m.group(2) or 0), int(m.group(3)), m.group(4).strip()))
+        if discs2 and k in discs2:
+            parsed.append((p, i, *discs2[k]))
+        elif m:
+            parsed.append((p, i, int(m.group(1) or 0), int(m.group(2)), m.group(3).strip()))
         elif side:
             parsed.append((p, i, 0, (ord(side.group(1).upper()) - 64) * 100 + int(side.group(2)), side.group(3).strip()))
         else:

@@ -543,3 +543,15 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    baseline in both (the gate caught two new ones on the way - c0963, c0344 - closed first); wrong
    joins 0. Next (owner, 2026-12-07: "work on your weak points, which is basically box sets. Try a
    few soundboards as well"): a box-set focus in the benchmark and soundboard negatives.
+24. **Box sets measured on their own; soundboards (owner direction, 2026-12-07; generator 7):**
+   `--focus boxes` generates only boxes (large 10-50 discs, partial, discs named and tagged after
+   their original albums, Discogs-only, one disc alone, two boxes side by side); the `soundboard`
+   kind is a live show of a real artist (real song titles, fresh longer lengths, dated venue
+   names), expected to claim no release. Results (--real, seed 11): soundboards 100 of 100 right
+   (LIV-1: the album's own tags, no release); boxes 77.7 % right album - two boxes 95.5 %, original
+   albums 91.8 %, large 87.4 %, partial 69.8 %, one disc alone 41.3 %, Discogs-only boxes 4 false
+   identifications and 20 split - and 189 WRONG MOVES in four boxes (an original-albums box split
+   into its albums and moved; a box with 11 of 139 files left out of its plan). A set is never
+   split (3.5): wave D fixes those first, then box accuracy. The mix (generator 7, --real) at
+   cbac778: right album 93.1 %, false identifications 5, wrong joins 0, wrong moves 0, idempotent
+   99.5 %.

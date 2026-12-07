@@ -14,6 +14,7 @@ of the release are never copies (match_albums._drop_duplicate_copies, read_album
 hybrid SACD's two layers each keep their own medium (engine._set_layer_tracks).
 Synthetic albums, mocked providers, a FakeDump index."""
 import os
+from unittest import mock
 import sys
 import unittest
 from pathlib import Path
@@ -110,6 +111,37 @@ class SET0OriginalAlbumsBox(Base):
             self.box_disc(top, f"{year} - {s.WORDS[k]}", k)
         self.build([("Original Album Collection", s.BOX[:2])] + [(s.WORDS[k], [s.BOX[k]]) for k in range(3)])
         self.assertEqual(engine.index_families(top), {})
+
+
+class SET0PartialBoxOfOriginals(Base):
+    """c0386: discs 1-4 of a five-album set in an inbox ("New folder"), each disc also its own album:
+    one filed, the others kept for their scores - the partial box split."""
+
+    def test_SET0_a_partial_box_of_originals_is_tied_loosely(self):
+        top = self.lib / "New folder"
+        for k in range(3):
+            self.box_disc(top, s.WORDS[k], k)
+        self.build([("5 Album Set", s.BOX)] + [(s.WORDS[k], [s.BOX[k]]) for k in range(5)])
+        self.assertEqual(engine.index_families(top), {})          # (the albums they may be: not bound)
+        self.assertEqual({k.name: len(v) for k, v in engine.index_loose_ties(top).items()},
+                         {s.WORDS[k]: 2 for k in range(3)})
+
+    def test_SET0_a_partial_box_is_never_a_disc_moved_alone(self):
+        import test_v0942_set0_plan_wide as pw
+        import plan as pl
+        top = self.lib / "New folder"
+        dirs = [self.box_disc(top, s.WORDS[k], k) for k in range(3)]
+        files = [sorted(d.glob("*.flac")) for d in dirs]
+        props = [pw.prop(d, f, album=s.WORDS[k]) for k, (d, f) in enumerate(zip(dirs, files))]
+        tie = {d: set(dirs) - {d} for d in dirs}
+        with mock.patch.object(engine, "index_loose_ties", lambda parent: tie if Path(parent) == top else {}):
+            # (one filed, two kept: all kept)
+            got = pl._sets_split([pw.entry(files[0], "Band J/1970 - Alpha"), pw.entry(files[1]), pw.entry(files[2])],
+                                 props)
+            self.assertEqual(set(got), {0, 1, 2})
+            # (each filed as the album it is: as before)
+            got = pl._sets_split([pw.entry(f, f"Band J/{s.WORDS[k]}") for k, f in enumerate(files)], props)
+            self.assertEqual(got, {})
 
 
 class DUP1BoxHoldingOneAlbumTwice(Base):

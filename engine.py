@@ -1343,7 +1343,7 @@ def _whole_tree_exactly(parent, h) -> bool:
     return bool(every) and set(h.get("discs") or ()) == set(every) and len(set(h["discs"].values())) == len(every)
 
 
-def index_ties(parent, least=3, whole=False) -> dict:
+def index_ties(parent, least=3, whole=False, loose=None) -> dict:
     """SET-0 (content): which music folders of PARENT one release of the local index holds together
     - {kid folder: {the other kid folders that release holds with it}} - from every disc's track
     lengths, in any order, whatever the folders' names (index_kid_sets; _tying: three discs or
@@ -1364,6 +1364,9 @@ def index_ties(parent, least=3, whole=False) -> dict:
             # (albums each a release of its own - an "Original Album Series" holds them too - in an
             # artist's folder or a folder not named as that set, an inbox: the albums they are. A
             # box's discs that are no release of their own stay tied wherever they are)
+            if loose is not None:                        # (LOOSE: such albums, for index_loose_ties)
+                for k in h["kids"]:
+                    loose.setdefault(k, set()).update(set(h["kids"]) - {k})
             continue
         held = set(h["kids"])
         for k in held:
@@ -1377,6 +1380,17 @@ def index_families(parent) -> dict:
     two albums of their own side by side, unless that release is the whole tree exactly): never
     filed apart, whatever identified each."""
     return index_ties(parent, least=2, whole=True)
+
+
+def index_loose_ties(parent) -> dict:
+    """SET-0 (plan._sets_split): PARENT's music folders one release of the index holds together
+    (most of its discs there, two at least) that index_families leaves free because each is an
+    album of its own (an "Original Album Series" box's discs, or the originals themselves, in an
+    inbox or an artist's folder): a partial box cannot be told from its originals - filed all
+    together or each alone as the albums they are, never some filed and the rest left behind."""
+    loose = {}
+    index_ties(parent, least=2, whole=True, loose=loose)
+    return loose
 
 
 def release_holds_folder(gid, folder) -> bool:

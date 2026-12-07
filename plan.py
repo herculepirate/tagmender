@@ -2293,6 +2293,7 @@ def _sets_split(albums, proposals) -> dict:
     if not any(w[0] for w in where.values()):
         return {}                                        # (nothing filed: nothing to split)
     by_src, by_top = {}, {}
+    loose_pairs = []
     for i in live:
         by_src.setdefault(fnm.fold(str(proposals[i].source_dir)), []).append(i)
         for t in _album_tops(proposals[i]):
@@ -2324,6 +2325,14 @@ def _sets_split(albums, proposals) -> dict:
             for o in others:
                 if k in kids and o in kids:
                     join(kids[k][0], kids[o][0])
+        try:
+            loose = _engine.index_loose_ties(parent)
+        except Exception:                                # noqa: BLE001 - no index: names only
+            loose = {}
+        for k, others in loose.items():                 # (albums of their own a release holds too)
+            for o in others:
+                if k in kids and o in kids:
+                    loose_pairs.append((kids[k][0], kids[o][0]))
         stems = {}
         for k, ids in kids.items():                     # ("Album (Disc 1)", "Album (Disc 2)": one set's)
             got = _engine.sibling_disc(k)
@@ -2374,6 +2383,28 @@ def _sets_split(albums, proposals) -> dict:
             for i in g:
                 out[i] = (f"one set with {len(g) - 1} other album(s) of this plan beside it (by its folders' "
                           "discs, names or tags): filed together or not at all")
+    # (albums each a release of their own that one release of the index holds too, most of its
+    # discs there - a partial box or its originals, which nothing tells apart: each filed as the
+    # album it is, or all where they are - never some filed and the others left behind)
+    lup = {i: i for i in live}
+
+    def lfind(i):
+        while lup[i] != i:
+            lup[i] = lup[lup[i]]
+            i = lup[i]
+        return i
+    for a, b in loose_pairs:
+        if a in lup and b in lup:
+            lup[lfind(a)] = lfind(b)
+    lgroups = {}
+    for i in live:
+        lgroups.setdefault(lfind(i), []).append(i)
+    for g in lgroups.values():
+        if len(g) >= 2 and any(where[i][0] for i in g) and any(where[i][1] for i in g):
+            for i in g:
+                out.setdefault(i, f"one release holds it with {len(g) - 1} other album(s) of this plan beside it "
+                                  "(by their discs' track lengths): each filed as its own album or all where "
+                                  "they are, never some left behind")
     # (some discs only of a release of more, filed out while music inside its own folder stays)
     # (an album joined of sibling folders - SET-1, DSC-10 - leaving a sibling the plan could not
     # identify: one of the set's, perhaps; the set is not proven whole)

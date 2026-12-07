@@ -28,10 +28,21 @@ second) when the length is known - so one recording on a compilation and on its 
 album has one title and one ID, as in MusicBrainz - else of (release, disc, track);
 ``group_year`` is a function of the release group. The generator writes the same titles and
 years into the files' tags and folder names.
+
+REAL MODE (generator version 6, ``--real``; ARCHITECTURE_V2 decision 20): given the local
+MusicBrainz data file (``mb_data.sqlite``, read by mb_local.py, built from the same dump as the
+index), a release, a search hit, a release group's releases, a disc ID's releases, a release
+group and an artist are answered from it instead - real track titles, artist credits, recording
+IDs and lengths, dates, labels, barcodes (``real_release``; nothing made up). Only releases the
+(hidden-filtered) index still shows are answered: a hidden release is absent here too. The search
+sidecar (``build_sidecar(..., mb_data=)``) then indexes each release's credited artists' names
+beside its artist credit, as MusicBrainz's search does. The generator writes the same real
+titles, track artists and dates into the files (``real_tracks``, ``real_year``).
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -45,6 +56,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import release_index as ri  # noqa: E402
+import mb_local  # noqa: E402
 
 # --------------------------------------------------------------------------
 # Deterministic stand-ins for what the index does not hold
@@ -182,6 +194,70 @@ def mb_discid(toc: str) -> str:
 
 
 # --------------------------------------------------------------------------
+# Real mode: the local MusicBrainz data (mb_local.py) - nothing made up
+# --------------------------------------------------------------------------
+
+#: What a real-mode release answer holds (a lookup with every inc the engine asks for).
+REAL_INCS = frozenset({"recordings", "artist-credits", "labels", "url-rels", "release-groups", "media",
+                       "discids"})
+#: A search hit, a disc ID's release, a browse page entry: no tracklists.
+REAL_HIT_INCS = REAL_INCS - {"recordings"}
+
+
+def open_real(path):
+    """The data file (mb_data.sqlite) read-only, or None (absent, unreadable, another layout)."""
+    return mb_local.open_data(Path(path).expanduser()) if path else None
+
+
+def real_release(dconn, gid, incs=REAL_INCS) -> dict | None:
+    """The WS/2 JSON MusicBrainz gives for release GID, from the data file (mb_local's builder);
+    None when the data does not hold it."""
+    if dconn is None or not gid:
+        return None
+    rid = mb_local._resolve(dconn, "release", mb_local.K_RELEASE, gid)
+    if rid is None:
+        return None
+    return mb_local._Builder(dconn).release(rid, set(incs))
+
+
+def credit_text(credit) -> str:
+    """An artist credit (WS/2 list) as one name ("A & B")."""
+    return "".join(f"{c.get('name') or ''}{c.get('joinphrase') or ''}" for c in credit or ())
+
+
+def real_tracks(rel) -> dict:
+    """{(medium position, track position as the index counts it - 1, 2, ... of the medium's
+    tracks): {title, recording_id, recording_length, length, artist}} of a real release JSON."""
+    out = {}
+    for m in (rel or {}).get("media") or ():
+        for i, t in enumerate(m.get("tracks") or (), 1):
+            rec = t.get("recording") or {}
+            out[(m["position"], i)] = {"title": t.get("title") or rec.get("title") or "",
+                                       "recording_id": rec.get("id"), "recording_length": rec.get("length") or 0,
+                                       "length": t.get("length") or 0,
+                                       "artist": credit_text(t.get("artist-credit") or rec.get("artist-credit"))}
+    return out
+
+
+def real_year(rel) -> int | None:
+    """The year of a real release JSON: its date's, else its release group's first release's."""
+    for d in ((rel or {}).get("date"), ((rel or {}).get("release-group") or {}).get("first-release-date")):
+        if d and str(d)[:4].isdigit() and int(str(d)[:4]) > 0:
+            return int(str(d)[:4])
+    return None
+
+
+def _numeric_json(rel):
+    """REL (a release JSON) with every track title starting with a number (numeric_title)."""
+    for m in rel.get("media") or ():
+        for t in m.get("tracks") or ():
+            t["title"] = numeric_title(t.get("title") or "")
+            if isinstance(t.get("recording"), dict):
+                t["recording"]["title"] = numeric_title(t["recording"].get("title") or "")
+    return rel
+
+
+# --------------------------------------------------------------------------
 # Search sidecar (FTS5 over title and artist credit; release group -> releases)
 # --------------------------------------------------------------------------
 
@@ -190,15 +266,35 @@ def _sidecar_key(index_path: Path) -> str:
     return hashlib.sha1(f"{index_path.resolve()}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:16]
 
 
-def build_sidecar(index_path, work_dir, progress=print) -> Path:
+def _real_artists(dconn):
+    """(release id, gid, "credit | artist name | ...") of every release of the data file, by
+    id: its artist credit and its credited artists' own names (MusicBrainz's search fields
+    "artist", "creditname" and "artistname")."""
+    return dconn.execute(
+        "SELECT r.id, r.gid, (SELECT group_concat(x, ' | ') FROM ("
+        "  SELECT n.name AS x FROM acn n WHERE n.ac = r.ac"
+        "  UNION ALL SELECT a.name FROM acn n JOIN artist a ON a.id = n.artist WHERE n.ac = r.ac)) "
+        "FROM release r ORDER BY r.id")
+
+
+def build_sidecar(index_path, work_dir, progress=print, mb_data=None) -> Path:
     """The search sidecar of INDEX_PATH in WORK_DIR (built once; reused while the index is
-    unchanged). Never written next to the index."""
+    unchanged). Never written next to the index. MB_DATA (real mode): the artist column also
+    holds each release's credited artists' names from the data file - a sidecar of its own,
+    cached per index and data file."""
     index_path = Path(index_path).expanduser()
     work_dir = Path(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
-    out = work_dir / f"search-{_sidecar_key(index_path)}.sqlite"
+    key = _sidecar_key(index_path)
+    if mb_data:
+        mb_data = Path(mb_data).expanduser()
+        key = "real-" + hashlib.sha1(f"{key}|{_sidecar_key(mb_data)}".encode()).hexdigest()[:16]
+    out = work_dir / f"search-{key}.sqlite"
     if out.is_file():
         return out
+    dconn = open_real(mb_data) if mb_data else None
+    if mb_data and dconn is None:
+        raise SystemExit(f"no usable MusicBrainz data file at {mb_data}")
     tmp = out.with_suffix(".tmp")
     tmp.unlink(missing_ok=True)
     src = ri.open_index(index_path)
@@ -213,13 +309,32 @@ def build_sidecar(index_path, work_dir, progress=print) -> Path:
         CREATE TABLE tracks (release INTEGER PRIMARY KEY, n INTEGER);
     """)
     n = 0
-    cur = src.execute("SELECT id, title, artist_credit_name, release_group_gid FROM release ORDER BY id")
+    cur = src.execute("SELECT id, title, artist_credit_name, release_group_gid, gid FROM release ORDER BY id")
+    real = _real_artists(dconn) if dconn is not None else None
+    pend = [None, False]                              # (the data file's next row, its end: merged by id)
+
+    def artists(r):
+        if real is None:
+            return r[2] or ""
+        while not pend[1]:
+            if pend[0] is None:
+                pend[0] = real.fetchone()
+                if pend[0] is None:
+                    pend[1] = True
+                    break
+            if pend[0][0] < r[0]:
+                pend[0] = None
+                continue
+            if pend[0][0] == r[0] and mb_local.gid_text(pend[0][1]) == r[4]:
+                return " | ".join(x for x in (r[2] or "", pend[0][2] or "") if x)
+            break
+        return r[2] or ""
     while True:
         rows = cur.fetchmany(50_000)
         if not rows:
             break
         dst.executemany("INSERT INTO fts(rowid, title, artist) VALUES (?,?,?)",
-                        [(r[0], r[1] or "", r[2] or "") for r in rows])
+                        [(r[0], r[1] or "", artists(r)) for r in rows])
         dst.executemany("INSERT INTO rg VALUES (?,?)", [(r[3], r[0]) for r in rows if r[3]])
         n += len(rows)
         if progress and n % 500_000 < 50_000:
@@ -234,6 +349,8 @@ def build_sidecar(index_path, work_dir, progress=print) -> Path:
     dst.commit()
     dst.close()
     src.close()
+    if dconn is not None:
+        dconn.close()
     os.replace(tmp, out)
     return out
 
@@ -347,11 +464,17 @@ def install_hiding(conn, path):
 class IndexHttp:
     """``get_json(url, host)`` answered from the release index; no network."""
 
-    def __init__(self, index_path, sidecar=None, work_dir=None, limit_default=25, hidden_db=None):
+    def __init__(self, index_path, sidecar=None, work_dir=None, limit_default=25, hidden_db=None, mb_data=None):
         self.index_path = Path(index_path).expanduser()
         self.hidden_db = Path(hidden_db) if hidden_db else None      # (install_hiding)
+        # (real mode: releases, groups and artists answered from the data file - real titles)
+        self.mb_data = Path(mb_data).expanduser() if mb_data else None
+        if self.mb_data and open_real(self.mb_data) is None:
+            raise RuntimeError(f"no usable MusicBrainz data file at {self.mb_data}")
         self.sidecar = Path(sidecar) if sidecar else build_sidecar(
-            self.index_path, work_dir or Path(os.environ.get("TMPDIR", "/tmp")) / "tm-genbench", progress=None)
+            self.index_path, work_dir or Path(os.environ.get("TMPDIR", "/tmp")) / "tm-genbench", progress=None,
+            mb_data=self.mb_data)
+        self._real_cache = {}
         self.db = None                      # (as FakeHttp: no HTTP cache)
         self.calls = []                     # (host, url) of every question, in order
         self.unknown = {}                   # address shape -> count of questions answered empty
@@ -375,6 +498,32 @@ class IndexHttp:
             c = self._local.c = (idx, side)
         return c
 
+    def _data(self):
+        """This thread's connection to the data file (real mode), else None."""
+        if not self.mb_data:
+            return None
+        d = getattr(self._local, "d", None)
+        if d is None:
+            d = self._local.d = open_real(self.mb_data)
+        return d
+
+    def _real_json(self, gid, with_tracks=True):
+        """Release GID from the data file (real mode) - only while the index shows it (a hidden
+        release is absent here too); None when not real or not there."""
+        if not self.mb_data:
+            return None
+        gid = (gid or "").lower()
+        key = (gid, with_tracks, gid in self.numeric_gids)
+        if key not in self._real_cache:
+            rel = real_release(self._data(), gid, REAL_INCS if with_tracks else REAL_HIT_INCS)
+            if rel is not None and key[2]:
+                rel = _numeric_json(rel)
+            if len(self._real_cache) > 2000:
+                self._real_cache.clear()
+            self._real_cache[key] = None if rel is None else json.dumps(rel, ensure_ascii=False)
+        txt = self._real_cache[key]
+        return None if txt is None else json.loads(txt)
+
     def get_text(self, url, host):
         self.calls.append((host, url))
         return None
@@ -395,6 +544,9 @@ class IndexHttp:
             if parts[:1] == ["release"] and "release-group" in params:
                 return self.group_releases(params["release-group"], "recordings" in params.get("inc", ""))
             if parts[:1] == ["artist"] and len(parts) == 2:
+                got = self.real_artist(parts[1])
+                if got is not None:
+                    return got
                 name = self._artists.get(parts[1])
                 return {"id": parts[1], "name": name, "sort-name": name, "type": None, "relations": [],
                         "aliases": []} if name else None
@@ -440,7 +592,23 @@ class IndexHttp:
         return {"id": rg, "title": info.get("title") or "", "primary-type": "Album", "secondary-types": [],
                 "first-release-date": f"{y}"}
 
+    def real_artist(self, aid):
+        """Artist AID from the data file (real mode), else None."""
+        d = self._data()
+        if d is None:
+            return None
+        try:
+            row = d.execute("SELECT id FROM artist WHERE gid = ?", (mb_local.gid_bytes(aid),)).fetchone()
+        except ValueError:
+            return None
+        a = mb_local._Builder(d).artist(row[0]) if row else None
+        return dict(a, relations=[], aliases=[]) if a else None
+
     def release_json(self, info, with_tracks=True) -> dict:
+        real = self._real_json(info["gid"], with_tracks)
+        if real is not None:
+            real.setdefault("track-count", sum(m["track_count"] or 0 for m in info["media"]))
+            return real
         gid, artist = info["gid"], info.get("artist") or ""
         y = group_year(info.get("release_group_gid"), gid)
         names = release_tracks(info, numeric=gid in self.numeric_gids) if with_tracks else {}
@@ -607,6 +775,14 @@ class IndexHttp:
         info = ri.release_info(idx, row[0]) if row else None
         if not info:
             return None
+        d = self._data()
+        if d is not None:
+            rgid = mb_local._resolve(d, "release_group", mb_local.K_RG, rg)
+            if rgid is not None:
+                b = mb_local._Builder(d)
+                g = b.release_group(rgid, {"artist-credits"})
+                g.update({"relations": b.url_rels(mb_local.K_RG, rgid), "genres": [], "tags": []})
+                return g
         g = self._group(info)
         g.update({"relations": [], "genres": [], "tags": [], "artist-credit": self._credit(info.get("artist"))})
         return g

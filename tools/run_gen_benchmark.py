@@ -20,7 +20,12 @@ Scores per unit (an album that must be one), against its case.json:
   pressing       the planned release: exact (the unit's release), tie (another release of the
                  same discs), album_level (no release ID, the right group: PRF-1), wrong, none
   unknown units  (the release is not in the index) right when no release or group is claimed;
-                 a claim is a false identification
+                 a claim is a false identification. So is a unit whose own release group has no
+                 release left the engine sees while its accept list holds only lookalikes of
+                 unrelated groups (lookalike_only - decision 20: the album is not there)
+  unreachable    (gen 6) a unit whose every file's length is made up (the index and - with
+                 --real - its recordings know none): reported apart ("unrch"), never in album%;
+                 only a wrong album counts against its case
   discs_ok       every file's planned disc number is its disc's position on the release
   held           the album waits for a tick or a decision (entry "held")      - must be 0
   in_place       no file of it is moved (tagged in place, or left as it is)
@@ -38,6 +43,13 @@ and index connections (read-only). The summary is by perturbation, by kind and o
     python3 tools/run_gen_benchmark.py --index ~/.local/share/tagmender/release_index.sqlite --n 1000 --seed 11 \
         --perturb mix --workers 6
     python3 tools/run_gen_benchmark.py --cases DIR            # cases generated before (copied, then scored)
+    python3 tools/run_gen_benchmark.py --n 1000 --seed 11 --perturb mix --workers 12 --real
+
+--real (generator version 6, decision 20): the same releases and layouts, with the real track
+titles, track artists, dates and recording lengths of the local MusicBrainz data file
+(--mb-data, default ~/.local/share/tagmender/mb_data.sqlite) in the files, and the stub answering
+releases, groups and artists from it (index_http real mode). Its results are a run of their own
+("-real").
 """
 from __future__ import annotations
 
@@ -80,6 +92,7 @@ import json  # noqa: E402
 import multiprocessing  # noqa: E402
 import re  # noqa: E402
 import shutil  # noqa: E402
+import sqlite3  # noqa: E402
 import time  # noqa: E402
 import traceback  # noqa: E402
 
@@ -167,9 +180,24 @@ def _album_root(dst: str) -> str:
     return str(d.parent if _DISC_DIR.match(d.name) else d)
 
 
-def score_case(case, case_dir: Path, plan: dict, rg_of=None) -> dict:
+def lookalike_only(u, case, group_visible=None) -> bool:
+    """Decision 20: a unit whose own release group has no release left the engine can see (all
+    hidden) while its accept list holds only lookalike releases of UNRELATED groups (same discs
+    by their lengths) - the album is not there: it is scored as unknown (right when nothing is
+    claimed), never as needing an unrelated group. Gen 6 records "own_group_visible"; an older
+    case's is asked of GROUP_VISIBLE(group, hidden gids) when given."""
+    if u.get("expect_unknown") or not u.get("pressing_unprovable") or not u.get("group"):
+        return False
+    n = u.get("own_group_visible")
+    if n is None and group_visible is not None:
+        n = group_visible(u["group"], set(case.get("hidden_gids") or ()))
+    return n == 0
+
+
+def score_case(case, case_dir: Path, plan: dict, rg_of=None, group_visible=None) -> dict:
     """The case's scores from Engine.plan's result. RG_OF(release MBID): its release group (the
-    whole index's - a release hidden from the engine is still known to the scorer)."""
+    whole index's - a release hidden from the engine is still known to the scorer).
+    GROUP_VISIBLE(group, hidden gids): the group's releases the engine sees (lookalike_only)."""
     rg_of = rg_of or (lambda _g: None)
     where = {}                                           # abs src -> (album index, op, planned disc, root)
     albums = [a for a in plan.get("albums") or [] if a.get("files")]
@@ -220,21 +248,28 @@ def score_case(case, case_dir: Path, plan: dict, rg_of=None) -> dict:
         a = info[main] if main is not None else {}
         # (an unresolved album's release_id is the candidate it did NOT accept: no release)
         rid = (a.get("release_id") or None) if a.get("status") == "identified" else None
+        # (decision 20: its own group all hidden, only unrelated lookalikes left - unknown)
+        lookalike = lookalike_only(u, case, group_visible)
+        acc_gids = [] if lookalike else (u.get("accept_gids") or [])
+        acc_groups = [] if lookalike else (u.get("accept_groups") or [])
         # (an identified album whose pressing is unproven carries no release ID, only its release
         # group - PRF-1: right when that group is one of the unit's releases')
         album_level = bool(joined and not rid and a.get("status") == "identified" and a.get("release_group"))
-        release_ok = bool(joined and ((rid and rid in (u.get("accept_gids") or [])) or
-                                      (album_level and a["release_group"] in (u.get("accept_groups") or []))))
+        release_ok = bool(joined and ((rid and rid in acc_gids) or
+                                      (album_level and a["release_group"] in acc_groups)))
         planned_rg = (rg_of(rid) if rid else None) or (a.get("release_group") if a.get("status") == "identified" else None) or None
         truth_rg = u.get("group") or (rg_of(u["gid"]) if u.get("gid") else None)
-        unknown = bool(u.get("expect_unknown"))
+        unknown = bool(u.get("expect_unknown")) or lookalike
+        # (gen 6: every length of its files made up - nothing in their content can name it;
+        # reported apart, never in album%)
+        unreachable = bool(u.get("unreachable")) and not unknown and u["role"] != "foreign"
         if not joined:
             album = "none" if not planned_rg else "split"
         elif not planned_rg:
             album = "none"
         elif planned_rg == truth_rg and not unknown:
             album = "exact"
-        elif planned_rg in (u.get("accept_groups") or []):
+        elif planned_rg in acc_groups:
             album = "tie"
         else:
             album = "wrong"
@@ -242,7 +277,7 @@ def score_case(case, case_dir: Path, plan: dict, rg_of=None) -> dict:
             pressing = "none"
         elif rid and rid == u.get("gid") and not unknown:
             pressing = "exact"
-        elif rid and rid in (u.get("accept_gids") or []):
+        elif rid and rid in acc_gids:
             pressing = "tie"
         elif not rid and album in ("exact", "tie"):
             pressing = "album_level"
@@ -259,6 +294,8 @@ def score_case(case, case_dir: Path, plan: dict, rg_of=None) -> dict:
             outcome = ("false_id" if false_id else "unknown_ok") if joined else ("split_moved" if split else "split_kept")
         elif joined and release_ok:
             outcome = "ok"
+        elif unreachable and not (joined and release_ok):
+            outcome = "unreachable"
         elif joined and rid and rid in (u.get("containing_gids") or []):
             outcome = "joined_containing_release"        # (a release holding these discs among others)
         elif joined:
@@ -271,7 +308,8 @@ def score_case(case, case_dir: Path, plan: dict, rg_of=None) -> dict:
                           "release_ok": release_ok, "release_id": rid, "exact_gid": rid == u.get("gid"),
                           "album_level": album_level, "release_group": a.get("release_group"),
                           "planned_group": planned_rg, "album": album, "pressing": pressing,
-                          "unknown": unknown, "false_id": false_id,
+                          "unknown": unknown, "false_id": false_id, "lookalike_only": lookalike,
+                          "unreachable": unreachable, "random_lengths": u.get("random_lengths"),
                           "pressing_unprovable": bool(u.get("pressing_unprovable")),
                           "discs_ok": discs_ok, "held": in_place, "in_place": in_place, "split": split,
                           "outcome": outcome,
@@ -286,6 +324,8 @@ def score_case(case, case_dir: Path, plan: dict, rg_of=None) -> dict:
             return False
         if u["unknown"]:
             return not u["false_id"]
+        if u.get("unreachable"):                         # (apart: only a wrong album counts against it)
+            return u["album"] != "wrong"
         return u["album"] in ("exact", "tie")
     return {"wrong_joins": len(wrong_join_albums), "wrong_moves": wrong_moves,
             "units": units_out, "albums": info,
@@ -340,14 +380,14 @@ def _plan(case_dir: Path, case, http, work: Path):
     return plan, took
 
 
-def run_case(case_dir: Path, http, work: Path, rg_of=None, idem=True) -> dict:
+def run_case(case_dir: Path, http, work: Path, rg_of=None, idem=True, group_visible=None) -> dict:
     """Plan CASE_DIR (its hidden releases already hidden), score it; with IDEM, write the planned
     tags onto its files and plan it again (CASE_DIR must be a scratch copy then)."""
     case = json.loads((case_dir / "case.json").read_text(encoding="utf-8"))
     n_calls = len(http.calls)
     http.reset()
     plan, took = _plan(case_dir, case, http, work)
-    r = score_case(case, case_dir, plan, rg_of)
+    r = score_case(case, case_dir, plan, rg_of, group_visible)
     r.update({"id": case["id"], "kind": case["kind"], "expect": case["expect"], "layout": case.get("layout"),
               "perturbations": case.get("perturbations") or [], "audio": case.get("audio", "flac"),
               "hidden": len(case.get("hidden_gids") or []),
@@ -361,7 +401,7 @@ def run_case(case_dir: Path, http, work: Path, rg_of=None, idem=True) -> dict:
         r["idem_write"] = write_planned_tags(plan)
         http.reset()
         plan2, _took2 = _plan(case_dir, case, http, work)
-        r2 = score_case(case, case_dir, plan2, rg_of)
+        r2 = score_case(case, case_dir, plan2, rg_of, group_visible)
         for u, u2 in zip(r["units"], r2["units"]):
             u["idempotent"] = _unit_sig(u) == _unit_sig(u2)
             if not u["idempotent"]:
@@ -385,7 +425,8 @@ def _bucket():
             "album_none": 0, "pressing_provable": 0, "pressing_exact": 0, "pressing_tie": 0, "album_level": 0,
             "pressing_wrong": 0, "unknown": 0, "unknown_ok": 0, "false_id": 0, "unprovable": 0,
             "unprovable_honest": 0, "joined": 0, "held": 0, "in_place": 0, "wrong_joins": 0, "wrong_moves": 0,
-            "discs_checked": 0, "discs_ok": 0, "idem_checked": 0, "idem_ok": 0, "seconds": 0.0}
+            "discs_checked": 0, "discs_ok": 0, "idem_checked": 0, "idem_ok": 0, "seconds": 0.0,
+            "unreachable": 0, "unreachable_ok": 0, "unreachable_wrong": 0, "lookalike_only": 0}
 
 
 def _add(b, r):
@@ -407,6 +448,12 @@ def _add(b, r):
         if "idempotent" in u:
             b["idem_checked"] += 1
             b["idem_ok"] += int(u["idempotent"])
+        b["lookalike_only"] += int(bool(u.get("lookalike_only")))
+        if u.get("unreachable"):                         # (decision 20: apart, never in album%)
+            b["unreachable"] += 1
+            b["unreachable_ok"] += int(u.get("album") in ("exact", "tie"))
+            b["unreachable_wrong"] += int(u.get("album") == "wrong")
+            continue
         if u.get("unknown"):
             b["unknown"] += 1
             b["unknown_ok"] += int(u["joined"] and not u["false_id"])
@@ -481,7 +528,7 @@ def table(s) -> str:
             ("right_pressing_pct", "press%"), ("pressing_tie_pct", "ptie%"), ("album_level_pct", "alvl%"),
             ("unknown_ok_pct", "unk_ok%"), ("false_id", "falseid"), ("held", "held"), ("in_place", "inplace"),
             ("wrong_joins", "wjoin"), ("wrong_moves", "wmove"), ("idempotent_pct", "idem%"),
-            ("discs_ok_pct", "disc%"), ("sec_per_case", "s/case")]
+            ("discs_ok_pct", "disc%"), ("unreachable", "unrch"), ("sec_per_case", "s/case")]
     rows = [("perturbation",) + tuple(h for _k, h in cols)]
     for name, b in list(s["by_perturbation"].items()) + [("OVERALL", s["overall"])]:
         rows.append((name,) + tuple("-" if b.get(k) is None else str(b.get(k)) for k, _h in cols))
@@ -499,8 +546,9 @@ def _setup(cfg, wk):
     work = Path(cfg["work"])
     HIDDEN_DB = ih.hidden_db_create(work / f"hidden-{cfg['run']}-w{wk}.sqlite")
     use_index(cfg["index"])
-    http = ih.IndexHttp(cfg["index"], sidecar=cfg["sidecar"], hidden_db=HIDDEN_DB)
+    http = ih.IndexHttp(cfg["index"], sidecar=cfg["sidecar"], hidden_db=HIDDEN_DB, mb_data=cfg.get("mb_data"))
     full = ri.open_index(cfg["index"])                    # (whole: truth look-ups, set_hidden)
+    side = sqlite3.connect(f"file:{cfg.get('sidecar_plain') or cfg['sidecar']}?mode=ro", uri=True)
     rgs = {}
 
     def rg_of(gid):
@@ -508,7 +556,11 @@ def _setup(cfg, wk):
             row = full.execute("SELECT release_group_gid FROM main.release WHERE gid = ?", (gid,)).fetchone()
             rgs[gid] = row[0] if row else None
         return rgs[gid]
-    return http, full, rg_of
+
+    def group_visible(rg, hidden):
+        """RG's releases not HIDDEN (an older case's lookalike_only)."""
+        return sum(1 for g in gb.group_gids(full, side, rg) if g not in hidden)
+    return http, full, rg_of, group_visible
 
 
 def _done_ids(work: Path, run: str) -> set:
@@ -528,7 +580,7 @@ def worker(cfg, wk):
     """Run this worker's share of the cases (case i where i % workers == wk), appending each
     result to its own results file."""
     work = Path(cfg["work"])
-    http, full, rg_of = _setup(cfg, wk)
+    http, full, rg_of, group_visible = _setup(cfg, wk)
     done = _done_ids(work, cfg["run"])
     out = open(work / f"results-{cfg['run']}.w{wk}.jsonl", "a", encoding="utf-8")
     live = work / "live" / f"w{wk}"
@@ -539,7 +591,7 @@ def worker(cfg, wk):
         todo = [c for k, c in enumerate(todo) if k % cfg["workers"] == wk]
     else:
         gen = gb.Gen(cfg["index"], cfg["n"], seed=cfg["seed"], perturb=cfg["perturb"], work_dir=work / "cache",
-                     progress=(print if wk == 0 else None))
+                     progress=(print if wk == 0 else None), real=cfg.get("mb_data"))
         todo = [i for i in range(cfg["n"]) if i % cfg["workers"] == wk]
     t0, n_run = time.time(), 0
     for item in todo:
@@ -561,7 +613,8 @@ def worker(cfg, wk):
             gen_s = time.perf_counter() - tg
             ih.set_hidden(HIDDEN_DB, full, case.get("hidden_gids") or ())
             http.numeric_gids = set(case.get("numeric_title_gids") or ())   # (numeric_titles: the stub agrees)
-            r = run_case(case_dir, http, work, rg_of=rg_of, idem=cfg["idem"])
+            r = run_case(case_dir, http, work, rg_of=rg_of, idem=cfg["idem"],
+                         group_visible=group_visible)
             r["gen_seconds"] = round(gen_s, 2)
         except Exception as exc:                          # noqa: BLE001 - one case's failure is reported
             r = {"id": cid, "error": f"{type(exc).__name__}: {exc}", "trace": traceback.format_exc()[-2000:],
@@ -622,6 +675,11 @@ def main(argv=None):
                     help="work folder: cases, search sidecar, results, reports (default: %(default)s)")
     ap.add_argument("--keep", action="store_true", help="keep the generated cases after the run")
     ap.add_argument("--only", default="", help="only cases whose id contains this")
+    ap.add_argument("--real", action="store_true",
+                    help="generator version 6 with real titles, artists, dates and recording lengths, and the stub "
+                         "answering from the MusicBrainz data file (decision 20)")
+    ap.add_argument("--mb-data", default=str(gb.DEFAULT_MB_DATA),
+                    help="the MusicBrainz data file of --real (default: %(default)s)")
     a = ap.parse_args(argv)
     work = Path(a.work).expanduser().resolve()
     for bad in ("/media/", "/mnt/"):
@@ -634,6 +692,8 @@ def main(argv=None):
         meta = json.loads((cases_dir / "cases.json").read_text())
         index = meta["index"]
         run = f"cases-{cases_dir.name}"
+        if meta.get("real"):                              # (cases generated with --real: the stub agrees)
+            a.real, a.mb_data = True, meta["real"]
     else:
         if a.synthetic:
             index = str(work / "synthetic_index.sqlite")
@@ -642,13 +702,24 @@ def main(argv=None):
             index = str(Path(a.index).expanduser() if a.index else Path("~/.local/share/tagmender/release_index.sqlite").expanduser())
         cases_dir = None
         run = f"s{a.seed}-n{a.n}-{re.sub(r'[^a-z0-9_]+', '+', a.perturb)}"
+        if a.real:
+            run += "-real"
     if ri.open_index(index) is None:
         raise SystemExit(f"no usable release index at {index}")
     if a.fresh or a.synthetic:
         for f in list(work.glob(f"results-{run}.w*.jsonl")) + list(work.glob(f"worker-{run}-w*.json")):
             f.unlink()
-    sidecar = ih.build_sidecar(index, work / "cache", progress=print)
-    cfg = {"work": str(work), "index": index, "sidecar": str(sidecar), "run": run, "n": a.n, "seed": a.seed,
+    mb_data = None
+    if a.real:
+        mb_data = str(Path(a.mb_data).expanduser())
+        if ih.open_real(mb_data) is None:
+            raise SystemExit(f"--real: no usable MusicBrainz data file at {mb_data}")
+    # (the generator samples with the index's own sidecar in both modes - the same releases; the
+    # stub searches the real one with --real. Both built here, once, before the workers start)
+    plain = ih.build_sidecar(index, work / "cache", progress=print)
+    sidecar = ih.build_sidecar(index, work / "cache", progress=print, mb_data=mb_data) if mb_data else plain
+    cfg = {"work": str(work), "index": index, "sidecar": str(sidecar), "sidecar_plain": str(plain), "run": run,
+           "n": a.n, "seed": a.seed, "mb_data": mb_data,
            "perturb": a.perturb, "workers": max(1, a.workers), "idem": not a.no_idem, "keep": a.keep,
            "only": a.only, "cases": str(cases_dir) if cases_dir else None}
     if cfg["workers"] == 1:
@@ -678,6 +749,7 @@ def main(argv=None):
         for k, v in w.get("unknown_requests", {}).items():
             unknown[k] = unknown.get(k, 0) + v
     summary.update({"index": index, "seed": a.seed, "n": len(results), "perturb": a.perturb, "run": run,
+                    "real": mb_data, "gen_version": gb.GEN_VERSION,
                     "workers": cfg["workers"], "wall_seconds": round(wall, 1),
                     "wall_per_1000": round(1000 * wall / max(1, len(results)), 1),
                     "network_attempts": sum(w.get("network_attempts", 0) for w in workers_info),

@@ -25,12 +25,19 @@ different releases, a release's tracks under another artist, another performance
 title) - scored as unknown - and a known release whose track titles start with a number.
 Cases are generated one at a time (``Gen.case``): a run can stream, resume and run in parallel.
 
+--real (version 6, ARCHITECTURE_V2 decision 20): the files carry the releases' REAL track titles,
+track artists and dates from the local MusicBrainz data file (mb_data.sqlite, mb_local.py), and
+a track the index has no length for takes its recording's length - random only when neither is
+known; a unit whose every length is random is "unreachable" (scored apart). Without --real the
+files are as version 5 wrote them.
+
 Ground truth per case in ``<case>/case.json`` (see ``make_case``); the run is scored by
 tools/run_gen_benchmark.py.
 
     python3 tools/gen_benchmark.py --index PATH --n 100 --seed 1 --out DIR
     python3 tools/gen_benchmark.py --synthetic --n 20 --out DIR      # a FakeDump index
     python3 tools/gen_benchmark.py --index PATH --n 100 --seed 11 --perturb mix --out DIR
+    python3 tools/gen_benchmark.py --index PATH --n 100 --seed 11 --perturb mix --real --out DIR
 """
 from __future__ import annotations
 
@@ -57,12 +64,19 @@ for p in (ROOT, ROOT / "tools"):
 import release_index as ri  # noqa: E402
 import index_http as ih  # noqa: E402
 
-GEN_VERSION = 5                    # (5: same_title_other_artist holds other releases' lengths; 3: the review kinds - lying_identity, bonus_edition, inbox_unrelated, loose tracks;
-                                   # 4: NEG_KINDS - frankenstein, same_title_other_artist, numeric_titles, other_performance)
+GEN_VERSION = 6                    # (5: same_title_other_artist holds other releases' lengths; 3: the review kinds - lying_identity, bonus_edition, inbox_unrelated, loose tracks;
+                                   # 4: NEG_KINDS - frankenstein, same_title_other_artist, numeric_titles, other_performance;
+                                   # 6: --real - real titles, track artists, dates and recording lengths from the local
+                                   # MusicBrainz data; every case records its random lengths per unit ("random_lengths",
+                                   # "unreachable") and a hidden pressing's own group's visible releases
+                                   # ("own_group_visible"). Without --real a case's files are as version 5 wrote them)
 # (the library root every case is planned from: named as a music library is, never read as an
 # artist or an album)
 LIB_NAME = "Music"
 MAX_TRACKS = 1200                  # (a release of more audio tracks is not sampled)
+# (--real's data file: beside this computer's release index, named from the home folder - the
+# benchmark runner isolates XDG_DATA_HOME)
+DEFAULT_MB_DATA = Path("~/.local/share/tagmender/mb_data.sqlite").expanduser()
 STRATA = {"1": (1, 1), "2": (2, 2), "3-9": (3, 9), "10-80": (10, 80)}
 
 # --------------------------------------------------------------------------
@@ -519,9 +533,44 @@ class CaseWriter:
         self.log = []                 # (what was perturbed, for case.json)
         self.hidden = set()           # (release MBIDs hidden from the engine's index and the stub)
         self.numeric = False          # (track titles starting with a number: numeric_titles)
+        self.data = None              # (real mode: the MusicBrainz data file's connection - Gen sets it)
+        self._real = {}               # (gid -> its real release JSON, or None)
+        self.random_files = set()     # (files of a release track whose length was made up: none known)
+        self.extra_files = set()      # (files the release does not list: pregap, hidden, bonus track)
 
     def rel(self, p: Path) -> str:
         return str(p.relative_to(self.dir))
+
+    # ---- real mode (gen 6): what the local MusicBrainz data says of a release ----------------
+    def real(self, info) -> dict | None:
+        """INFO's release JSON from the data file (real mode), else None."""
+        if self.data is None:
+            return None
+        gid = info["gid"]
+        if gid not in self._real:
+            self._real[gid] = ih.real_release(self.data, gid)
+        return self._real[gid]
+
+    def year(self, info) -> int:
+        """The year a release's folders and tags carry: its real date's (real mode), else the
+        made-up year the stub serves (index_http.group_year)."""
+        return ih.real_year(self.real(info)) or ih.group_year(info.get("release_group_gid"), info["gid"])
+
+    def tracks(self, info) -> dict:
+        """{(disc, track): (title, track artist or None, recording length ms)}: the real titles,
+        artists and recording lengths in real mode (the stub serves the same), else
+        index_http.release_tracks' made-up titles."""
+        names = ih.release_tracks(info, numeric=self.numeric)
+        rt = ih.real_tracks(self.real(info))
+        out = {}
+        for k, (t, _rec) in names.items():
+            r = rt.get(k)
+            if r and r["title"]:
+                out[k] = (ih.numeric_title(r["title"]) if self.numeric else r["title"], r["artist"] or None,
+                          r["recording_length"] or 0)
+            else:
+                out[k] = (t, None, 0)
+        return out
 
     def begin_unit(self, info, media):
         """Decide, once per unit, what its perturbations do to it."""
@@ -590,13 +639,26 @@ class CaseWriter:
         """Write one disc's tracks into FOLDER; {relpath: disc position}."""
         gid, artist, pos = info["gid"], info.get("artist") or "", medium["position"]
         lens = medium["lengths_ms"] or [0] * medium["track_count"]
-        names = ih.release_tracks(info, numeric=self.numeric)
+        names = self.tracks(info)
         vinyl = ih.is_vinyl(medium["format"])
         vinyl_rip = "vinyl_rip" in self.perturb
-        real = [ln if ln > 0 else (lengths_override or {}).get((pos, i)) or self.rng.randint(90_000, 420_000)
-                for i, ln in enumerate(lens, 1)]
+        real, made_up = [], set()
+        for i, ln in enumerate(lens, 1):
+            if ln > 0:
+                real.append(ln)
+                continue
+            got = (lengths_override or {}).get((pos, i))
+            if got:
+                real.append(got)
+                continue
+            r = self.rng.randint(90_000, 420_000)       # (drawn either way: both modes lay a case out alike)
+            rec = names.get((pos, i), (None, None, 0))[2]
+            real.append(rec if rec and rec > 0 else r)  # (gen 6, real: the recording's length when known)
+            if not (rec and rec > 0):
+                made_up.add(i)
         real = self._lengths(pos, real, vinyl_rip)
         tracks = [(i, names[(pos, i)][0], ln) for i, ln in enumerate(real, 1)]
+        artists = {i: names[(pos, i)][1] for i in range(1, len(real) + 1)}
         up = self.unit_plan
         if up.get("missing") and up["missing"][0] == pos:
             tracks = [t for t in tracks if t[0] != up["missing"][1]]
@@ -619,8 +681,10 @@ class CaseWriter:
             base = getattr(self, "name_prefix", "") + base   # (two albums' loose tracks in one folder)
             tags = None
             if tags_mode != "none":
-                tags = {"title": title, "artist": artist, "albumartist": artist, "album": album_tag,
-                        "tracknumber": str(i), "date": str(year)}
+                tags = {"title": title, "artist": artists.get(i) or artist, "albumartist": artist,
+                        "album": album_tag, "tracknumber": str(i), "date": str(year)}
+                if self.data is not None and not ih.real_year(self.real(info)):
+                    tags.pop("date")                      # (real mode: no date known, none written)
                 if tags_mode == "correct":
                     tags.update({"discnumber": str(pos), "totaldiscs": str(total_discs),
                                  "tracktotal": str(len(lens))})
@@ -631,6 +695,10 @@ class CaseWriter:
             path = write_audio(folder / safe(base), self.audio, ln, tags, f"{self.dir.name}|{gid}|{pos}|{i}",
                                cd=not (vinyl or vinyl_rip))
             out[self.rel(path)] = pos
+            if i in made_up:
+                self.random_files.add(self.rel(path))
+            if i == 0 or i > len(lens):
+                self.extra_files.add(self.rel(path))
             self.n_files += 1
         return out
 
@@ -715,7 +783,7 @@ def make_set_case(cw: CaseWriter, conn, info, rng, relaxed, stratum, side=None):
     """A positive case: one release, its discs laid out one of the ways people do (and as
     CW.perturb perturbs it)."""
     artist, title = info.get("artist") or "", info.get("title") or ""
-    year = ih.group_year(info.get("release_group_gid"), info["gid"])
+    year = cw.year(info)
     media = _audio(info)
     n = len(media)
     layout = {"stratum": stratum, "discs": n, "format": _fmt_class(info), "known_lengths": _known(info),
@@ -814,6 +882,10 @@ def make_set_case(cw: CaseWriter, conn, info, rng, relaxed, stratum, side=None):
     if mode == "pressing_missing" and side is not None:
         hide = set(accept)
         siblings = [g for grp in unit["accept_groups"] for g in group_gids(conn, side, grp) if g not in hide]
+        # (gen 6, decision 20: the unit's OWN group's releases left - none, and the siblings are
+        # only lookalikes of unrelated groups: the scorer takes the album as unknown)
+        own = unit["group"]
+        unit["own_group_visible"] = sum(1 for g in (group_gids(conn, side, own) if own else []) if g not in hide)
         if siblings:
             unit.update({"accept_gids": [], "pressing_unprovable": True})
             layout["visible_siblings"] = len(siblings)
@@ -908,7 +980,7 @@ def make_artist_case(cw: CaseWriter, conn, side, sampler, rng):
         top = cw.lib / safe(artist)
         names = set()
         for o in picked:
-            year = ih.group_year(o.get("release_group_gid"), o["gid"])
+            year = cw.year(o)
             nm = safe(album_folder_name(rng, o, year))
             while nm in names:
                 nm += " (2)"
@@ -948,7 +1020,7 @@ def make_compilation_case(cw: CaseWriter, conn, sampler, rng):
             tags = "correct"
         names = set()
         for o in parts:
-            year = ih.group_year(o.get("release_group_gid"), o["gid"])
+            year = cw.year(o)
             top = cw.lib / safe(o.get("artist") or "Unknown")
             nm = safe(album_folder_name(rng, o, year))
             while nm in names:
@@ -994,7 +1066,7 @@ def make_inbox_case(cw: CaseWriter, conn, side, sampler, rng):
     top = cw.lib / rng.choice(["New folder", "Downloads", "Inbox"])
     hide = rng.random() < 0.5
     for k, o in enumerate(picked):
-        year = ih.group_year(o.get("release_group_gid"), o["gid"])
+        year = cw.year(o)
         tags = rng.choice(["none", "correct", "correct"])
         _standalone_unit(cw, conn, rng, o, top / safe(f"{o.get('artist')} - {o.get('title')}"), tags, year)
         if hide and k == 0:
@@ -1017,7 +1089,7 @@ def make_loose_case(cw: CaseWriter, conn, sampler, rng):
         return None
     top = cw.lib / "Downloads" / rng.choice(["loose", "New folder", "music"])
     for o in picked:
-        year = ih.group_year(o.get("release_group_gid"), o["gid"])
+        year = cw.year(o)
         cw.name_prefix = safe(f"{o.get('artist')} - ", 40)
         _standalone_unit(cw, conn, rng, o, top, "correct", year)
     cw.name_prefix = ""
@@ -1148,7 +1220,7 @@ def make_same_title_case(cw: CaseWriter, conn, side, sampler, rng):
     if not other:
         return None
     m = dict(m0, lengths_ms=other)
-    title, year = info.get("title") or "", ih.group_year(info.get("release_group_gid"), info["gid"])
+    title, year = info.get("title") or "", cw.year(info)
     fake = _made_up(rng)
     while fake.casefold() == (info.get("artist") or "").casefold():
         fake = _made_up(rng)
@@ -1176,7 +1248,7 @@ def make_numeric_case(cw: CaseWriter, conn, side, sampler, rng):
         return None
     m = _audio(info)[0]
     artist, title = info.get("artist") or "", info.get("title") or ""
-    year = ih.group_year(info.get("release_group_gid"), info["gid"])
+    year = cw.year(info)
     top = rng.choice([cw.lib / safe(artist) / safe(title), cw.lib / safe(f"{artist} - {title}")])
     cw.numeric = True
     files = cw.disc_files(info, m, top, "album_only", title, 1, year, "nn", False)
@@ -1235,6 +1307,20 @@ def plan_mix(n, rng):
     return kinds
 
 
+def mark_random_lengths(cw: CaseWriter) -> None:
+    """Each unit of a release (not a foreign one): how many of its files have a made-up length
+    (a track neither the index nor - real mode - its recording gives a length: "random_lengths"),
+    and "unreachable" when every file of the release's tracks has one - nothing in the files'
+    content can name it (decision 20: reported apart, never counted in album%)."""
+    for u in cw.units:
+        if u["role"] == "foreign":
+            continue
+        own = [f for f in u["files"] if f not in cw.extra_files]
+        k = sum(1 for f in own if f in cw.random_files)
+        u["random_lengths"] = k
+        u["unreachable"] = bool(own) and k == len(own)
+
+
 class Gen:
     """Generates case I of a run (INDEX, N, SEED, PERTURB) on its own: the case's release, layout and
     perturbations depend on (seed, i) only - not on the cases before it - so a run can be
@@ -1242,13 +1328,23 @@ class Gen:
     planned and deleted in turn (streaming: tools/run_gen_benchmark.py --stream).
 
     PERTURB: "none" (no perturbation), "mix" (choose_perturbations: most cases one), or
-    perturbation names joined by "," (every case those that apply to it)."""
+    perturbation names joined by "," (every case those that apply to it).
 
-    def __init__(self, index_path, n, seed=1, perturb="none", work_dir=None, progress=print):
+    REAL (gen 6): the local MusicBrainz data file (mb_data.sqlite, built from the same dump as
+    the index): the files carry the releases' real titles, track artists and dates, and a track
+    the index has no length for takes its recording's length (random only when neither is
+    known). The releases, layouts and perturbations are those of the same run without it (the
+    sampling and every random draw are the same)."""
+
+    def __init__(self, index_path, n, seed=1, perturb="none", work_dir=None, progress=print, real=None):
         self.index_path, self.n, self.seed, self.perturb = str(index_path), n, seed, perturb
         self.conn = ri.open_index(index_path)
         if self.conn is None:
             raise SystemExit(f"no usable release index at {index_path}")
+        self.real = str(Path(real).expanduser()) if real else None
+        self.data = ih.open_real(self.real) if self.real else None
+        if self.real and self.data is None:
+            raise SystemExit(f"no usable MusicBrainz data file at {self.real}")
         side_path = ih.build_sidecar(index_path, work_dir or Path(tempfile.gettempdir()) / "tm-genbench-cache",
                                      progress=progress)
         self.side = sqlite3.connect(f"file:{side_path}?mode=ro", uri=True)
@@ -1290,6 +1386,8 @@ class Gen:
     def close(self):
         self.side.close()
         self.conn.close()
+        if self.data is not None:
+            self.data.close()
 
     def perturbations(self, i) -> list[str]:
         kind = self.kinds[i][0]
@@ -1315,6 +1413,7 @@ class Gen:
         if cdir.exists():
             shutil.rmtree(cdir)
         cw = CaseWriter(cdir, crng, pert)
+        cw.data = self.data
         meta = None
         conn = self.conn
         if kind == "set":
@@ -1347,11 +1446,14 @@ class Gen:
             if cdir.exists():
                 shutil.rmtree(cdir)
             cw = CaseWriter(cdir, crng, pert if kind == "set" else [x for x in pert if x in _NEG_PERTS])
+            cw.data = self.data
             info, relaxed = self.sampler.pick("2")
             if not info:
                 return None
             meta = make_set_case(cw, conn, info, crng, relaxed + [f"no {kind} found"], "2", side=self.side)
-        case = {"id": cid, "gen_version": GEN_VERSION, "seed": self.seed, "plan_path": LIB_NAME, **meta,
+        mark_random_lengths(cw)
+        case = {"id": cid, "gen_version": GEN_VERSION, "seed": self.seed, "plan_path": LIB_NAME,
+                "real": bool(self.real), **meta,
                 "perturbations": cw.perturb, "perturb_log": cw.log, "audio": cw.audio,
                 "hidden_gids": sorted(cw.hidden),
                 "units": cw.units, "free_files": cw.free, "n_files": cw.n_files}
@@ -1360,7 +1462,7 @@ class Gen:
         return case
 
 
-def generate(index_path, out_dir, n=20, seed=1, work_dir=None, progress=print, perturb="none") -> list[dict]:
+def generate(index_path, out_dir, n=20, seed=1, work_dir=None, progress=print, perturb="none", real=None) -> list[dict]:
     """Write N cases into OUT_DIR (emptied first when it holds an earlier run); the case list."""
     out_dir = Path(out_dir)
     if out_dir.exists():
@@ -1369,7 +1471,7 @@ def generate(index_path, out_dir, n=20, seed=1, work_dir=None, progress=print, p
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
     g = Gen(index_path, n, seed=seed, perturb=perturb, work_dir=work_dir or out_dir.parent / "tm-genbench-cache",
-            progress=progress)
+            progress=progress, real=real)
     cases = []
     for i in range(n):
         case = g.case(i, out_dir)
@@ -1382,7 +1484,7 @@ def generate(index_path, out_dir, n=20, seed=1, work_dir=None, progress=print, p
                      f"{','.join(case['perturbations']) or '-':24} "
                      f"{json.dumps(case.get('layout'), ensure_ascii=False)[:130]}")
     (out_dir / "cases.json").write_text(json.dumps({"index": str(index_path), "seed": seed, "n": n,
-                                                    "perturb": perturb, "gen_version": GEN_VERSION,
+                                                    "perturb": perturb, "gen_version": GEN_VERSION, "real": real,
                                                     "cases": cases}, indent=1),
                                         encoding="utf-8")
     g.close()
@@ -1470,6 +1572,9 @@ def main(argv=None):
     ap.add_argument("--perturb", default="none",
                     help=f"none, mix, or perturbations joined by ',' "
                          f"({', '.join(PERTURBATIONS + NEW_PERTURBATIONS + NEG_KINDS)})")
+    ap.add_argument("--real", action="store_true",
+                    help="real titles, artists, dates and recording lengths from the MusicBrainz data file (gen 6)")
+    ap.add_argument("--mb-data", default=str(DEFAULT_MB_DATA), help="the data file of --real (default: %(default)s)")
     a = ap.parse_args(argv)
     out = Path(a.out).expanduser().resolve()
     for bad in ("/media/", "/mnt/"):
@@ -1481,7 +1586,7 @@ def main(argv=None):
         build_synthetic_index(index, seed=a.seed)
     if not index:
         index = str(ri.default_index_path())
-    generate(index, out, n=a.n, seed=a.seed, perturb=a.perturb)
+    generate(index, out, n=a.n, seed=a.seed, perturb=a.perturb, real=a.mb_data if a.real else None)
     print(f"written: {out}")
 
 

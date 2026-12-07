@@ -28,9 +28,16 @@ Everything it writes is under $TAGMENDER_REPLAY_HOME (default
   python3 tools/replay_capture.py --index-dirs          # walk the roots (names only, slow on NFS)
   python3 tools/replay_capture.py --map                 # match the inventory to folders
   python3 tools/replay_capture.py [--limit N] [--max-files 600] [--only TEXT] [--redo]
+  python3 tools/replay_capture.py --recapture-missing [RUN]   # RPL-1, see below
 
 Resume-safe: a case with a capture.json is skipped (unless --redo or its capture failed and
 --retry-failed).
+
+--recapture-missing: the cases the latest replay (runs/*-replay.json, or RUN) reported misses
+for - TagMender now asks something the recording does not hold - are planned online again from
+their recording, each recorded answer given from it, so only what is missing is asked (TagMender's
+own Http: its pace, User-Agent and the user's cache; one request at a time). Their skeletons stay
+as captured; their recordings and baselines (capture.json "recaptured") are completed.
 """
 from __future__ import annotations
 
@@ -45,6 +52,9 @@ _HOME = Path(os.environ.get("TAGMENDER_REPLAY_HOME") or "~/.local/share/tagmende
 _USER_STATE = Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "tagmender"
 os.environ["XDG_STATE_HOME"] = str(_HOME / "_scratch" / "state")
 os.environ["TAGMENDER_NO_PLUGINS"] = "1"
+# MusicBrainz's own answers only (LOC-1): a local MusicBrainz dump (mb_data.sqlite) would answer
+# inside Http.get_text, and the recording would keep those local answers as MusicBrainz's
+os.environ["TAGMENDER_NO_MB_LOCAL"] = "1"
 _ROOT = Path(__file__).resolve().parent.parent
 os.environ["TAGMENDER_DISCOGS_PLUGIN"] = str(_ROOT / "plugins_builtin" / "discogs")
 os.environ.pop("TAGMENDER_PACE_ALONE", None)
@@ -281,7 +291,21 @@ def capture_case(cfg, c: dict, max_files: int) -> dict:
             "captured_with": {"version": getattr(version, "VERSION", "?"), "ocr_version": ma.OCR_VERSION},
             "audio_files": n_audio}
     rec = rl.Recording()
-    work = _HOME / "_scratch" / cid
+    results, scores, seed_hits = plan_recorded(case, skel, cdir, folder, rec)
+    rl.write_json(cdir / "case.json", case)
+    rl.write_json(cdir / "record.json.gz", rec.as_dict())
+    return {"status": "ok", "seconds": round(time.time() - t0, 1), "results": results, "scores": scores,
+            "requests": {"http": len(rec.http), "raw": len(rec.raw), "index": len(rec.index), "fp": len(rec.fp),
+                         "ocr": len(rec.ocr), "from_user_cache": seed_hits}}
+
+
+def plan_recorded(case: dict, skel: dict, cdir: Path, folder: Path, rec) -> tuple[dict, dict, int]:
+    """CASE planned ONLINE (each variant, then again on its own output tags: rl.plan_variants,
+    the replay's own steps) with every answer recorded in REC. An answer REC already holds is
+    given from it, never asked again (a re-capture asks only what is missing). Sets
+    case["settings"]. Returns (results, scores, answers taken from the user's cache)."""
+    import engine
+    work = _HOME / "_scratch" / case["id"]
     if work.exists():
         shutil.rmtree(work)
     digests = [e["digest"] for e in skel["files"] if e.get("kind") == "image" and e.get("digest")]
@@ -306,12 +330,74 @@ def capture_case(cfg, c: dict, max_files: int) -> dict:
     except sqlite3.Error:
         pass
     scores = {v: rl.score_variant(skel, case["expected"], results[v], v) for v in results}
+    shutil.rmtree(work, ignore_errors=True)
+    return results, scores, seed_hits
+
+
+def latest_run() -> Path | None:
+    runs = sorted((_HOME / "runs").glob("*-replay.json")) if (_HOME / "runs").is_dir() else []
+    return runs[-1] if runs else None
+
+
+def recapture_case(cdir: Path, run_name: str) -> dict:
+    """RPL-1: an existing case completed with what its replay asked and the recording did not hold.
+    Its skeleton and what was recorded stay as they are; it is planned online again from them,
+    every recorded answer given from the recording, so only what is missing is asked - through
+    TagMender's own Http (its pace, shared with a running TagMender; its User-Agent; the user's
+    cache first), one request at a time as TagMender asks it. The recording, the case's settings
+    and its baseline (capture.json) are updated."""
+    import version
+    case = rl.read_json(cdir / "case.json")
+    skel = rl.read_json(cdir / "skeleton.json")
+    folder = Path(case["folder"])
+    if not folder.is_dir():
+        return {"status": "missing"}                      # (its fingerprints and scans come from there)
+    rec = rl.Recording.load(cdir / "record.json.gz")
+    before = {k: len(getattr(rec, k)) for k in ("http", "raw", "index", "fp", "ocr")}
+    t0 = time.time()
+    results, scores, seed_hits = plan_recorded(case, skel, cdir, folder, rec)
+    added = {k: len(getattr(rec, k)) - n for k, n in before.items()}
+    case["recaptured_with"] = {"version": getattr(version, "VERSION", "?")}
     rl.write_json(cdir / "case.json", case)
     rl.write_json(cdir / "record.json.gz", rec.as_dict())
-    shutil.rmtree(work, ignore_errors=True)
     return {"status": "ok", "seconds": round(time.time() - t0, 1), "results": results, "scores": scores,
-            "requests": {"http": len(rec.http), "raw": len(rec.raw), "index": len(rec.index), "fp": len(rec.fp),
-                         "ocr": len(rec.ocr), "from_user_cache": seed_hits}}
+            "added": added, "from_user_cache": seed_hits, "from_run": run_name}
+
+
+def recapture_missing(run: Path | None = None) -> int:
+    """Every case the latest replay (RUN: runs/<time>-replay.json) reported misses for, completed
+    (recapture_case). Returns how many were."""
+    run = run or latest_run()
+    if run is None:
+        say("no replay run yet (tools/replay_run.py)")
+        return 0
+    data = rl.read_json(run)
+    todo = [r for r in data.get("results") or () if r.get("misses") and r.get("id")]
+    say(f"{len(todo)} cases of {run.name} asked what was not recorded")
+    done = 0
+    for n, r in enumerate(todo, 1):
+        cdir = _HOME / "cases" / r["id"]
+        cap_p = cdir / "capture.json"
+        if not (cdir / "case.json").is_file() or not cap_p.is_file():
+            say(f"[{n}] {r['id']}: no such case")
+            continue
+        say(f"[{n}] {r['id']} ({r['misses']} missed)")
+        try:
+            got = recapture_case(cdir, run.name)
+        except Exception as exc:                          # noqa: BLE001 - one case's failure is reported
+            say(f"    -> error {type(exc).__name__}: {exc}"[:400])
+            continue
+        if got["status"] != "ok":
+            say(f"    -> {got['status']}: not completed")
+            continue
+        cap = rl.read_json(cap_p)
+        cap.update(results=got["results"], scores=got["scores"])
+        cap["recaptured"] = {**got["added"], "from_user_cache": got["from_user_cache"], "from_run": got["from_run"],
+                             "seconds": got["seconds"], "when": time.strftime("%Y-%m-%d %H:%M:%S")}
+        rl.write_json(cap_p, cap)
+        say(f"    -> added {got['added']} {got['seconds']}s")
+        done += 1
+    return done
 
 
 def main(argv=None):
@@ -323,7 +409,17 @@ def main(argv=None):
     ap.add_argument("--only", default="", help="only folders whose path contains TEXT")
     ap.add_argument("--redo", action="store_true", help="capture again cases captured before")
     ap.add_argument("--retry-failed", action="store_true", help="capture again cases whose capture failed")
+    ap.add_argument("--recapture-missing", nargs="?", const="", default=None, metavar="RUN",
+                    help="complete the cases the latest replay (or runs/RUN) reported misses for: only "
+                         "what was not recorded is asked")
     a = ap.parse_args(argv)
+    if a.recapture_missing is not None:
+        run = None
+        if a.recapture_missing:
+            run = Path(a.recapture_missing)
+            run = run if run.is_file() else _HOME / "runs" / a.recapture_missing
+        recapture_missing(run)
+        return 0
     cfg = load_config()
     if a.index_dirs:
         index_dirs(cfg)

@@ -6226,8 +6226,25 @@ def mb_search(http, album, cfg):
         return version_priority(album, catnos=[i.get("catalog-number") for i in r.get("label-info") or []],
                                 country=r.get("country"), formats=[m.get("format") for m in r.get("media") or []],
                                 title=r.get("title") or "", year=r.get("date"))
-    same.sort(key=prio)                                    # stable: search rank among equals
+
+    def agrees(r):
+        # QRY-11: a hit titled as your album and credited to your artist
+        return _mb_hit_artist_agrees(album, r) and mc.title_sim(album["title"], r.get("title") or "") > 0.85
+
+    def off_count(r):
+        t = _mb_hit_tracks(r)
+        return abs(t - n_files) if isinstance(t, int) else n_files
+    # (QRY-11: your catalogue number first, then your artist's before another's - another artist's
+    # same-titled release with your track count no longer goes before yours; stable: search rank)
+    same.sort(key=lambda r: (prio(r)[0], not _mb_hit_artist_agrees(album, r), prio(r)))
     chosen = (same or hits)[:cfg["mb_detail_fetch"] if same else 2]
+    # QRY-11: the hits whose title and artist are yours fetched whatever their track count (a file
+    # missing or one too many: Pendragon's 3-track "Red Shoes" for two files, never fetched while
+    # Elvis Costello's 2-track one was) - the three nearest your count (never more than
+    # mb_detail_fetch: none when it is 0)
+    have = {r.get("id") for r in chosen}
+    chosen += [r for r in sorted((r for r in hits if r.get("id") and agrees(r)),
+                                 key=off_count)[:min(3, cfg["mb_detail_fetch"])] if r["id"] not in have]
     # The pressing your folder names (its catalogue number or country) is fetched
     # whatever its track count: Kreator Endorama (2003 Art Music, AMG 099, Russia) is
     # a 15-track enhanced CD, and must not lose to the 13-track Japanese one unseen.
@@ -6259,7 +6276,10 @@ def mb_search(http, album, cfg):
     # Every version of the album (its release group): the edition with your track
     # count (bonus tracks, deluxe 2CD) or your pressing may not be among the hits.
     have = {r["id"] for r in chosen}
-    rg = next(((r.get("release-group") or {}).get("id") for r in (same or hits)
+    # (QRY-11: the group of a hit whose title and artist are yours - the nearest your track count -
+    # before another artist's with your count)
+    mine = sorted((r for r in hits if agrees(r)), key=lambda r: (_mb_hit_tracks(r) != n_files, off_count(r)))
+    rg = next(((r.get("release-group") or {}).get("id") for r in mine + (same or hits)
                if (r.get("release-group") or {}).get("id")), None)
     group = {}
     rg2_info, data2 = None, None
@@ -6290,7 +6310,8 @@ def mb_search(http, album, cfg):
         if not exact:
             # QRY-4: no version of that group has your track count (a single or a compilation of the
             # album's name came first: self-titled albums): the next group titled as your album too
-            rg2 = next((g["id"] for g in ((r.get("release-group") or {}) for r in hits)
+            # (QRY-11: your artist's first)
+            rg2 = next((g["id"] for g in ((r.get("release-group") or {}) for r in mine + hits)
                         if g.get("id") and g["id"] != rg
                         and mc.title_sim(album["title"], g.get("title") or "") > 0.85), None)
             if rg2:

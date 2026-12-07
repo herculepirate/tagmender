@@ -58,6 +58,7 @@ BASIC_FIELDS = ("albumartist", "artist", "album", "title", "tracknumber", "total
 CLASSICAL_BASIC = ("composer", "composersort")
 # TagMender's own markers (tagmender_source: the web page a Partial album's tags came from)
 ALWAYS = ("tagmender", "tagmender_reason", "tagmender_missing", "tagmender_source",
+          "tagmender_pressing", "tagmender_notes",      # (PRS-1: the pressing's tier and what decided it)
           "discogs_pressing")      # (PRF-1: the Discogs plugin's mark of an unproven pressing, both tools)
 # PRF-4: what the pressings your copy's code is on all share - written on an album whose pressing is
 # not proven only then (engine._album_only), at every level above Basic

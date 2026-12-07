@@ -2082,6 +2082,25 @@ def _split_together(albums):
                 a["conflicts"].append(f"the versions in {of} are split together or not at all: {why}")
 
 
+# HLD-1 (ARCHITECTURE_V2 1b: holds exist only for filing): the conflicts that are about filing only -
+# two layers or versions of a disc into one folder (MED-22c), one release's folders filed apart (DSC-11),
+# versions split together or not at all, a Windows path too long. Tagging in place resolves each; a
+# destination missing, a tagger script or plugin failing, a link written through or a lossy suspect held
+# by quality_action are no filing conflicts and still block.
+_FILING_CONFLICT = re.compile(r"\((?:MED-22c|DSC-11)\)|are split together or not at all|"
+                              r"too long for Windows' path length")
+
+
+def _filing_only(conflicts) -> bool:
+    """HLD-1: CONFLICTS are there and each is a filing conflict only (_FILING_CONFLICT)."""
+    return bool(conflicts) and all(_FILING_CONFLICT.search(str(c)) for c in conflicts)
+
+
+def _filing_why(conflicts) -> str:
+    """HLD-1: the note's words for an album kept where it is for CONFLICTS (no "held for review")."""
+    return "; ".join(dict.fromkeys(re.sub(r";? held for review", "", str(c)).strip() for c in conflicts))
+
+
 def _left_in_place(entry, why) -> None:
     """SET-0: an album the plan would still split, left where it is: its files tagged in place,
     nothing moved or copied (its companions stay too)."""
@@ -3055,6 +3074,9 @@ class Planner:
         # one version of an album found in one folder with another (engine._versions_split,
         # _discs_split): into a folder of its own
         vsplit = getattr(prop, "split", None) if identified else None
+        # HLD-1: why filing this album would conflict, when it is planned again tagged where it is
+        kept_here = str((self.__dict__.get("_filing_kept") or {}).get(id(prop)) or "") \
+            if identified and op in ("move", "in_place") else ""
         flat = False
         if vsplit:
             entry["split"] = {k: vsplit[k] for k in ("of", "index", "count")}
@@ -3092,6 +3114,15 @@ class Planner:
                                       f"not moved to the unresolved folder (SET-0)")
                 ua = "mark"
             op = "move" if ua == "move" else "in_place"
+        elif kept_here:
+            # HLD-1 (ARCHITECTURE_V2 1b, §6 decision 9(d)): filing it would conflict (MED-22c, DSC-11,
+            # versions split together or not at all, a Windows path too long) - a hold for filing only:
+            # planned again tagged where it is, never blocked for it
+            entry["notes"].append(kept_here + ": tagged in place, not "
+                                  + ("moved" if op == "move" or vsplit else "renamed") + " (HLD-1)")
+            entry.pop("split", None)
+            entry.pop("split_with", None)
+            op, vsplit = "in_place", None
         elif vsplit and not (op in ("copy", "move") and identified and getattr(prop, "kept_in_place", "")
                              and not self.asked_to_file(prop, partial=True)):
             # (review 2026-12-07: a closest split into versions is never filed on it, beside neither -
@@ -3311,7 +3342,7 @@ class Planner:
         # rename_in_place: an album tagged where it is gets its files' names from the naming
         # script too (only the file names: its folders stay as they are), at the rename level
         renaming = op == "in_place" and identified and organize_ok and bool(p.get("rename_in_place")) and \
-            not vsplit and not flat
+            not vsplit and not flat and not kept_here
         # your edits of fields the naming script reads (a disc number, the album's title): the
         # files are named with your values (apply_edits writes them after); recorded, so an edit
         # made later on the preview shown is known to need a new preview (edit_renames)
@@ -4061,7 +4092,7 @@ class Planner:
             self._join_files(entry, prop)
         if identified and op == "in_place" and not renaming:
             _disc_folder_moves(entry, targets, _proven(prop))   # DSC-19
-        if identified:
+        if identified and not kept_here:                 # (HLD-1: tagged where it is, nothing filed)
             # MED-22c: never two layers of one disc in one folder - in this plan, or beside a copy of
             # another layer already there (a CD layer's "Disc 01" for an SACD layer's files)
             by_src = {str(k): v for k, v in targets.items()}
@@ -4087,7 +4118,7 @@ class Planner:
                 if _layer_there(key_[0], me_, disc_, media_, self._planned):
                     entry["conflicts"].append(f"{Path(key_[0]).name}: another layer of disc {disc_} of this release "
                                               "is filed in this folder; held for review (MED-22c)")
-        if getattr(prop, "one_release_folders", None) and entry["files"] and \
+        if getattr(prop, "one_release_folders", None) and entry["files"] and not kept_here and \
                 self._one_release_home(entry, prop) is None:
             # DSC-11: album folders one release joins are filed into one album folder - never
             # spread over several (their tags naming it otherwise): held for review
@@ -4139,6 +4170,7 @@ class Planner:
                                       " failed while this album's files were named and is switched off; "
                                       "preview it again for names made without it (" + late[0][1] + ")")
         if entry["conflicts"]:
+            # (HLD-1: one blocked for filing only is planned again tagged where it is - build)
             entry["status"] = "blocked"
             return entry
         # 4. companion files go with an album that moves or is copied
@@ -5565,6 +5597,8 @@ class Planner:
                 _left_in_place(albums[i], why)
         elif kept and not set(kept) <= set(before):
             keep = {k: self.__dict__[k] for k in self._TRIAL_SHARED if k in self.__dict__}
+            # (HLD-1's albums kept where they are stay so)
+            keep.update({k: self.__dict__[k] for k in ("_filing_kept", "_filing_passes") if k in self.__dict__})
             job, passes, args = self.job, self.__dict__.get("_set_passes", 0) + 1, self._init_args
             self.__dict__.clear()
             self.__init__(**args)
@@ -5573,6 +5607,22 @@ class Planner:
             return self.build(proposals)
         self._layers_apart(albums)
         _split_together(albums)
+        # HLD-1: an album blocked across the plan for filing only (MED-22c's layers, versions split
+        # together or not at all) is planned again tagged where it is, as SET-0's are above (twice at most)
+        filing = {id(pr): _filing_why(a["conflicts"]) for pr, a in zip(proposals, albums)
+                  if pr.status == "identified" and a.get("status") == "blocked" and _filing_only(a.get("conflicts"))
+                  and self.profile["operation"] in ("move", "in_place")}
+        held_before = self.__dict__.get("_filing_kept") or {}
+        if filing and not set(filing) <= set(held_before) and self.__dict__.get("_filing_passes", 0) < 2:
+            keep = {k: self.__dict__[k] for k in self._TRIAL_SHARED if k in self.__dict__}
+            carried = {k: self.__dict__[k] for k in ("_set_kept", "_set_passes") if k in self.__dict__}
+            job, passes, args = self.job, self.__dict__.get("_filing_passes", 0) + 1, self._init_args
+            self.__dict__.clear()
+            self.__init__(**args)
+            self.__dict__.update(keep)
+            self.__dict__.update(carried)
+            self.job, self._filing_kept, self._filing_passes = job, {**held_before, **filing}, passes
+            return self.build(proposals)
         _sets_missing(albums)
         for a in albums:                                  # (your edits: kept by a new preview)
             e = edit_for(self.edits, a["source_dir"], [fe["src"] for fe in a["files"]] or a.get("album_files"))

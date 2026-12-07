@@ -1051,6 +1051,9 @@ class GenBench7(unittest.TestCase):
             self.assertTrue(u["check_discs"])
             folders = c["layout"]["disc_folders"]
             self.assertGreaterEqual(sum(1 for d in folders if d["original"]), max(2, (len(folders) + 1) // 2))
+            # (each original album one disc's: one album's mixes on three discs is no box of albums)
+            groups = [self._info(d["original"])["release_group_gid"] for d in folders if d["original"]]
+            self.assertEqual(len(groups), len(set(groups)), c["id"])
             for d in folders:
                 files = sorted((f for f, p in u["files"].items() if p == d["position"]), key=lambda f: Path(f).name)
                 self.assertTrue(files)

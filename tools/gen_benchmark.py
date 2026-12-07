@@ -1495,8 +1495,10 @@ def make_soundboard_case(cw: CaseWriter, conn, side, sampler, rng):
 
 def original_albums(conn, sampler, info, need=1) -> dict:
     """{disc position: the standalone single-disc release of INFO's own artist (another release
-    group) holding exactly that disc by its lengths} - stopped once NEED can no longer be met."""
-    out, artist = {}, (info.get("artist") or "").casefold()
+    group) holding exactly that disc by its lengths} - each album (release group) one disc's at
+    most (one album's mixes on three discs is no box of albums); stopped once NEED can no longer
+    be met."""
+    out, artist, used = {}, (info.get("artist") or "").casefold(), set()
     aud = _audio(info)
     misses = 0
     for m in aud:
@@ -1508,11 +1510,12 @@ def original_albums(conn, sampler, info, need=1) -> dict:
                     continue
                 o = ri.release_info(conn, hit["release"])
                 if (o and len(_audio(o)) == 1 and sampler.usable(o) and (o.get("artist") or "").casefold() == artist
-                        and o.get("release_group_gid") != info.get("release_group_gid")):
+                        and o.get("release_group_gid") not in used | {info.get("release_group_gid")}):
                     got = o
                     break
         if got:
             out[m["position"]] = got
+            used.add(got.get("release_group_gid"))
         else:
             misses += 1
             if len(aud) - misses < need:

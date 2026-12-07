@@ -6302,6 +6302,12 @@ def mb_search(http, album, cfg):
                         seen.add(r["id"])
                         hits.append(r)
     same = [r for r in hits if _mb_hit_tracks(r) == n_files]
+    if album.get("artist_unknown"):
+        # ARU-1: the artists the title's hits are credited to (two or more: no length decides)
+        album["title_hit_artists"] = sorted({
+            credit for r in hits if mc.title_sim(album["title"], r.get("title") or "") >= cfg["auto_min_title"]
+            for credit in ["".join(f"{(c or {}).get('name') or ''}{(c or {}).get('joinphrase') or ''}"
+                                   for c in r.get("artist-credit") or ())] if credit.strip()})
 
     def prio(r):
         return version_priority(album, catnos=[i.get("catalog-number") for i in r.get("label-info") or []],
@@ -7093,6 +7099,12 @@ def discogs_search(http, album, cfg, dm):
         return s + (0.05 if str(r.get("year") or "") == str(album["year"] or "") else 0)
 
     results.sort(key=pre, reverse=True)
+    if album.get("artist_unknown"):
+        # ARU-1: the artists the title's hits are credited to (its own key: MusicBrainz's search
+        # may run beside this one)
+        album["title_hit_artists_dg"] = sorted({
+            dm.clean_artist_name(a) for a, t in (dm.split_discogs_title(r.get("title", "")) for r in results)
+            if a.strip() and mc.title_sim(album["title"], t) >= cfg["auto_min_title"]})
     out = []
     picked = results[:cfg["discogs_detail_fetch"]]
     picked += [r for r in must[:3] if r not in picked]       # (a 2016 SACD among the 1971 LPs)

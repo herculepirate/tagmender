@@ -133,5 +133,95 @@ class ARU1_FolderNamesTheArtist(te.Base):
         self.assertEqual(p.status, "identified", p.why)
 
 
+CFG = dict(mc.DEFAULT_CFG, preferred_countries=[])
+
+
+def aru_album(**kw):
+    a = {"artist": "New folder", "title": "Symphony No. 5", "year": 0, "discs": 1, "artist_unknown": True,
+         "tracks": [{"disc": 1, "num": i + 1, "title": f"T{i}", "secs": 100.0 * (i + 1)} for i in range(4)],
+         "barcodes": set(), "catnos": set()}
+    a.update(kw)
+    return a
+
+
+def aru_cand(secs, artist, rid="r1", title="Symphony No. 5"):
+    return {"id": rid, "title": title, "artist": artist, "year": 2007, "country": "DE", "barcodes": set(),
+            "catnos": set(), "labels": [], "formats": ["CD"], "disc_count": 1,
+            "tracks": [{"disc": 1, "num": i + 1, "title": f"T{i}", "secs": s} for i, s in enumerate(secs)]}
+
+
+class ARU1_Strict(unittest.TestCase):
+    EXACT = [100.0, 200.5, 300.0, 399.5]
+
+    def test_ARU1_every_length_within_a_second(self):
+        s = mc.score_candidate(aru_album(), aru_cand(self.EXACT, "Bernstein"), CFG)
+        self.assertTrue(mc.artist_unknown_fits(s, CFG))
+        # (another performance of the work, every movement 2 s longer: within the album tolerance, not a rip's)
+        s = mc.score_candidate(aru_album(), aru_cand([102.0, 202.0, 302.0, 402.0], "Karajan"), CFG)
+        self.assertEqual(s["dur_frac"], 1.0)
+        self.assertFalse(mc.artist_unknown_fits(s, CFG))
+
+    def test_ARU1_the_title_found_by_two_artists_is_held(self):
+        mine = mc.score_candidate(aru_album(), aru_cand(self.EXACT, "Bernstein"), CFG)
+        other = mc.score_candidate(aru_album(), aru_cand([130.0, 260.0, 330.0, 480.0], "Karajan", "r2"), CFG)
+        self.assertEqual(mc.classify([mine], CFG)["status"], "auto")
+        res = mc.classify([mine, other], CFG)
+        self.assertNotEqual(res["status"], "auto", res["why"])
+        # (the title's search hits by another artist, never fetched: held too)
+        hits = mc.score_candidate(aru_album(title_hit_artists=["Bernstein", "Karajan"]),
+                                  aru_cand(self.EXACT, "Bernstein"), CFG)
+        self.assertNotEqual(mc.classify([hits], CFG)["status"], "auto")
+        # (the same artist credited twice is one artist)
+        one = mc.score_candidate(aru_album(title_hit_artists=["Bernstein", "bernstein"]),
+                                 aru_cand(self.EXACT, "Bernstein"), CFG)
+        self.assertEqual(mc.classify([one], CFG)["status"], "auto")
+
+    def test_ARU1_the_searches_record_the_titles_artists(self):
+        class Http:
+            def get_json(self, url, host):
+                if "/ws/2/release/?" in url:
+                    return {"releases": [
+                        {"id": "r1", "title": "Symphony No. 5", "track-count": 4,
+                         "artist-credit": [{"name": "Bernstein", "joinphrase": ""}]},
+                        {"id": "r2", "title": "Symphony No. 5", "track-count": 4,
+                         "artist-credit": [{"name": "Karajan", "joinphrase": ""}]},
+                        {"id": "r3", "title": "Other Title", "track-count": 4,
+                         "artist-credit": [{"name": "Somebody", "joinphrase": ""}]}]}
+                return None
+        album = aru_album(catno_search=[], label_catnos=[])
+        ma.mb_search(Http(), album, CFG)
+        self.assertEqual(sorted(album["title_hit_artists"]), ["Bernstein", "Karajan"])
+        known = aru_album(artist_unknown=False, catno_search=[], label_catnos=[])
+        ma.mb_search(Http(), known, CFG)
+        self.assertNotIn("title_hit_artists", known)
+
+
+class ARU1_StrictEngine(te.Base):
+    def go(self, rels):
+        d = self.album("Downloads", "Symphony No. 5", n=4, folder="New folder", albumartist="")
+        eng = self.engine(te.FakeHttp(mb=rels))
+        return eng.identify(eng.albums_in(d)[0])
+
+    def test_ARU1_another_performer_two_seconds_off_not_written(self):
+        other = te.mb_release("mb-k", "Berliner Philharmoniker, Karajan", "Symphony No. 5",
+                              lens=[12000, 22000, 32000, 42000], aid="a-k")
+        p = self.go([other])
+        self.assertNotEqual(p.status, "identified", p.why)
+
+    def test_ARU1_two_performers_of_the_title_not_written(self):
+        other = te.mb_release("mb-k", "Berliner Philharmoniker, Karajan", "Symphony No. 5",
+                              lens=[12000, 22000, 32000, 42000], aid="a-k")
+        mine = te.mb_release("mb-b", "New York Philharmonic, Bernstein", "Symphony No. 5",
+                             lens=[10000, 20000, 30000, 40000], aid="a-b")
+        p = self.go([other, mine])
+        self.assertNotEqual(p.status, "identified", p.why)
+
+    def test_ARU1_one_artist_every_length_within_a_second_written(self):
+        mine = te.mb_release("mb-b", "New York Philharmonic, Bernstein", "Symphony No. 5",
+                             lens=[10000, 20500, 30000, 39500], aid="a-b")
+        p = self.go([mine])
+        self.assertEqual(p.status, "identified", p.why)
+
+
 if __name__ == "__main__":
     unittest.main()

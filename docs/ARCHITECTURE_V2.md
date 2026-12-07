@@ -417,3 +417,16 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    classes on evidence, each gated on the benchmark (false identifications not above 3, wrong
    joins 0, held 0, idempotence not below 99.5 %). The analysis puts fixes 1-7 at about 97 %; the
    rest needs content data the offline benchmark lacks (recording / fingerprint search: steps 3, 6).
+14. **Accuracy wave A (mine, 2026-12-07, open to the owner; QRY-11, QRY-12, TTL-2, ARU-1, TRK-13,
+   TIE-9, ORN-1, IDX-1 amended):** merged at 396ab56; gate (seed 11, n=1000, mix): right album
+   86.4 % -> 91.4 %, false identifications 3, held 0, wrong joins 0, wrong moves 14, idempotent
+   99.6 %; full suite 7,092 tests. An independent review then found ways to write a WRONG album that
+   the benchmark cannot see, because every generated case comes from the index: chance length
+   matches for albums in no database (40 % of random 5-track albums get an aligned hit), a same-named
+   album of another era, a title beginning with a number read as a disc, an artist named only in the
+   album folder ignored, another performer of the same work. Decided: a wrong album written is worse
+   than an unresolved one, so each is fixed before wave A counts as done; content identification
+   stays at 6 tracks; the benchmark gains negatives (albums in no database, same titles by other
+   artists, numeric titles, other performers of one work) so the gate measures false
+   identifications where they happen. An album written album-wide from its original by names
+   (ORN-1) or by an aligned index hit is tagged in place, never filed (WAT-2 amended).

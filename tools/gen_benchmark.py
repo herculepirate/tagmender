@@ -20,6 +20,9 @@ PERTURBATIONS (--perturb mix, or names): what real collections do to that - rips
 drift, vinyl rips, MP3 / M4A files with encoder delay, a track missing or one extra, tags that
 lie, and releases hidden from the index the engine sees ("not in the database", a pressing not
 there, a Discogs-only release). Each case records its perturbations; see PERTURBATIONS below.
+And albums in no database that still look like one (NEG_KINDS: a frankenstein of real lengths of
+different releases, a release's tracks under another artist, another performance of a release's
+title) - scored as unknown - and a known release whose track titles start with a number.
 Cases are generated one at a time (``Gen.case``): a run can stream, resume and run in parallel.
 
 Ground truth per case in ``<case>/case.json`` (see ``make_case``); the run is scored by
@@ -54,7 +57,8 @@ for p in (ROOT, ROOT / "tools"):
 import release_index as ri  # noqa: E402
 import index_http as ih  # noqa: E402
 
-GEN_VERSION = 3                    # (3: the review kinds - lying_identity, bonus_edition, inbox_unrelated, loose tracks)
+GEN_VERSION = 4                    # (3: the review kinds - lying_identity, bonus_edition, inbox_unrelated, loose tracks;
+                                   # 4: NEG_KINDS - frankenstein, same_title_other_artist, numeric_titles, other_performance)
 # (the library root every case is planned from: named as a music library is, never read as an
 # artist or an album)
 LIB_NAME = "Music"
@@ -434,6 +438,31 @@ _HIDES_AS = {"lying_identity": "not_in_db", "bonus_edition": "pressing_missing"}
 EXTRA_SHARE = 0.12
 _SECONDARY = ("drift", "mp3", "m4a", "bad_tags")
 _NEG_PERTS = ("drift", "mp3", "m4a", "bad_tags", "missing_track", "extra_track")
+# (2026-12-07, ARCHITECTURE_V2 3.8b, decision 14: FALSE identifications where they really happen -
+# albums in no database whose lengths or names still look like one that is. Case kinds of their
+# own, each recorded as its perturbation; N1, N2, N4 are scored as unknown - right only when no
+# release and no release group is claimed, a claim is a false_id)
+# frankenstein   (N1) 5-12 files whose lengths are real track lengths of DIFFERENT index releases
+#                (one each, different release groups: no release holds them), untagged or tagged as a
+#                made-up album of a made-up artist, in a neutral folder ("New folder", "Stuff",
+#                "Downloads") or an "Artist - Album" folder of made-up names
+# same_title_other_artist  (N2) a single-disc release's tracks and lengths tagged / foldered as a
+#                made-up artist's; the release and every release of the same discs hidden, its group's
+#                other releases kept - the same title by the real artist is still in the index
+# numeric_titles (N3) a single-disc release, kept and known, whose track titles start with a number
+#                ("2 Minutes To Midnight": index_http.numeric_title, the stub serving the same) in files
+#                named "NN-<title>" tagged album / artist / title / track, no disc tag - a normal known
+#                case (identified right, one disc: its disc numbers checked)
+# other_performance  (N4) a single-disc release's title and track count, each length 1.5-3 s off
+#                (another performance), tagged with the album title and track numbers but NO artist,
+#                in a neutral folder; the release and every release of the same discs hidden
+NEG_KINDS = ("frankenstein", "same_title_other_artist", "numeric_titles", "other_performance")
+# (a "mix" run: a case the EXTRA_SHARE stream left alone becomes one of these with NEG_SHARE, by
+# a stream of its own - weights 3:2:2:2, of 1000 cases ~18, 12, 12, 12; every other case
+# stays exactly as it was)
+NEG_SHARE = 0.06
+NEG_WEIGHTS = (3, 2, 2, 2)
+_NEUTRAL = ("New folder", "Stuff", "Downloads")
 
 
 def choose_perturbations(rng: random.Random, kind: str) -> list[str]:
@@ -489,6 +518,7 @@ class CaseWriter:
         self.unit_plan = {}           # (begin_unit: this unit's missing / extra track, odd track, tags)
         self.log = []                 # (what was perturbed, for case.json)
         self.hidden = set()           # (release MBIDs hidden from the engine's index and the stub)
+        self.numeric = False          # (track titles starting with a number: numeric_titles)
 
     def rel(self, p: Path) -> str:
         return str(p.relative_to(self.dir))
@@ -560,7 +590,7 @@ class CaseWriter:
         """Write one disc's tracks into FOLDER; {relpath: disc position}."""
         gid, artist, pos = info["gid"], info.get("artist") or "", medium["position"]
         lens = medium["lengths_ms"] or [0] * medium["track_count"]
-        names = ih.release_tracks(info)
+        names = ih.release_tracks(info, numeric=self.numeric)
         vinyl = ih.is_vinyl(medium["format"])
         vinyl_rip = "vinyl_rip" in self.perturb
         real = [ln if ln > 0 else (lengths_override or {}).get((pos, i)) or self.rng.randint(90_000, 420_000)
@@ -580,6 +610,8 @@ class CaseWriter:
         for i, title, ln in tracks:
             if name_style == "track":
                 base = f"Track {i:02d}"
+            elif name_style == "nn":                      # ("03-2 Minutes To Midnight")
+                base = f"{i:02d}-{title}"
             else:
                 base = f"{i:02d} - {title}"
             if flat_prefix:
@@ -994,6 +1026,174 @@ def make_loose_case(cw: CaseWriter, conn, sampler, rng):
             "release": {"gids": [o["gid"] for o in picked]}}
 
 
+def _made_up(rng, k=2) -> str:
+    return " ".join(w.capitalize() for w in rng.sample(ih._WORDS, k))
+
+
+def _unknown_unit(name, files, gid=None, group=None) -> dict:
+    """A unit no release the engine sees holds: right only when nothing is claimed."""
+    return {"name": name, "role": "album", "gid": gid, "group": group, "accept_gids": [], "accept_groups": [],
+            "containing_gids": [], "files": files, "keep_together": True, "must_join": True,
+            "check_discs": False, "expect_unknown": True}
+
+
+def _hide_pressing(cw, conn, side, info, lengths) -> dict:
+    """Hide INFO and every release of the same discs (LENGTHS) from the engine and the stub; its
+    group's other releases stay. {hidden, title_visible (the group's releases left)}."""
+    hide = set(equivalents(conn, [lengths], info["gid"]))
+    grp = info.get("release_group_gid")
+    left = [g for g in (group_gids(conn, side, grp) if grp and side is not None else []) if g not in hide]
+    cw.hidden.update(hide)
+    return {"hidden": len(hide), "title_visible": len(left)}
+
+
+def _real_artist(info) -> bool:
+    a = (info.get("artist") or "").strip().casefold()
+    return bool(a) and a not in ("various artists", "[unknown]", "[anonymous]")
+
+
+def make_frankenstein_case(cw: CaseWriter, conn, sampler, rng):
+    """N1 (NEGATIVE, unknown): 5-12 files of real track lengths taken from different releases -
+    no release holds them - untagged or tagged as a made-up album, in a neutral or a made-up
+    "Artist - Album" folder."""
+    k = rng.randint(5, 12)
+    lens, sources, groups = [], [], set()
+    for _ in range(k * 30):
+        info, _r = sampler.pick("1", known=True, tries=200)
+        if not info:
+            break
+        g = info.get("release_group_gid") or info["gid"]
+        cand = [x for x in (_audio(info)[0]["lengths_ms"] or []) if 60_000 < x < 600_000]
+        if g in groups or not cand:
+            continue
+        lens.append(rng.choice(cand))
+        sources.append(info["gid"])
+        groups.add(g)
+        if len(lens) == k:
+            break
+    if len(lens) < 5:
+        return None
+    try:
+        if any(r["kind"] == "whole" for r in ri.releases_for_discs(conn, [lens], partial_limit=0)):
+            return None                                   # (some release holds them after all)
+    except sqlite3.Error:
+        pass
+    tagged = rng.random() < 0.5
+    artist, album = _made_up(rng), _made_up(rng, rng.choice([1, 2, 3]))
+    year = rng.randint(1965, 2022)
+    neutral = rng.random() < 0.5
+    top = cw.lib / (rng.choice(_NEUTRAL) if neutral else safe(f"{artist} - {album}"))
+    names = rng.random() < 0.6 or tagged
+    files = {}
+    for i, ln in enumerate(lens, 1):
+        title = _made_up(rng, rng.choice([2, 3]))
+        tags = ({"title": title, "artist": artist, "albumartist": artist, "album": album, "tracknumber": str(i),
+                 "date": str(year)} if tagged else None)
+        base = f"{i:02d} - {title}" if names else f"Track {i:02d}"
+        p = write_audio(top / safe(base), cw.audio, ln, tags, f"{cw.dir.name}|frank|{i}")
+        files[cw.rel(p)] = 1
+        cw.n_files += 1
+    cw.units.append(_unknown_unit("frankenstein", files))
+    return {"kind": "frankenstein", "expect": "unknown",
+            "layout": {"tracks": len(lens), "tags": "made_up" if tagged else "none",
+                       "parent": "neutral" if neutral else "artist_album", "parent_name": top.name},
+            "release": {"sources": sources, "title": album if tagged else None, "artist": artist if tagged else None}}
+
+
+def _pick_single(sampler, side, conn, siblings=False):
+    """A single-disc release of known lengths and a real artist (with SIBLINGS: its release group
+    holding other releases too - relaxed when none is found)."""
+    def want(inf):
+        if not _real_artist(inf):
+            return False
+        if siblings:
+            grp = inf.get("release_group_gid")
+            return bool(grp and side is not None and len(group_gids(conn, side, grp, limit=2)) > 1)
+        return True
+    info, relaxed = sampler.pick("1", "cd", True, tries=1500, want=want)
+    if info is None and siblings:
+        info, relaxed = sampler.pick("1", "cd", True, tries=1500, want=_real_artist)
+        relaxed = list(relaxed) + ["siblings"]
+    return info, relaxed
+
+
+def make_same_title_case(cw: CaseWriter, conn, side, sampler, rng):
+    """N2 (NEGATIVE, unknown): a release's tracks and lengths tagged and foldered as a made-up
+    artist's; the release (and the same discs) hidden, its group's other releases kept."""
+    info, relaxed = _pick_single(sampler, side, conn, siblings=True)
+    if not info:
+        return None
+    m = _audio(info)[0]
+    title, year = info.get("title") or "", ih.group_year(info.get("release_group_gid"), info["gid"])
+    fake = _made_up(rng)
+    while fake.casefold() == (info.get("artist") or "").casefold():
+        fake = _made_up(rng)
+    tags = rng.choice(["album_only", "correct", "none"])
+    where = rng.choice(["artist_album", "artist/album"] + (["neutral"] if tags != "none" else []))
+    top = {"artist_album": cw.lib / safe(f"{fake} - {title}"), "artist/album": cw.lib / safe(fake) / safe(title),
+           "neutral": cw.lib / rng.choice(_NEUTRAL)}[where]
+    cw.unit_plan = {"tags": {"artist": fake, "albumartist": fake}}
+    files = cw.disc_files(info, m, top, tags, title, 1, year, "title", False)
+    cw.unit_plan = {}
+    cw.log.append({"unit": info["gid"], "same_title_other_artist": fake})
+    lay = _hide_pressing(cw, conn, side, info, m["lengths_ms"])
+    cw.units.append(_unknown_unit("same_title_other_artist", files, info["gid"], info.get("release_group_gid")))
+    return {"kind": "same_title_other_artist", "expect": "unknown",
+            "layout": {"tags": tags, "parent": where, "relaxed": relaxed, **lay},
+            "release": {"gid": info["gid"], "title": title, "artist": info.get("artist"), "tagged_artist": fake,
+                        "tracks": m["track_count"]}}
+
+
+def make_numeric_case(cw: CaseWriter, conn, side, sampler, rng):
+    """N3 (KNOWN): a release whose track titles start with a number, files "NN-<title>" tagged
+    album / artist / title / track, no disc tag: identified right, one disc."""
+    info, relaxed = _pick_single(sampler, side, conn)
+    if not info:
+        return None
+    m = _audio(info)[0]
+    artist, title = info.get("artist") or "", info.get("title") or ""
+    year = ih.group_year(info.get("release_group_gid"), info["gid"])
+    top = rng.choice([cw.lib / safe(artist) / safe(title), cw.lib / safe(f"{artist} - {title}")])
+    cw.numeric = True
+    files = cw.disc_files(info, m, top, "album_only", title, 1, year, "nn", False)
+    accept = equivalents(conn, [m["lengths_ms"]], info["gid"])
+    cw.units.append({"name": "release", "role": "release", "gid": info["gid"], "group": info.get("release_group_gid"),
+                     "accept_gids": accept, "accept_groups": groups_of(conn, accept),
+                     "containing_gids": containing(conn, [m["lengths_ms"]], accept),
+                     "files": files, "keep_together": True, "must_join": True, "check_discs": True})
+    return {"kind": "numeric_titles", "expect": "one_album", "numeric_title_gids": accept,
+            "layout": {"tags": "album_only", "relaxed": relaxed, "parent_name": top.name},
+            "release": {"gid": info["gid"], "title": title, "artist": artist, "discs": 1,
+                        "tracks": m["track_count"]}}
+
+
+def make_other_performance_case(cw: CaseWriter, conn, side, sampler, rng):
+    """N4 (NEGATIVE, unknown): a release's title and track count, each length 1.5-3 s off (another
+    performance), tagged with the album title but no artist, in a neutral folder; the release
+    (and the same discs) hidden."""
+    info, relaxed = _pick_single(sampler, side, conn)
+    if not info:
+        return None
+    m = _audio(info)[0]
+    title = info.get("title") or ""
+    top = cw.lib / rng.choice(_NEUTRAL)
+    files, shifts = {}, []
+    for i, ln in enumerate(m["lengths_ms"] or [0] * m["track_count"], 1):
+        ln = ln if ln > 0 else rng.randint(90_000, 420_000)
+        d = rng.choice((-1, 1)) * rng.randint(1500, 3000)
+        shifts.append(d)
+        p = write_audio(top / f"Track {i:02d}", cw.audio, max(1000, ln + d), {"album": title, "tracknumber": str(i)},
+                        f"{cw.dir.name}|perf|{i}")
+        files[cw.rel(p)] = 1
+        cw.n_files += 1
+    cw.log.append({"unit": info["gid"], "other_performance": shifts})
+    lay = _hide_pressing(cw, conn, side, info, m["lengths_ms"])
+    cw.units.append(_unknown_unit("other_performance", files, info["gid"], info.get("release_group_gid")))
+    return {"kind": "other_performance", "expect": "unknown",
+            "layout": {"tags": "album_no_artist", "parent_name": top.name, "relaxed": relaxed, **lay},
+            "release": {"gid": info["gid"], "title": title, "artist": info.get("artist"), "tracks": m["track_count"]}}
+
+
 def plan_mix(n, rng):
     """The kinds of N cases: ~70% sets (strata 20/30/30/20 %), ~15% artist albums, ~15% compilations."""
     kinds = []
@@ -1044,10 +1244,24 @@ class Gen:
                         self.kinds[i], self.extra[i] = ("set", "1", "cd", True), [k]
                     else:
                         self.kinds[i] = (k, None, None, None)
+            base = plan_mix(n, random.Random(seed))
+            for i in range(n):                            # (NEG_KINDS: a stream of their own)
+                if i in self.extra or self.kinds[i] != base[i]:
+                    continue                              # (the EXTRA stream's case: kept as it was)
+                nr = random.Random(f"{seed}:neg:{i}")
+                if nr.random() < NEG_SHARE:
+                    k = nr.choices(NEG_KINDS, weights=NEG_WEIGHTS)[0]
+                    self.kinds[i], self.extra[i] = (k, None, None, None), [k]
+        else:                                             # (named NEG_KINDS: every case one of them)
+            neg = [x for x in str(perturb).split(",") if x in NEG_KINDS]
+            for i in range(n if neg else 0):
+                k = neg[i % len(neg)]
+                self.kinds[i], self.extra[i] = (k, None, None, None), [k]
         bad = [x for x in str(perturb).split(",") if x not in ("none", "mix", "")
-               and x not in PERTURBATIONS + NEW_PERTURBATIONS]
+               and x not in PERTURBATIONS + NEW_PERTURBATIONS + NEG_KINDS]
         if bad:
-            raise SystemExit(f"unknown perturbation(s): {', '.join(bad)} (known: {', '.join(PERTURBATIONS)})")
+            raise SystemExit(f"unknown perturbation(s): {', '.join(bad)} "
+                             f"(known: {', '.join(PERTURBATIONS + NEW_PERTURBATIONS + NEG_KINDS)})")
 
     def close(self):
         self.side.close()
@@ -1057,6 +1271,8 @@ class Gen:
         kind = self.kinds[i][0]
         if self.perturb in ("none", "", None):
             return []
+        if kind in NEG_KINDS:
+            return list(self.extra[i])
         if self.perturb == "mix":
             if i in self.extra:
                 return list(self.extra[i])
@@ -1093,6 +1309,14 @@ class Gen:
             meta = make_inbox_case(cw, conn, self.side, self.sampler, crng)
         elif kind == "loose_tracks_two_albums":
             meta = make_loose_case(cw, conn, self.sampler, crng)
+        elif kind == "frankenstein":
+            meta = make_frankenstein_case(cw, conn, self.sampler, crng)
+        elif kind == "same_title_other_artist":
+            meta = make_same_title_case(cw, conn, self.side, self.sampler, crng)
+        elif kind == "numeric_titles":
+            meta = make_numeric_case(cw, conn, self.side, self.sampler, crng)
+        elif kind == "other_performance":
+            meta = make_other_performance_case(cw, conn, self.side, self.sampler, crng)
         else:
             meta = make_compilation_case(cw, conn, self.sampler, crng)
         if meta is None:                                  # (none found of that kind: a set instead)
@@ -1220,7 +1444,8 @@ def main(argv=None):
     ap.add_argument("--n", type=int, default=20)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--perturb", default="none",
-                    help=f"none, mix, or perturbations joined by ',' ({', '.join(PERTURBATIONS)})")
+                    help=f"none, mix, or perturbations joined by ',' "
+                         f"({', '.join(PERTURBATIONS + NEW_PERTURBATIONS + NEG_KINDS)})")
     a = ap.parse_args(argv)
     out = Path(a.out).expanduser().resolve()
     for bad in ("/media/", "/mnt/"):

@@ -329,6 +329,153 @@ class GenBench(unittest.TestCase):
         g.close()
         self.assertEqual(_tree(a / "c0005"), _tree(b / "c0005"))
 
+    # ---- NEG_KINDS: albums in no database that look like one (2026-12-07, decision 14) ------
+    def _len_ms(self, p):
+        import mutagen
+        return int(round(mutagen.File(p).info.length * 1000))
+
+    def test_frankenstein_is_real_lengths_of_different_releases_and_unknown(self):
+        import tagio
+        out, cases = self._gen("frankenstein", n=5, seed=5)
+        conn = ri.open_index(self.index)
+        self.assertEqual({c["kind"] for c in cases}, {"frankenstein"})
+        for case in cases:
+            self.assertEqual((case["perturbations"], case["expect"]), (["frankenstein"], "unknown"))
+            (u,) = case["units"]
+            self.assertTrue(u["expect_unknown"])
+            self.assertEqual((u["gid"], u["accept_gids"], u["accept_groups"]), (None, [], []))
+            self.assertTrue(5 <= len(u["files"]) <= 12)
+            src = case["release"]["sources"]
+            self.assertEqual(len(src), len(u["files"]))
+            groups = [gb.group_of(conn, g) for g in src]
+            self.assertEqual(len(set(groups)), len(groups))           # (different releases, groups)
+            got = []
+            for rel, g in zip(sorted(u["files"], key=lambda r: Path(r).name), src):
+                ln = self._len_ms(out / case["id"] / rel)
+                got.append(ln)
+                lens = ri.release_info(conn, ri.release_id_for_gid(conn, g))["media"][0]["lengths_ms"]
+                self.assertTrue(any(abs(ln - x) <= 20 for x in lens), (case["id"], rel))
+                t = tagio.read(out / case["id"] / rel)
+                if case["layout"]["tags"] == "none":
+                    self.assertNotIn("album", t)
+                else:
+                    self.assertEqual(t["album"], [case["release"]["title"]])
+                    self.assertEqual(t["artist"], [case["release"]["artist"]])
+            self.assertFalse([r for r in ri.releases_for_discs(conn, [got], partial_limit=0) if r["kind"] == "whole"])
+            parent = Path(next(iter(u["files"]))).parent.name
+            self.assertTrue(parent in gb._NEUTRAL or " - " in parent, parent)
+
+    def test_same_title_other_artist_hides_the_release_and_is_unknown(self):
+        import tagio
+        out, cases = self._gen("same_title_other_artist", n=5, seed=5)
+        conn = ri.open_index(self.index)
+        for case in cases:
+            self.assertEqual(case["kind"], "same_title_other_artist")
+            (u,) = case["units"]
+            self.assertTrue(u["expect_unknown"])
+            self.assertEqual((u["accept_gids"], u["accept_groups"]), ([], []))
+            self.assertIn(u["gid"], case["hidden_gids"])
+            r = case["release"]
+            self.assertNotEqual(r["tagged_artist"].casefold(), r["artist"].casefold())
+            for got, want in self._lengths(out / case["id"], case, u):          # (the release's own lengths)
+                self.assertEqual(len(got), len(want))
+                self.assertTrue(all(abs(g - w) <= 20 for g, w in zip(got, want) if w > 0))
+            t = tagio.read(out / case["id"] / next(iter(u["files"])))
+            if case["layout"]["tags"] == "none":
+                self.assertNotIn("artist", t)
+                self.assertIn(r["tagged_artist"], next(iter(u["files"])))
+            else:
+                self.assertEqual((t["artist"], t["album"]), ([r["tagged_artist"]], [r["title"]]))
+            self.assertNotIn(r["artist"], next(iter(u["files"])))
+        self.assertTrue(cases)
+
+    def test_numeric_titles_are_known_one_disc_and_the_stub_agrees(self):
+        import re
+        import tagio
+        out, cases = self._gen("numeric_titles", n=4, seed=5)
+        http = ih.IndexHttp(self.index, work_dir=self.tmp / "cache")
+        for case in cases:
+            self.assertEqual((case["kind"], case["expect"]), ("numeric_titles", "one_album"))
+            (u,) = case["units"]
+            self.assertFalse(u.get("expect_unknown"))
+            self.assertIn(u["gid"], u["accept_gids"])
+            self.assertTrue(u["check_discs"])
+            self.assertEqual(set(u["files"].values()), {1})
+            self.assertEqual(case["hidden_gids"], [])
+            self.assertIn(u["gid"], case["numeric_title_gids"])
+            http.numeric_gids = set(case["numeric_title_gids"])
+            served = [t["title"] for t in http.release(u["gid"])["media"][0]["tracks"]]
+            http.numeric_gids = set()
+            self.assertFalse(any(t[0].isdigit() for t in (x["title"] for x in http.release(u["gid"])["media"][0]["tracks"])))
+            for k, rel in enumerate(sorted(u["files"], key=lambda r: Path(r).name)):
+                name = Path(rel).stem
+                self.assertRegex(name, r"^\d\d-\d+ \S")
+                t = tagio.read(out / case["id"] / rel)
+                self.assertNotIn("discnumber", t)
+                self.assertTrue(t["album"] and t["artist"] and t["tracknumber"])
+                self.assertEqual(t["title"], [served[k]])
+                self.assertEqual(name, f"{k + 1:02d}-{served[k]}")
+                self.assertTrue(re.match(r"^\d+ ", served[k]))
+            for got, want in self._lengths(out / case["id"], case, u):
+                self.assertTrue(all(abs(g - w) <= 20 for g, w in zip(got, want) if w > 0))
+        self.assertTrue(cases)
+
+    def test_other_performance_is_shifted_has_no_artist_and_is_unknown(self):
+        import tagio
+        out, cases = self._gen("other_performance", n=4, seed=5)
+        for case in cases:
+            self.assertEqual(case["kind"], "other_performance")
+            (u,) = case["units"]
+            self.assertTrue(u["expect_unknown"])
+            self.assertIn(u["gid"], case["hidden_gids"])
+            self.assertIn(Path(next(iter(u["files"]))).parent.name, gb._NEUTRAL)
+            for rel in u["files"]:
+                t = tagio.read(out / case["id"] / rel)
+                self.assertNotIn("artist", t)
+                self.assertNotIn("albumartist", t)
+                self.assertEqual(t["album"], [case["release"]["title"]])
+            for got, want in self._lengths(out / case["id"], case, u):
+                self.assertEqual(len(got), len(want))
+                for g, w in zip(got, want):
+                    if w > 0:
+                        self.assertTrue(1500 - 20 <= abs(g - w) <= 3000 + 20, (g, w))
+        self.assertTrue(cases)
+
+    def test_mix_adds_the_neg_kinds_and_leaves_every_other_case_as_it_was(self):
+        g = gb.Gen(self.index, 1000, seed=11, perturb="mix", work_dir=self.tmp / "cache", progress=None)
+        share = gb.NEG_SHARE
+        try:
+            gb.NEG_SHARE = 0.0
+            g0 = gb.Gen(self.index, 1000, seed=11, perturb="mix", work_dir=self.tmp / "cache", progress=None)
+        finally:
+            gb.NEG_SHARE = share
+        neg = [i for i, k in enumerate(g.kinds) if k[0] in gb.NEG_KINDS]
+        self.assertEqual({g.kinds[i][0] for i in neg}, set(gb.NEG_KINDS))
+        self.assertTrue(20 <= len(neg) <= 100, len(neg))
+        for i in range(1000):
+            self.assertEqual(g.perturbations(i), [g.kinds[i][0]] if i in neg else g0.perturbations(i))
+            if i not in neg:
+                self.assertEqual(g.kinds[i], g0.kinds[i])
+            else:                                         # (taken only from the plain mix, never the review kinds)
+                self.assertNotIn(i, g0.extra)
+        g.close()
+        g0.close()
+
+    def test_scoring_an_unknown_unit_with_no_release(self):
+        import run_gen_benchmark as rgb
+        d = self.tmp / "score-neg"
+        case = {"units": [gb._unknown_unit("frankenstein", {"Music/a.flac": 1})]}
+
+        def plan(rid, rg=None, status="identified"):
+            ch = {"musicbrainz_releasegroupid": [rg]} if rg else {}
+            return {"albums": [{"identification": {"status": status, "release_id": rid},
+                                "files": [{"src": str(d / "Music/a.flac"), "op": "stay", "dst": str(d / "Music/a.flac"),
+                                           "changes": ch}]}]}
+        u = lambda p: rgb.score_case(case, d, p, {"G1": "RG1"}.get)["units"][0]    # noqa: E731
+        self.assertEqual(u(plan("G1"))["outcome"], "false_id")
+        self.assertEqual(u(plan(None, "RG1"))["outcome"], "false_id")
+        self.assertEqual(u(plan(None, None, "unresolved"))["outcome"], "unknown_ok")
+
     def test_scoring_album_pressing_and_unknown(self):
         import run_gen_benchmark as rgb
         case = {"units": [{"name": "r", "role": "release", "gid": "G1", "group": "RG1", "accept_gids": ["G1", "G2"],

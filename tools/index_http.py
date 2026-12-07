@@ -92,11 +92,20 @@ def track_title(gid: str, artist: str, disc: int, track: int, length_ms: int) ->
     return " ".join(w.capitalize() for w in words)
 
 
-def release_tracks(info) -> dict:
+_NUMBERS = (1, 2, 3, 4, 5, 7, 9, 10, 12, 16, 21, 99)
+
+
+def numeric_title(title: str) -> str:
+    """TITLE starting with a number ("2 Minutes To Midnight"-style), the same number for the same
+    title (so every release of the recording agrees): tools/gen_benchmark.py's numeric_titles."""
+    return f"{_NUMBERS[_h('num', title) % len(_NUMBERS)]} {title}"
+
+
+def release_tracks(info, numeric: bool = False) -> dict:
     """{(medium position, track position): (title, recording ID)} of a release (release_info):
     track_title / recording_id, except that a second track of one release with the same key (two
     tracks of one artist and length) gets one of its own position - never two tracks of one
-    release taken for one recording."""
+    release taken for one recording. NUMERIC: every title starts with a number (numeric_title)."""
     gid, artist = info["gid"], info.get("artist") or ""
     seen, out = set(), {}
     for m in info["media"]:
@@ -106,7 +115,8 @@ def release_tracks(info) -> dict:
             if key in seen:
                 ln = 0                                    # (falls back to the position key)
             seen.add(key)
-            out[(m["position"], i)] = (track_title(gid, artist, m["position"], i, ln),
+            t = track_title(gid, artist, m["position"], i, ln)
+            out[(m["position"], i)] = (numeric_title(t) if numeric else t,
                                        recording_id(gid, artist, m["position"], i, ln))
     return out
 
@@ -349,6 +359,8 @@ class IndexHttp:
         self._cache = {}
         self.limit_default = limit_default
         self._artists = {}
+        # (releases whose track titles start with a number: a numeric_titles case's, set per case)
+        self.numeric_gids = set()
 
     # (one connection per thread: sqlite3's rule)
     def _conns(self):
@@ -431,7 +443,7 @@ class IndexHttp:
     def release_json(self, info, with_tracks=True) -> dict:
         gid, artist = info["gid"], info.get("artist") or ""
         y = group_year(info.get("release_group_gid"), gid)
-        names = release_tracks(info) if with_tracks else {}
+        names = release_tracks(info, numeric=gid in self.numeric_gids) if with_tracks else {}
         media = []
         for m in info["media"]:
             mj = {"position": m["position"], "format": m["format"], "title": m["title"] or "",

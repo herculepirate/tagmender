@@ -8,6 +8,9 @@ each (operation "move" into an empty temporary destination; nothing is executed)
 tools/index_http.IndexHttp as MusicBrainz (no network: Discogs, AcoustID and the web are off).
 A case's hidden releases (not_in_db, pressing_missing, discogs_only) are hidden from the stub and
 from the engine's release index alike (index_http.install_hiding; the index is never written).
+A numeric_titles case's releases are served with track titles starting with a number, as its
+files carry them (IndexHttp.numeric_gids). The NEG_KINDS frankenstein, same_title_other_artist and
+other_performance are unknown units (below).
 
 Scores per unit (an album that must be one), against its case.json:
 
@@ -557,6 +560,7 @@ def worker(cfg, wk):
                 case = json.loads((case_dir / "case.json").read_text(encoding="utf-8"))
             gen_s = time.perf_counter() - tg
             ih.set_hidden(HIDDEN_DB, full, case.get("hidden_gids") or ())
+            http.numeric_gids = set(case.get("numeric_title_gids") or ())   # (numeric_titles: the stub agrees)
             r = run_case(case_dir, http, work, rg_of=rg_of, idem=cfg["idem"])
             r["gen_seconds"] = round(gen_s, 2)
         except Exception as exc:                          # noqa: BLE001 - one case's failure is reported
@@ -564,6 +568,7 @@ def worker(cfg, wk):
                  "case_ok": False}
         finally:
             ih.set_hidden(HIDDEN_DB, full, ())
+            http.numeric_gids = set()
             if not cfg["keep"]:
                 shutil.rmtree(case_dir, ignore_errors=True)
         r["network_attempts"] = len(NETWORK_ATTEMPTS)
@@ -608,7 +613,8 @@ def main(argv=None):
     ap.add_argument("--n", type=int, default=20)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--perturb", default="none",
-                    help=f"none, mix, or perturbations joined by ',' ({', '.join(gb.PERTURBATIONS)})")
+                    help=f"none, mix, or perturbations joined by ',' "
+                         f"({', '.join(gb.PERTURBATIONS + gb.NEW_PERTURBATIONS + gb.NEG_KINDS)})")
     ap.add_argument("--workers", type=int, default=1, help="worker processes (each its own engine)")
     ap.add_argument("--no-idem", action="store_true", help="do not write the tags and plan again")
     ap.add_argument("--fresh", action="store_true", help="start over: forget this run's earlier results")

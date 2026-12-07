@@ -909,6 +909,30 @@ class HeldSetsWriteTheRelease(te.Base):
         if rows:
             self.assertTrue(rows.get("barcode", "").startswith("kept"), rows)
 
+    def test_a_guessed_pick_writes_one_pressing_never_two(self):
+        # (review 2026-12-06: a tie-break's pick - no box - writes its own codes over another pressing's, and
+        # takes back the catalogue number an earlier TagMender job wrote of another pressing it gives none for)
+        import tagio
+        from unittest import mock
+        import match_albums as ma
+        d = self.folder()
+        files = sorted(d.glob("*.flac"))
+        for f in files:
+            tagio.write(f, {"barcode": ["111111111111"], "label": ["Other Label"], "catalognumber": ["OTHER 9"],
+                            "musicbrainz_albumid": ["mb-x"]})
+        p = self.prop(d, tier="exact", provider="musicbrainz", release_id="mb-y", guessed_pick=True, confidence=89.0,
+                      reason_codes=[],
+                      targets=[{"album": ["Old Album"], "musicbrainz_albumid": ["mb-y"], "barcode": ["222222222222"],
+                                "label": ["Pick Label"]} for _ in range(3)])
+        hist = ("", {str(f): {"catalognumber": ([], ["OTHER 9"])} for f in files}, {})
+        with mock.patch.object(ma, "tagmender_originals", return_value=hist):
+            a = planmod.build([p], self.engine(te.FakeHttp()).profile)["albums"][0]
+        ch = a["files"][0]["changes"]
+        self.assertEqual((ch.get("musicbrainz_albumid"), ch.get("barcode"), ch.get("label")),
+                         (["mb-y"], ["222222222222"], ["Pick Label"]), ch)
+        self.assertIn("catalognumber", ch)
+        self.assertIsNone(ch["catalognumber"])
+
     def test_a_held_web_album_still_only_fills_what_is_empty(self):
         d = self.folder()
         p = self.prop(d, tier="partial", provider="web:Deezer", reason_codes=[],

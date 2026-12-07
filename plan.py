@@ -3361,9 +3361,20 @@ class Planner:
         # album proven again (exact, at the replace threshold, not held, every database answering)
         # (DSC-14b / DSC-16 / DSC-12a: a closest box, not every disc proven - its pressing fields fill
         # only, no credit taken back, its unproven mark kept)
-        closest_box = identified and bool(set_hold or getattr(prop, "guessed_pick", False))
+        closest_box = identified and bool(set_hold or set(getattr(prop, "reason_codes", None) or ()) & set(SET_HOLD_CODES))
+        # (any other pick only the closest of pressings alike - a tie-break, the country order: one pressing
+        # in each file, the pick's - its pressing fields written whatever the score, an earlier TagMender
+        # job's values of another pressing taken back (REP-1); your own values stay only where the pick
+        # gives none)
+        one_pick = identified and not closest_box and tier_of(prop) == "exact" and \
+            bool(getattr(prop, "guessed_pick", False))
+        pick_hist = {}
+        if one_pick:
+            import match_albums as _ma
+            pick_hist = _ma.tagmender_originals([str(x) for x in kept])[1]
         own_credits = self._own_credits(prop, kept, tag_conf) \
-            if identified and not (partial or album_only or unproven or held or closest_box) else {}
+            if identified and not (partial or album_only or unproven or held or closest_box
+                                   or getattr(prop, "guessed_pick", False)) else {}
         stale_credits = {}
         for f in kept:
             try:
@@ -3578,9 +3589,25 @@ class Planner:
             for num_, tot_ in tagio.NUMBER_PAIRS:      # (and the number is "5/9" as it stands: rewritten)
                 if tot_ in v_inside and before.get(num_) and before.get(tot_):
                     before_d[num_] = [f"{before[num_][0]}/{before[tot_][0]}"]
+            proven_here = proven_fields(prop) if identified else frozenset()
+            if one_pick:
+                wide = getattr(proven_here, "wide", False)
+                proven_here = ProvenFields(set(proven_here) | {k for k in target if _vals(target.get(k)) and (
+                    k in CLOSEST_FILL_ONLY or _ma.pressing_field(k) or k == "musicbrainz_releasegroupid")})
+                proven_here.wide = wide
             changes, rows = diff_tags(before_d, target, p, conf if identified else 100.0, removals,
-                                      proven_fields(prop) if identified else frozenset(),
-                                      fill_only=CLOSEST_FILL_ONLY if closest_box else frozenset())
+                                      proven_here, fill_only=CLOSEST_FILL_ONLY if closest_box else frozenset())
+            if one_pick:
+                for k in sorted(CLOSEST_FILL_ONLY):
+                    hit = (pick_hist.get(str(f)) or {}).get(k)
+                    have = _vals(before_d.get(k))
+                    if _vals(target.get(k)) or not have or hit is None or list(have) != list(_vals(hit[1])):
+                        continue
+                    # (another pressing's value TagMender wrote, the pick giving none: back to the file's own)
+                    was = [v for v in hit[0] if str(v).strip()]
+                    changes[k] = was or None
+                    rows.append({"field": k, "before": have, "after": was,
+                                 "action": "restored (as before TagMender's job)" if was else "removed"})
             if identified:
                 _numbered_with_ids(before_d, target, p, changes, rows)
                 _total_with_number(before_d, target, p, changes, rows)

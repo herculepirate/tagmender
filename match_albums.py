@@ -2637,8 +2637,12 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
             for k in BLIND_KEYS:
                 i[k] = ""
             i["year"] = 0                                  # the folder's year is used instead
+    before_drop = list(files)
     files, dropped_formats = _drop_duplicate_copies(files, info, album_dir)
     files, dropped_tracks = _drop_duplicate_tracks(files, info)
+    # (DUP-1: the files these two dropped, by path - engine._finish lists exactly these as left alone)
+    kept_now = set(files)
+    dropped_paths = [str(p) for p in before_drop if p not in kept_now]
     infos = [(p, info[p]) for p in files]
 
     # Files without a disc tag take their disc from their folder: "CD1/",
@@ -2945,7 +2949,7 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
         "lead_track_artist": _lead_track_artist(top("artist") or "",
                                                 [i.get("track_artist") or "" for _p, i in infos]),
         "year": year or None, "discs": n_discs,
-        "dropped_formats": dropped_formats, "dropped_tracks": dropped_tracks,
+        "dropped_formats": dropped_formats, "dropped_tracks": dropped_tracks, "dropped_paths": dropped_paths,
         "tracks": [{"disc": i["disc_eff"], "disc_tag": i["disc"] or 0, "num": i["num"], "title": i["title"],
                     "secs": i["secs"], "path": str(_p), "artist": i.get("artist") or "",
                     # TRK-8: the recording and track IDs the file is tagged with (never when blind)

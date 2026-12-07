@@ -3692,6 +3692,8 @@ class Engine:
         self._best_of = {}               # (OUT-2: the answers of this album's look-ups only)
         if ref:
             prop = self._forced(self._chosen_files(own, choice), ref, chosen_by_you=True)
+            if isinstance(choice, dict) and choice.get("only"):
+                prop.chosen_only = True               # (DUP-1: the other version is no copy of it)
             if own is not g:
                 prop.disc_folder = disc
         elif disc is not None:
@@ -3918,6 +3920,7 @@ class Engine:
             return None
         try:
             album = ma.read_album(g.folder, g.folder.parent.name, g.folder.name)
+            self._note_dropped(album)
         except Exception:                                # noqa: BLE001 - what it was made from unknown
             album = {}
         got = self._group_original_wide(group, doc, album, len(files), errors, str(g.folder))
@@ -5472,6 +5475,13 @@ class Engine:
         prop.reason = reasons.encode(note, [code])
         return prop
 
+    def _note_dropped(self, album) -> None:
+        """DUP-1: the files read_album dropped as copies of another track of the album (the same audio,
+        or the same title and length) - the only files _finish lists as left alone."""
+        got = (album or {}).get("dropped_paths") if isinstance(album, dict) else None
+        if got:
+            self.__dict__.setdefault("_read_dropped", set()).update(str(f) for f in got)
+
     def _finish(self, prop, g: Group):
         """What every identified album gets after identification."""
         # Picard's %_multiartist% (the tracks are by more than one artist): MusicBrainz's comes
@@ -5491,13 +5501,17 @@ class Engine:
         # "01 - a.mp3"), for telling its covers from another album's (not saved in plans)
         disc = getattr(prop, "disc_folder", None)          # (one disc of a set, as its own album)
         prop.group_files = [str(f) for f in g.files if disc is None or Path(f).parent == disc]
-        if getattr(prop, "split", None) and disc is None:    # (one version of a folder holding two)
+        if (getattr(prop, "split", None) or getattr(prop, "chosen_only", False)) and disc is None:
+            # (one version of a folder holding two - split, or chosen for that version alone)
             prop.group_files = [str(f) for f in prop.files]
         # (DUP-1: a music file of the album the reading dropped as a copy of another track - the same
         # audio, or the same title and length: match_albums.read_album's dropped_tracks/formats -
         # never vanishes from the plan: named in its notes, left where it is, untouched)
         planned = {str(f) for q in [prop] + list(getattr(prop, "parts", None) or []) for f in q.files or ()}
-        left = [f for f in prop.group_files if f not in planned]
+        # (only the files the reading dropped as copies - never any other file the plan left out: a
+        # version not chosen, a disc folder of another album)
+        dropped = self.__dict__.get("_read_dropped") or set()
+        left = [f for f in prop.group_files if f not in planned and f in dropped]
         if left and planned and not getattr(prop, "left_copies", None):
             prop.left_copies = {f: "a copy of another track of this album: left as it is" for f in left}
             names = ", ".join(Path(f).name for f in left[:5]) + (f" and {len(left) - 5} more" if len(left) > 5 else "")
@@ -5725,6 +5739,7 @@ class Engine:
                 not _holds_every_file(out, len(g.files)):
             return self._rips_or_held(g, rips, errors)
         album = ma.read_album(where, artist_folder, album_folder, exclude={str(x) for x in outside})
+        self._note_dropped(album)
         # FLD-2: the reading of the folder name the matcher's answer rests on ("Artist - Album" of a
         # flat layout): the plan, tags and naming read the album as it did
         album = ma.with_reading(album, (out or {}).get("folder_reading"))
@@ -6424,6 +6439,7 @@ class Engine:
         outside = self._outside(g)
         album = ma.read_album(g.folder, g.folder.parent.name, g.folder.name, exclude={str(x) for x in outside},
                               **({"disc_dirs": dict(discs)} if discs else {}))
+        self._note_dropped(album)
         if discs:
             album = _renumbered(album, discs)
             album["~set_discs"] = True                 # (_set_layer_tracks: each folder a medium)

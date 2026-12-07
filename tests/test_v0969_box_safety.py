@@ -184,6 +184,48 @@ class DUP1BoxHoldingOneAlbumTwice(Base):
         self.assertEqual(len(ma.read_album(top, top.parent.name, top.name)["tracks"]), 8)
 
 
+class DUP1OnlyWhatTheReadingDropped(Base):
+    """R5 (wave C review): DUP-1 listed any file of the album not in the plan as "a copy of another track
+    of this album" - a version you did not choose, a bonus track. Only the files read_album dropped."""
+
+    def trio(self):
+        top = self.lib / ARTIST / f"{ARTIST} - Trio"
+        self.box_disc(top, "", 0, album="Trio")                        # (01..04.flac)
+        return top
+
+    def test_DUP1_the_version_not_chosen_is_no_copy(self):
+        import plan as pl
+        top = self.trio()
+        for i, sec in enumerate((201, 233, 187, 254)):                 # (another version: other audio, lengths)
+            flac(top, f"{i + 1:02d} (2024 Remix).flac", sec, freq=1500 + 31 * i, title=f"Remix {i}",
+                 track=str(i + 1), album="Trio", albumartist=ARTIST, artist=ARTIST)
+        (gid,) = self.build([("Trio", [s.BOX[0]])])
+        eng = self.engine(t10.DiscHttp(mb=[s.box_release(gid, "Trio", [s.BOX[0]])]))
+        mine = [str(top / f"{i + 1:02d}.flac") for i in range(4)]
+        eng.force = {os.path.realpath(top): [{"ref": f"https://musicbrainz.org/release/{gid}", "files": mine,
+                                              "only": True}]}
+        props = eng.proposals(self.lib)
+        p = next(p for p in props if p.release_id == gid)
+        self.assertFalse(getattr(p, "left_copies", None))
+        self.assertEqual(sorted(p.group_files), sorted(mine))
+        entry = pl.build(props, eng.profile, "job", extra_roots=[self.lib])["albums"][0]
+        self.assertFalse([x for x in entry.get("skipped") or () if x["rule"] == "duplicate_copy"])
+
+    def test_DUP1_a_file_the_reading_kept_is_never_listed_as_a_copy(self):
+        top = self.trio()
+        eng = self.engine(t10.DiscHttp(mb=[]))
+        g = eng.albums_in(self.lib)[0]
+        prop = engine.planmod.Proposal(source_dir=str(top), files=[str(f) for f in g.files[:3]],
+                                       status="unresolved")
+        eng._finish(prop, g)                              # (a file left out, but no copy the reading dropped)
+        self.assertFalse(getattr(prop, "left_copies", None))
+        eng._note_dropped({"dropped_paths": [str(g.files[3])]})
+        prop = engine.planmod.Proposal(source_dir=str(top), files=[str(f) for f in g.files[:3]],
+                                       status="unresolved")
+        eng._finish(prop, g)
+        self.assertEqual(set(prop.left_copies), {str(g.files[3])})
+
+
 class DUP1HybridSACDLayers(Base):
     def test_DUP1_a_hybrid_sacds_two_layers_each_in_its_folder_keep_their_media(self):
         # (c0368 itself: '走過1999' as "Hybrid SACD (CD layer)" and "(SACD layer, 2 channels)")

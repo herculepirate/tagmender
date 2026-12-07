@@ -846,7 +846,9 @@ def link_releases(http, album):
 
 
 # "01 - Title", "1-03 Title", "A2. Title", "03. Artist - Title": tracks named by file only
-_NAME_NUM = re.compile(r"^(?:(\d)\s*[-.]\s*)?(\d{1,3})\s*(?:[-._)]\s*|\s+)(.+)$")
+# (TRK-13: a two-digit disc written tight against its track, "11-01 - Title": disc 11's track 1 -
+# "11 - Title" and "12 - 99 Problems" stay a track number and its title)
+_NAME_NUM = re.compile(r"^(?:(\d)\s*[-.]\s*|(\d{2})[-.](?=\d))?(\d{1,3})\s*(?:[-._)]\s*|\s+)(.+)$")
 _NAME_SIDE = re.compile(r"^([A-Ha-h])(\d{1,2})\s*[-._)]?\s+(.+)$")
 
 
@@ -857,7 +859,7 @@ def names_from_files(infos):
         stem = Path(p).stem
         m, side = _NAME_NUM.match(stem), _NAME_SIDE.match(stem)
         if m:
-            parsed.append((p, i, int(m.group(1) or 0), int(m.group(2)), m.group(3).strip()))
+            parsed.append((p, i, int(m.group(1) or m.group(2) or 0), int(m.group(3)), m.group(4).strip()))
         elif side:
             parsed.append((p, i, 0, (ord(side.group(1).upper()) - 64) * 100 + int(side.group(2)), side.group(3).strip()))
         else:

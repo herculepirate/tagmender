@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_engine as te  # noqa: E402  (isolates XDG dirs first)
 import plan as pl  # noqa: E402
+import engine as engine_mod  # noqa: E402
 import profiles as pf  # noqa: E402
 import tagio  # noqa: E402
 import watcher  # noqa: E402
@@ -96,6 +97,20 @@ class Closest(te.Base):
         self.assertEqual(eng._closest_while_busy(self.busy(d)).status, "unresolved")       # (below the floor)
         eng._best_of = {str(d): dict(weak, confidence=75.0)}
         self.assertEqual(eng._closest_while_busy(self.busy(d)).tier, "album_only")
+
+    def test_OUT2_a_lookup_that_raises_leaves_no_earlier_answer(self):
+        from unittest import mock
+        d = self.album("Band B", "Album B")
+        eng = self.mover(te.FakeHttp())
+        eng._best_of = {str(d): {"source": "musicbrainz", "id": "mb-b", "title": "Album B", "artist": "Band B",
+                                 "confidence": 97.0}}
+        g = eng.albums_in(d)[0]
+        with mock.patch.object(engine_mod.ma, "process", side_effect=RuntimeError("boom")):
+            try:
+                eng._identify_album(g)
+            except Exception:
+                pass
+        self.assertNotIn(str(d), eng._best_of)
 
     def test_HF4_every_part_and_the_exact_tier_fills_only(self):
         d1, d2 = self.album("Band H", "Album H", folder="Album H/CD1"), self.album("Band H", "Album H", folder="Album H/CD2")

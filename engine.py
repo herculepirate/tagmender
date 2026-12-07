@@ -3370,6 +3370,7 @@ class Engine:
         choice = self._choice_for(own, getattr(self, "_alone", True))
         ref = choice.get("ref") if isinstance(choice, dict) else choice
         self._last_out = None
+        self._best_of = {}               # (OUT-2: the answers of this album's look-ups only)
         if ref:
             prop = self._forced(self._chosen_files(own, choice), ref, chosen_by_you=True)
             if own is not g:
@@ -5184,6 +5185,8 @@ class Engine:
             names = (g.folder.parent.parent.name, one_disc_name(g.folder.parent.name))
         artist_folder, album_folder = names or (g.folder.parent.name, g.folder.name)
         self._last_out = None
+        # (OUT-2: this look-up's own answer only - one that raises never leaves an earlier answer behind)
+        self.__dict__.setdefault("_best_of", {}).pop(str(g.folder), None)
         # OCR and gnudb are not providers an album needs: their notes are told once for the
         # run, not as each album's error
         errors = {k: v.split(":")[0] for k, v in self.notes.items() if k not in RUN_NOTES}

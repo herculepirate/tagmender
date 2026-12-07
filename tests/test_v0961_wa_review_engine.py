@@ -31,7 +31,8 @@ import watcher  # noqa: E402
 
 SIX = (63, 76, 89, 101, 114, 127)
 SEVEN = SIX + (140,)
-NINE = SEVEN + (153, 166)
+EIGHT = SEVEN + (153,)
+NINE = EIGHT + (166,)
 
 
 def setUpModule():   # PRF-1: these fixtures carry no evidence of a copy - picks tested as exact
@@ -83,6 +84,11 @@ class IDX1ChanceHits(IDXBase):
 
     def test_IDX1_six_untagged_tracks_aligned_to_seven_no_names_write_nothing(self):
         gid, p, a = self.one_missing(self.lib / "Stuff" / "unknown rip", SEVEN)
+        self.assertNothingWritten(gid, p, a)
+
+    def test_IDX1_seven_untagged_tracks_aligned_to_eight_no_names_write_nothing(self):
+        # (the boundary: seven compared, no names agreeing - CONTENT_WIDE_MIN_TRACKS 7 would write it)
+        gid, p, a = self.one_missing(self.lib / "Stuff" / "unknown rip", EIGHT)
         self.assertNothingWritten(gid, p, a)
 
     def test_IDX1_six_aligned_tracks_whose_folder_names_the_album_are_written_album_wide(self):

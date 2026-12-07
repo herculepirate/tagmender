@@ -373,3 +373,14 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    61ec039 - right album 86.4 %, 0 held, 0 wrong joins, 14 wrong moves (one Discogs-only 5-disc
    set split on its folder names: step 7), 3 false identifications, idempotent 99.5 %; run file
    kept outside the repository (benchmark/gen/base-61ec039).
+10. **Local-first MusicBrainz, slice 1 (mine, 2026-12-07, open to the owner; rule LOC-1):** MusicBrainz
+   answers come from a read-only file built from the core dump (mb_data.sqlite, beside the release
+   index, built with tools/build_release_index.py --with-data) before the network, for release
+   look-ups, release-group listings, exact disc-ID hits, ISRC look-ups and release-group links -
+   about 55 % of the requests in the 111 recorded interventions; free-text searches and the final
+   tags' credits stay online until later slices. A request is answered locally only when every part
+   it asks for is there; a local miss is never "MusicBrainz has none"; local answers are never
+   cached as live ones. A dump older than the refresh window (network.refresh_days) is a stale
+   answer: the network is asked first and the dump used only when MusicBrainz is busy or down (1b
+   item 6). On by default where the file exists; it is installed on this computer only after the
+   oracle comparison with the recorded real answers shows no drift the engine reads.

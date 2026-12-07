@@ -2117,7 +2117,7 @@ def _slots_of(album, cand, sc):
             "release_tracks": view.get("full_tracks") or len(cand.get("tracks") or [])}
 
 
-CONTENT_MIN_TRACKS = 6            # (IDX-1: the fewest tracks an album is identified by, by lengths alone)
+CONTENT_MIN_TRACKS = 5            # (IDX-1: the fewest tracks an album is identified by, by lengths alone)
 
 # (a track's own fields: never given to a file its release does not list - _ride_extras)
 _TRACK_OWN = ("title", "tracknumber", "musicbrainz_recordingid", "musicbrainz_trackid", "musicbrainz_releasetrackid",
@@ -2185,7 +2185,32 @@ def _content_discs(g) -> list:
         by_tag.setdefault(int(v) if v.isdigit() else 0, []).append(f)
     if len(by_tag) > 1 and 0 not in by_tag:
         return [(None, sorted(fs, key=_track_order)) for _k, fs in sorted(by_tag.items())]
+    named = _name_discs(g.files) if set(by_tag) == {0} else {}
+    if named:
+        # (IDX-1: an untagged flat set whose file names carry the disc - "1-Track 01", "2-01 Song" -
+        # one disc per prefix, never one disc of them all)
+        by_name = {}
+        for f in g.files:
+            by_name.setdefault(named[str(f)], []).append(f)
+        return [(None, sorted(fs, key=lambda f: ma._natural_key(Path(f).name))) for _k, fs in sorted(by_name.items())]
     return [(None, sorted(g.files, key=_track_order))]
+
+
+# IDX-1: a disc number in front of a file's track number ("1-Track 01", "2-01 Song", "11.03 X"); never
+# "01 - Song" or "01-Song" (a track's own number before its title)
+_NAME_DISC = re.compile(r"^(\d{1,2})\s*[-.]\s*(?=\d{1,3}\b|track\b)", re.I)
+
+
+def _name_discs(files) -> dict:
+    """IDX-1: {file: disc} read off FILES' names (_NAME_DISC) when every one carries a disc prefix and
+    they name two discs or more; {} otherwise."""
+    out = {}
+    for f in files:
+        m = _NAME_DISC.match(Path(str(f)).stem)
+        if not m:
+            return {}
+        out[str(f)] = int(m.group(1))
+    return out if len(set(out.values())) > 1 else {}
 
 
 def _has_htoa(album):
@@ -3509,6 +3534,11 @@ class Engine:
                 {str(f) for f in got.files} != {str(f) for f in files}:
             self.log.info("%s: '%s' (%s), found by its discs' lengths, not confirmed: %s", g.folder,
                           h.get("title"), gid, got.reason or "its track lengths do not all agree")
+            if (aligned or (len(discs) > 1 and mapping is None)) and not h["missing"] and not alts:
+                # (IDX-1: a disc aligned with a track missing, or discs told apart by their file
+                # names only, which the release's own read of the files turns away for its count or
+                # numbering: the album at album level - its original release, never this pressing's)
+                return self._content_album_wide(g, files, extras, h, gid)
             return None
         if extras:
             _ride_extras(got, extras)
@@ -3537,6 +3567,53 @@ class Engine:
         got.content_proven = True                        # (DSC-12a asks no more of it: _disc_not_box)
         self.log.info("%s: %s", g.folder, note)
         return got
+
+    def _content_album_wide(self, g: Group, files, extras, h, gid):
+        """IDX-1: the album the index found by its lengths (release GID, hit H) written album-wide from
+        its release group's original (_group_original_wide: no release ID, no track's field), album
+        only, Partial, TAGMENDER_PRESSING=original with the notes reason, never filed on it. None when
+        the release or its group cannot be read."""
+        ws, errors = "https://musicbrainz.org/ws/2", {}
+        try:
+            rel = self.http.get_json(f"{ws}/release/{gid}?inc=release-groups&fmt=json", "mb") or {}
+            group = str((rel.get("release-group") or {}).get("id") or "")
+            doc = self.http.get_json(f"{ws}/release?release-group={group}&inc=media&limit=100&fmt=json",
+                                     "mb") if group else None
+        except ma.ProviderUnavailable:
+            return None                                  # (a busy database: the album stays as identified)
+        if not group or not doc:
+            return None
+        try:
+            album = ma.read_album(g.folder, g.folder.parent.name, g.folder.name)
+        except Exception:                                # noqa: BLE001 - what it was made from unknown
+            album = {}
+        got = self._group_original_wide(group, doc, album, len(files), errors, str(g.folder))
+        if not got:
+            return None
+        wide, oid, when = got
+        files = list(files) + [f for f in g.files if str(f) in extras]
+        words = (f"identified by its content: its discs' track lengths are those of '{h.get('title')}' in the "
+                 f"release index with a track missing or its discs told only by the file names - the album, not "
+                 f"its pressing: written album-wide from its original release, {oid}"
+                 + (f" ({when})" if when else "") + ", never filed on it (IDX-1)")
+        note = (f"original release: your files' track lengths find this album, not its pressing - the album's "
+                f"original release, {oid}, stands in, album-wide only (IDX-1)")
+        thr = planmod._threshold(self.profile, "replace_min_confidence")
+        p = planmod.Proposal(source_dir=str(g.folder), files=[str(f) for f in files], provider_errors={},
+                             status="identified", tier="album_only",
+                             targets=[dict((k, list(v)) for k, v in wide.items()) for _ in files],
+                             provider="musicbrainz", release_id="", url=f"https://musicbrainz.org/release-group/{group}",
+                             confidence=max(0.0, float(thr) - 0.1), reason=reasons.encode(words, ["low_confidence"]),
+                             reason_codes=["low_confidence"], why=[words],
+                             release={k: list(wide[k]) for k in ("album", "albumartist", "date") if wide.get(k)})
+        p.provenance = dict.fromkeys(wide, "musicbrainz")
+        p.kept_in_place = words
+        p.notes = [words]
+        p.pressing_tier, p.pressing_notes = "original", note
+        p.guessed_pick = True
+        p.via = "index"
+        self.log.info("%s: %s", g.folder, words)
+        return p
 
     @staticmethod
     def _names_disagree(g: Group, h) -> bool:
@@ -9068,31 +9145,10 @@ class Engine:
         if len(fit) != 1:
             return None
         gid, doc = next(iter(fit.items()))
-        kind = _copy_made_from(album)
-        oid = mc.original_in_listing(doc, kind, n) or mc.original_in_listing(doc, kind, 0)
-        if not oid:
+        got = self._group_original_wide(gid, doc, album, n, errors, base.get("source_dir"))
+        if not got:
             return None
-        ps = self.profile.picard_tags()
-        try:
-            rel = self.http.get_json(f"{ws}/release/{oid}?inc={mb_tags.inc_for(ps)}&fmt=json", "mb")
-            tags = mb_tags.release_tags(rel, ps) if rel else []
-        except ma.ProviderUnavailable as exc:
-            errors[{"mb": "musicbrainz"}.get(exc.host, exc.host)] = exc.kind
-            return None
-        except Exception as exc:                          # (never more than the fallback it is)
-            self.log.info("ORN-1: the original %s of %s: %s", oid, base.get("source_dir"), exc)
-            return None
-        if not tags:
-            return None
-        wide = {k: list(v) for k, v in tags[0].items() if k in ORN_FIELDS and v
-                and all(t.get(k) == v for t in tags[1:])}
-        if not (wide.get("album") and wide.get("albumartist")):
-            return None
-        wide["musicbrainz_releasegroupid"] = [gid]
-        first = wide.get("originaldate") or wide.get("originalyear")
-        if first:
-            wide["date"] = list(first)
-        when = (first or [""])[0]
+        wide, oid, when = got
         gates = "; ".join(why)
         words = (f"album title and album artist name {wide['albumartist'][0]} - {wide['album'][0]}, but no release "
                  f"fits your files ({gates}): written album-wide from its original release, {oid}"
@@ -9113,6 +9169,39 @@ class Engine:
         p.notes = [words]
         p.pressing_tier, p.pressing_notes = "original", note
         return p
+
+    def _group_original_wide(self, gid, doc, album, n, errors, where=""):
+        """ORN-1 / IDX-1: the album-wide fields (ORN_FIELDS, never a release ID or a track's) of
+        release group GID's original in what your copy was made from (match_core.original_in_listing
+        of its listing DOC: your N files' count first, else any), its release group ID, and the
+        original date as the date: (fields, the original's ID, its date) - None when it cannot be read
+        or names no album and album artist (a busy MusicBrainz recorded in ERRORS)."""
+        kind = _copy_made_from(album)
+        oid = mc.original_in_listing(doc, kind, n) or mc.original_in_listing(doc, kind, 0)
+        if not oid:
+            return None
+        ps = self.profile.picard_tags()
+        try:
+            rel = self.http.get_json(f"https://musicbrainz.org/ws/2/release/{oid}?inc={mb_tags.inc_for(ps)}&fmt=json",
+                                     "mb")
+            tags = mb_tags.release_tags(rel, ps) if rel else []
+        except ma.ProviderUnavailable as exc:
+            errors[{"mb": "musicbrainz"}.get(exc.host, exc.host)] = exc.kind
+            return None
+        except Exception as exc:                          # (never more than the fallback it is)
+            self.log.info("the original %s of %s: %s", oid, where, exc)
+            return None
+        if not tags:
+            return None
+        wide = {k: list(v) for k, v in tags[0].items() if k in ORN_FIELDS and v
+                and all(t.get(k) == v for t in tags[1:])}
+        if not (wide.get("album") and wide.get("albumartist")):
+            return None
+        wide["musicbrainz_releasegroupid"] = [gid]
+        first = wide.get("originaldate") or wide.get("originalyear")
+        if first:
+            wide["date"] = list(first)
+        return wide, oid, (first or [""])[0]
 
     def _known_from_own_tags(self, out, files, base):
         """Album known from your own tags, with no database field written: a database lists
@@ -10614,8 +10703,11 @@ def mixed_versions(files, versions=False, rips=False) -> dict:
                               dict(info[f], title=web_album_title(title) if versions and title else title))
             if k:
                 keys.setdefault(k, []).append(f)
-        # (the same title on disc 1 and disc 2, as the tags number them, is a two-disc set's)
-        pairs = [sorted(v) for v in keys.values() if len(v) == 2 and info[v[0]]["disc"] == info[v[1]]["disc"]]
+        # (the same title on disc 1 and disc 2, as the tags number them - or, untagged, as the file
+        # names do: "1-Track 01", "2-Track 01" (IDX-1) - is a two-disc set's)
+        named = _name_discs(fs)
+        pairs = [sorted(v) for v in keys.values() if len(v) == 2 and info[v[0]]["disc"] == info[v[1]]["disc"]
+                 and named.get(str(v[0])) == named.get(str(v[1]))]
         if len(pairs) < 2 or 2 * len(pairs) < 0.8 * len(fs):
             continue
 

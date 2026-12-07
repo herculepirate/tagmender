@@ -32,10 +32,14 @@ class NoCodeTwice(te.Base):
     """Two pressings of one album, nothing of the copy naming either: PRS-1 inferred one from the
     lengths; REL-2 writes the original release, marked "original", with the owner's reason."""
     catno = "CAT-1"
+    barcodes = {}
 
     def http(self):
-        return te.FakeHttp(mb=[pressing("mb-p1", [10000, 20000, 30000], "DE", self.catno),
-                               pressing("mb-p2", [13000, 23500, 34000], "GB", self.catno)])
+        rels = [pressing("mb-p1", [10000, 20000, 30000], "DE", self.catno),
+                pressing("mb-p2", [13000, 23500, 34000], "GB", self.catno)]
+        for r in rels:
+            r["barcode"] = self.barcodes.get(r["id"], r["barcode"])
+        return te.FakeHttp(mb=rels)
 
     def identify(self):
         eng = self.engine(self.http())
@@ -84,6 +88,25 @@ class NoCodeTwice(te.Base):
         again = pl.build([p2], eng.profile)["albums"][0]
         self.assertEqual([fe["changes"] for fe in again["files"]], [{}] * len(again["files"]),
                          "re-planned, the catalogue pick writes nothing")
+
+
+    def test_REL2_the_barcode_written_with_a_catalogue_pick_is_no_proof_on_the_second_run(self):
+        # (review 2026-12-06: each carrier has its own barcode; the pick's, written by TagMender's own
+        # job, must not prove it on the next run)
+        self.catno = "SRCS-8123"
+        self.barcodes = {"mb-p1": "4988009812345", "mb-p2": "5099749123456"}
+        self.d = self.album("Band P", "Album P", folder="2005 - Album P [SRCS-8123]")
+        eng, p = self.identify()
+        self.assertEqual(pl.pressing_tier_of(p), "catalogue", p.why)
+        plan = pl.build([p], eng.profile)
+        self.assertTrue(plan["albums"][0]["files"][0]["changes"].get("barcode"), "the pick written in full")
+        executor.Executor(plan).run()
+        eng, p2 = self.identify()
+        self.assertEqual((str(p2.release_id), pl.pressing_tier_of(p2)), (str(p.release_id), "catalogue"),
+                         (p2.why, p2.guessed))
+        self.assertFalse(pl._proven(p2))
+        again = pl.build([p2], eng.profile)["albums"][0]
+        self.assertEqual([fe["changes"] for fe in again["files"]], [{}] * len(again["files"]))
 
 
 class KeptFromTheFiles(te.Base):
@@ -178,6 +201,17 @@ class CataloguePick(unittest.TestCase):
         self.assertIn("catalogue number", out["best"]["tie_guess"]["by"])
         self.assertFalse(any("PRF-1" in w for w in out["why"]), out["why"])
         self.assertIn("also on musicbrainz b", em.catalogue_note(cat))
+
+    def test_REL2_a_barcode_on_another_pressing_outranks_the_catalogue_pick(self):
+        out, final, ao = self.tie("catalogue number (folder name)")
+        rival = scored("b", code="barcode")
+        rival["clues"] = {}
+        with_barcode = [final["best"], rival]
+        self.assertFalse(ma.catalogue_pick(out, final, ao, with_barcode), "barcode before catalogue number")
+        self.assertIn("album_only", out)
+        out, final, ao = self.tie("catalogue number (folder name)")
+        same = [final["best"], scored("b", code="catalogue number (folder name)")]
+        self.assertTrue(ma.catalogue_pick(out, final, ao, same))
 
     def test_REL2_no_code_tie_or_a_box_disc_is_left_album_only(self):
         out, final, ao = self.tie("catalogue number")

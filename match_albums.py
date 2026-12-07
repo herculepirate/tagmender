@@ -11201,7 +11201,7 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
                     twin = album_only_twin(final, mb_res, ao, album, cfg)
                     if twin and out.get("best") and not out["best"].get("mb_id"):
                         out["best"]["mb_id"] = twin["mb_id"]
-                    if catalogue_pick(out, final, ao):
+                    if catalogue_pick(out, final, ao, scored_all):
                         ao = None
         if ao and ao.get("unproven"):
             # (PRF-1: the album is as sure as before - "auto" for the matcher's lists -, only its
@@ -11218,7 +11218,7 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
 CODE_WORDS = {1: "catalogue number", 2: "barcode", 3: "disc ID"}
 
 
-def catalogue_pick(out, final, ao) -> bool:
+def catalogue_pick(out, final, ao, scored_all=()) -> bool:
     """REL-2 (owner, 2026-12-06, ARCHITECTURE_V2 1b item 4a): the release is chosen by barcode,
     else by catalogue number, else the original release stands in. Your copy's code (a catalogue
     number, or a barcode or disc ID) is on several pressings of the album and the pick is one of
@@ -11235,10 +11235,18 @@ def catalogue_pick(out, final, ao) -> bool:
     code = CODE_WORDS.get(rank)
     if not code:
         return False
+    # (barcode before catalogue number: a candidate your copy backs by a stronger code than the
+    # pick's is no tie of the pick's code - the pick is not written; the carriers are those its own
+    # code's rank backs, review 2026-12-06)
+    ranks = {(str(s["cand"].get("source")), str(s["cand"].get("id"))): mc.copy_proves(s)
+             for s in scored_all or () if s.get("tracks_ok")}
+    if any(r > rank for r in ranks.values()):
+        return False
     pick = mc.pressing_facts(best)
     others = [dict(t, ref=t["id"] if t.get("source") == "mb" else f"discogs:{t['id']}")
               for t in ao.get("tied") or ()
-              if (t.get("source"), str(t.get("id"))) != (pick["source"], pick["id"])]
+              if (t.get("source"), str(t.get("id"))) != (pick["source"], pick["id"])
+              and ranks.get((str(t.get("source")), str(t.get("id"))), rank) == rank]
     n = 1 + len(others)
     by = f"your copy's {code}, on {n} pressings"
     summary["tie_guess"] = {"by": by, "pick": pick, "others": others}

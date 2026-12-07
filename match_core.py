@@ -4921,7 +4921,10 @@ def aru1_title_artists(best, scored, cfg) -> list:
     names += list(best.get("title_hit_artists") or ())
     groups = []
     for n in names:
-        if n.strip() and not any(artist_sim(n, g) >= cfg["auto_min_artist"] for g in groups):
+        # (one name whichever comes first: artist_sim either way, "Various" and "Various Artists" one)
+        n = "Various Artists" if re.fullmatch(r"\s*various(?:\s+artists)?\s*", n, re.I) else n
+        if n.strip() and not any(max(artist_sim(n, g), artist_sim(g, n)) >= cfg["auto_min_artist"]
+                                 for g in groups):
             groups.append(n)
     return groups
 

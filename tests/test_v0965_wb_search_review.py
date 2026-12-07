@@ -95,5 +95,19 @@ class TRK13_OneTrackDiscsFromTwo(unittest.TestCase):
         self.assertEqual(sorted(v[:2] for v in got.values()), [(10, 1), (10, 2), (11, 2), (11, 3)])
 
 
+class ARU1_ArtistGroupingIsSymmetric(unittest.TestCase):
+    def count(self, names):
+        return len(mc.aru1_title_artists({"title_hit_artists": tuple(names)}, [], dict(mc.DEFAULT_CFG)))
+
+    def test_ARU1_both_name_orders_give_the_same_count(self):
+        for names in (["Various Artists", "Various"], ["Various Artists", "Bernstein"],
+                      ["Herbert von Karajan", "Karajan, Herbert von"], ["Miles Davis Quintet", "Miles Davis"]):
+            with self.subTest(names=names):
+                self.assertEqual(self.count(names), self.count(list(reversed(names))))
+        self.assertEqual(self.count(["Various", "Various Artists"]), 1)
+        self.assertEqual(self.count(["various artists", "Various"]), 1)
+        self.assertEqual(self.count(["Various", "Bernstein"]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

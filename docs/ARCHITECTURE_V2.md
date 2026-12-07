@@ -479,3 +479,10 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    MusicBrainz itself does not keep stable (label lists of some multi-label releases, recordings of
    one title). It is installed beside the release index on this computer; removing the file turns
    local answers off. Searches and the final tags' credits still go online (later slices).
+19. **Round closed at 8434be9 (2026-12-07):** waves A and B with their reviews' fixes merged; full
+   suite 7,178 tests passing; gate (seed 11, n=1000, mix, generator 5): right album 89.9 %, false
+   identifications 3 (all Discogs-only sets), held 0, wrong joins 0, wrong moves 14, idempotent
+   99.6 %; every negative case (albums in no database, same title other artist, other
+   performances, numeric titles) right. From the 61ec039 baseline: right album 86.4 -> 89.9 % while
+   the benchmark gained cases built to catch wrong albums. Remaining failures: 126, of which 85 are
+   multi-disc sets (joined but unidentified 46, split 28, wrong level 11) - wave C's subject.

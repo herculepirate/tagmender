@@ -5142,6 +5142,10 @@ class Engine:
         thr = planmod._threshold(self.profile, "replace_min_confidence")
         p.confidence = min(float(p.confidence or 0), max(0.0, float(thr) - 0.1))
         p.names_proven, p.album_proven = [], False
+        # (review 2026-12-07, REL-2: album-wide only, so no pressing claim either - no tier of the other
+        # database's pick, no notes naming it, no guess described as the pressing)
+        p.pressing_tier, p.pressing_notes = "original", ""
+        p.guessed, p.guessed_pick = {}, False
         p.kept_in_place, p.busy_closest = words, name
         p.reason_codes = [code]
         p.reason = reasons.encode(words, [code])

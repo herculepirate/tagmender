@@ -3087,7 +3087,10 @@ class Planner:
                                       f"not moved to the unresolved folder (SET-0)")
                 ua = "mark"
             op = "move" if ua == "move" else "in_place"
-        elif vsplit:
+        elif vsplit and not (op in ("copy", "move") and identified and getattr(prop, "kept_in_place", "")
+                             and not self.asked_to_file(prop, partial=True)):
+            # (review 2026-12-07: a closest split into versions is never filed on it, beside neither -
+            # the kept_in_place branch below keeps it where it is)
             op, flat = self._split_op(entry, op, partial, organize_ok, conf)
             if op is None:
                 entry["status"] = "skipped"

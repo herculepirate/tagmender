@@ -1424,14 +1424,32 @@ def releases_any_order(conn: sqlite3.Connection, discs: list[list[int]],
     position filled), score_ms, aligned ({disc index: media_for_disc's "aligned"} of the discs
     matched only aligned)}``, best first: most discs matched, then covering, then the fewest
     missing, then the closest lengths. LOOSE: a disc no medium matches track for track is
-    matched aligned (media_for_disc(loose=True): a file too many or a track missing)."""
+    matched aligned (media_for_disc(loose=True): a file too many or a track missing) - when some
+    disc found a release of two discs or more track for track ("always": whatever they found)."""
     per: dict = {}
     cache: dict = {}
     how: dict = {}
-    for i, disc in enumerate(discs):
-        key = tuple(int(x or 0) for x in disc)
+    keys0 = [tuple(int(x or 0) for x in disc) for disc in discs]
+    for key in keys0:
         if key not in cache:
-            cache[key] = media_for_disc(conn, list(key), tol_ms, loose=loose) if key else []
+            cache[key] = media_for_disc(conn, list(key), tol_ms) if key else []
+    if loose and loose != "always":
+        # (aligned look-ups cost ~20 times an exact one: only where a disc found a release of two
+        # discs or more track for track - a set to complete - never for a folder of unknown albums)
+        rels0 = sorted({m["release"] for ms in cache.values() for m in ms})
+        multi = False
+        for k in range(0, len(rels0), 900):
+            chunk = rels0[k:k + 900]
+            if conn.execute("SELECT 1 FROM release WHERE id IN (%s) AND audio_medium_count >= 2 LIMIT 1"
+                            % ",".join("?" * len(chunk)), chunk).fetchone():
+                multi = True
+                break
+        loose = multi
+    if loose:
+        for key in set(keys0):
+            if key and not any(m["compared"] for m in cache[key]):
+                cache[key] = media_for_disc(conn, list(key), tol_ms, loose=True)
+    for i, key in enumerate(keys0):
         for m in cache[key]:
             pen = ALIGN_PENALTY_MS if m.get("aligned") else 0
             per.setdefault(m["release"], {}).setdefault(i, {})[m["position"]] = (m["mean_delta_ms"] or 0.0) + pen

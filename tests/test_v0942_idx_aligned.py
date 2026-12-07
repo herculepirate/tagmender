@@ -111,7 +111,8 @@ class AlignedCase(unittest.TestCase):
         self.assertEqual(res[0]["aligned"], {1: {"missing": 3}})
 
     def test_IDX1_one_disc_any_order_finds_its_release(self):
-        res = ri.releases_any_order(self.conn, [ALBUM[:-1]], min_matched=1, loose=True)
+        res = ri.releases_any_order(self.conn, [ALBUM[:-1]], min_matched=1, loose="always")
+        self.assertEqual(ri.releases_any_order(self.conn, [ALBUM[:-1]], min_matched=1, loose=True), [])
         self.assertEqual(res[0]["release"], self.album_rid)
         self.assertTrue(res[0]["covers"])
 

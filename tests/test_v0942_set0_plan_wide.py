@@ -112,6 +112,8 @@ class PlanWide(unittest.TestCase):
         d, f = self.folder("Stuff", "Hits")
         e = entry(f[:2], "Hits (Disc 1)")
         e["files"] += entry(f[2:], "Hits (Disc 2)")["files"]
+        for k, fe in enumerate(e["files"]):              # (each disc keeping an album title of its own)
+            fe["changes"] = {"album": [f"Hits (Disc {1 if k < 2 else 2})"]}
         self.assertEqual(set(self.split([(prop(d, f, tier="album_only"), e)])), {0})
 
     def test_SET0_disc_numbered_siblings_by_their_stem(self):
@@ -121,12 +123,38 @@ class PlanWide(unittest.TestCase):
                           (prop(d2, f2, status="unresolved"), entry(f2))])
         self.assertEqual(set(got), {0, 1})
 
-    def test_SET0_an_unproven_album_never_leaves_an_unidentified_sibling(self):
-        d1, f1 = self.folder("New folder", "Alpha")
-        d2, f2 = self.folder("New folder", "Beta")
+    def test_SET0_an_unproven_album_never_leaves_an_unidentified_sibling_of_a_named_set(self):
+        d1, f1 = self.folder("Band K", "Band K - The Box", "Alpha")
+        d2, f2 = self.folder("Band K", "Band K - The Box", "Beta")
         got = self.split([(prop(d1, f1, tier="album_only", album="Alpha"), entry(f1, "Alpha")),
                           (prop(d2, f2, status="unresolved"), entry(f2))])
         self.assertEqual(set(got), {0, 1})
+
+    def test_SET0_an_inbox_of_unrelated_albums_files_each_on_its_own_merits(self):
+        # (Queen album known, ABBA proven, one unidentified, Prince album known: no set said)
+        dq, fq = self.folder("New folder", "Queen - Greatest Hits")
+        da, fa = self.folder("New folder", "ABBA - Gold")
+        du, fu = self.folder("New folder", "unknown")
+        dp, fp = self.folder("New folder", "Prince - Hits")
+        got = self.split([(prop(dq, fq, tier="album_only", album="Greatest Hits", artist="Queen"), entry(fq, "Q")),
+                          (prop(da, fa, rid="mb-abba", album="Gold", artist="ABBA"), entry(fa, "A")),
+                          (prop(du, fu, status="unresolved"), entry(fu)),
+                          (prop(dp, fp, tier="album_only", album="Greatest Hits", artist="Prince"), entry(fp, "P"))])
+        self.assertEqual(got, {})
+
+    def test_SET0_loose_tracks_of_two_albums_in_one_folder(self):
+        d, f = self.folder("Downloads", n=6)
+        got = self.split([(prop(d, f[:3], rid="mb-one", album="One"), entry(f[:3], "One")),
+                          (prop(d, f[3:], status="unresolved"), entry(f[3:]))])
+        self.assertEqual(got, {})
+
+    def test_SET0_the_namings_own_disc_folders_beside_each_other_are_one_album(self):
+        d, f = self.folder("Stuff", "Hits")
+        e = entry(f[:2], "Hits CD1")
+        e["files"] += entry(f[2:], "Hits CD2")["files"]
+        for fe in e["files"]:
+            fe["changes"] = {"album": ["Hits"]}
+        self.assertEqual(self.split([(prop(d, f, tier="album_only"), e)]), {})
 
     def test_SET0_a_proven_album_is_filed_beside_an_unidentified_one(self):
         d1, f1 = self.folder("New folder", "Alpha")

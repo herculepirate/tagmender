@@ -105,27 +105,33 @@ class DSC12a_DiscNotBox(te.Base):
         # (held, unticked, below auto; the row shows what ticking writes: the box disc's own tags)
         a = self.plan(self.folder(), skip={"mb-alpha"})
         self.assertEqual(a["identification"]["release_id"], "mb-box")
-        self.assertTrue(planmod.held(a), a)
+        # (ARCHITECTURE_V2 1b, 2026-12-06, the owner's policy: no hold for tags - the box's disc is tagged as
+        # that disc, the closest, without a tick, marked a guess, never filed on it; this test asserted the hold)
+        self.assertFalse(planmod.held(a), a)
         self.assertLess(a["identification"]["confidence"], 90)
-        self.assertEqual(a["held"], "Its disc ID is on 'Heart' disc 1 of 3 only; your tags call it 'Alpha'. "
-                                    "Tick to tag it as disc 1 of 'Heart'.")
+        self.assertIn("Its disc ID is on 'Heart' disc 1 of 3 only; your tags call it 'Alpha'. "
+                      "Tagged as disc 1 of 'Heart'.", a["notes"])
         self.assertIn("disc_id_box_disc", a["identification"]["reason_codes"])
         ch = a["files"][0]["changes"]
         self.assertEqual((ch.get("album"), ch.get("musicbrainz_albumid"), ch.get("totaldiscs")),
                          (["Heart"], ["mb-box"], ["3"]), ch)
         self.assertEqual(ch.get("tagmender"), ["Resolved"])        # (a proper box disc once ticked, not Partial)
 
-    def test_DSC12a_a_held_box_disc_writes_nothing_unticked(self):
+    def test_DSC12a_a_box_disc_is_tagged_where_it_is_unticked(self):
+        # (ARCHITECTURE_V2 1b, 2026-12-06, the owner's policy: no hold for tags - the box's disc is tagged as
+        # that disc, the closest, without a tick, marked a guess, never filed on it; this test asserted the hold)
         import executor
+        import tagio
         d = self.folder()
-        before = {f.name: f.read_bytes() for f in d.glob("*.flac")}
+        names = sorted(f.name for f in d.glob("*.flac"))
         http = Http(mb=[release("mb-alpha", "Alpha", [1]), release("mb-box", "Heart", [1, 2, 3], barcode="999")],
                     skip={"mb-alpha"})
         eng = self.engine(http)
         plan = eng.plan(d)
-        self.assertTrue(planmod.held(plan["albums"][0]))
-        executor.Executor(plan).run()                       # (nothing ticked: the held album is left)
-        self.assertEqual({f.name: f.read_bytes() for f in d.glob("*.flac")}, before)
+        self.assertFalse(planmod.held(plan["albums"][0]))
+        executor.Executor(plan).run()
+        self.assertEqual(sorted(f.name for f in d.glob("*.flac")), names)      # (tagged where it is)
+        self.assertEqual({(tagio.read(str(f)).get("discnumber") or [""])[0] for f in d.glob("*.flac")}, {"1"})
 
     def test_DSC12a_its_own_release_is_found_whatever_edition_words(self):
         # (a tag naming a dated remaster the box is not - "Alpha [2009 Remaster]" - leaves the box
@@ -213,7 +219,12 @@ class DSC12a_DiscNotBox(te.Base):
         rows = [(a["identification"].get("release_id"), a["identification"].get("tier"), planmod.held(a))
                 for a in plan["albums"]]
         self.assertIn(("mb-alpha", "exact", False), rows)
-        self.assertFalse(any(r == "mb-box" and t == "exact" and not h for r, t, h in rows), rows)
+        # (ARCHITECTURE_V2 1b, 2026-12-06, the owner's policy: no hold for tags - the box's disc is tagged as
+        # that disc, the closest, without a tick, marked a guess, never filed on it; this test asserted the hold)
+        moved = [a for a in plan["albums"] if a["identification"].get("release_id") == "mb-box"
+                 and any(fe.get("op") in ("move", "copy") and fe["dst"] != fe["src"] for fe in a["files"])]
+        self.assertEqual(moved, [], rows)
+        self.assertFalse(any(h for _r, _t, h in rows), rows)
 
 if __name__ == "__main__":
     import unittest

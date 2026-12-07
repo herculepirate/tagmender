@@ -694,9 +694,12 @@ class DSC12a_LengthsOnlyLoneDisc(te.Base):
         top = self.folder("Band Y - Complete Studio Recordings (fan)")
         eng = self.engine(te.FakeHttp())
         out = eng._disc_not_box(engine.Group(top, sorted(top.glob("*.flac"))), self.prop(top))
-        self.assertTrue(getattr(out, "held", ""), out)
+        # (ARCHITECTURE_V2 1b, 2026-12-06, the owner's policy: no hold for tags - the box's disc is tagged as
+        # that disc, the closest, without a tick, marked a guess, never filed on it; this test asserted the hold)
+        self.assertFalse(getattr(out, "held", ""), out)
+        self.assertTrue(out.guessed_pick)
         self.assertEqual(out.reason_codes, ["lengths_box_disc"])
-        self.assertIn("nothing of your copy", out.held)
+        self.assertTrue(any("nothing of your copy" in n and "Tagged as disc" in n for n in out.notes), out.notes)
         self.assertLess(out.confidence, 90)
 
     def test_DSC12a_an_own_titled_release_the_matcher_scored_low_is_never_forced(self):
@@ -710,7 +713,10 @@ class DSC12a_LengthsOnlyLoneDisc(te.Base):
                             "title": "Band Y - Alpha sessions (1979)", "score": 43.0}]
         out = eng._disc_not_box(engine.Group(top, sorted(top.glob("*.flac"))), prop)
         self.assertEqual(out.release_id, "mb-box")
-        self.assertTrue(getattr(out, "held", ""), out)
+        # (ARCHITECTURE_V2 1b, 2026-12-06, the owner's policy: no hold for tags - the box's disc is tagged as
+        # that disc, the closest, without a tick, marked a guess, never filed on it; this test asserted the hold)
+        self.assertFalse(getattr(out, "held", ""), out)
+        self.assertTrue(out.guessed_pick)
         prop = self.prop(top)
         prop.candidates = [dict(c, score=100.0) for c in [{"source": "musicbrainz", "id": "mb-own",
                                                            "url": "https://musicbrainz.org/release/mb-own",

@@ -2013,6 +2013,17 @@ def _split_together(albums):
                 a["conflicts"].append(f"the versions in {of} are split together or not at all: {why}")
 
 
+def _left_in_place(entry, why) -> None:
+    """SET-0: an album the plan would still split, left where it is: its files tagged in place,
+    nothing moved or copied (its companions stay too)."""
+    for fe in list(entry.get("files") or ()) + list(entry.get("companions") or ()):
+        if fe.get("op") in ("copy", "move"):
+            fe["dst"] = fe["src"]
+            fe["op"] = "tag" if fe.get("changes") else "none"
+    entry["notes"] = list(entry.get("notes") or []) + [why + ": tagged in place, not moved (SET-0)"]
+    entry["set_kept"] = {"sibling": "", "total": 0}
+
+
 def _where_filed(entry) -> tuple[set, bool]:
     """(the album folders an album's audio files are filed into, whether some stay where they are)."""
     roots, stays = set(), False
@@ -2039,6 +2050,35 @@ def _disc_folders_of_one(roots, prop) -> bool:
     tops = {str(Path(r)) if album in fnm.fold(Path(r).name) and Path(r).parent.name and
             album not in fnm.fold(Path(r).parent.name) else str(Path(r).parent) for r in roots}
     return len(tops) == 1 and album in fnm.fold(Path(next(iter(tops))).name)
+
+
+def _naming_disc_folders(roots, entry) -> bool:
+    """(_sets_split) ROOTS are the naming's own disc folders of one album beside each other ("Hits
+    CD1", "Hits [Disc 2]"): one name but for the disc, and every file tagged with one album title
+    (never discs keeping album titles of their own, "Hits (Disc 1)" and "Live 1985")."""
+    stems = {fnm.fold(str(Path(r).parent / (_sibling_stem(Path(r).name) or Path(r).name))) for r in roots}
+    titles = set()
+    for fe in entry.get("files") or ():
+        if Path(str(fe.get("src") or "")).suffix.lower() not in AUDIO_EXT:
+            continue
+        v = (fe.get("changes") or {}).get("album")
+        if v is None:
+            try:
+                v = ex.read_meta(Path(fe["src"])).get("album")
+            except Exception:                            # noqa: BLE001
+                v = None
+        titles.add(fnm.fold(str((v or [""])[0] if isinstance(v, list) else v or "")))
+    return len(stems) == 1 and all(_sibling_stem(Path(r).name) for r in roots) and len(titles) == 1
+
+
+def _sibling_stem(name) -> str:
+    """The album's name of a disc folder the naming made beside it ("Hits CD1", "Hits [Disc 2]"), "" else."""
+    try:
+        import engine as _engine
+        got = _engine.sibling_disc(Path(name))
+        return got[0] if got else ""
+    except Exception:                                    # noqa: BLE001
+        return ""
 
 
 def _is_version_name(name) -> bool:
@@ -2069,6 +2109,28 @@ def _artist_of(prop) -> str:
         return _album_artist(prop)[0]
     except Exception:                                    # noqa: BLE001 - unreadable: none
         return ""
+
+
+def _own_artist_tag(prop) -> str:
+    """The album artist (else artist) the album's own files carry ("" when none)."""
+    for f in list(prop.files or ())[:1]:
+        try:
+            m = ex.read_meta(Path(f))
+            return str((m.get("albumartist") or m.get("artist") or [""])[0])
+        except Exception:                                # noqa: BLE001
+            return ""
+    return ""
+
+
+def _set_named(folder: Path) -> bool:
+    """SET-0: FOLDER is named as one album or box - a box beyond doubt, "2007 - Title", or "X -
+    Title" inside a folder named X (its artist's)."""
+    import engine as _engine
+    name = folder.name
+    if _engine.strong_box_name(name) or _engine._ALBUM_FOLDER_NAME.match(name):
+        return True
+    head, sep, _rest = name.partition(" - ")
+    return bool(sep) and fnm.fold(head) == fnm.fold(folder.parent.name)
 
 
 def _first_disc_tag(prop) -> str:
@@ -2146,8 +2208,6 @@ def _sets_split(albums, proposals) -> dict:
         for t in _album_tops(proposals[i]):
             if t.parent != t:
                 by_top.setdefault(t.parent, {}).setdefault(t, []).append(i)
-    for ks in by_src.values():                          # (one folder planned as several albums)
-        tie(ks)
     for parent, kids in by_top.items():
         if len(kids) < 2:
             continue
@@ -2159,10 +2219,11 @@ def _sets_split(albums, proposals) -> dict:
         for k, ids in kids.items():
             t = _first_album_tag(proposals[ids[0]])
             if t:
-                titles.setdefault(t, []).append(ids[0])
-        for ids in titles.values():                     # (sibling folders tagged as one album)
+                titles.setdefault((t, fnm.fold(_own_artist_tag(proposals[ids[0]]))), []).append(ids[0])
+        for ids in titles.values():                     # (sibling folders tagged as one album's discs)
             nums = [_first_disc_tag(proposals[i]) for i in ids]
-            tie(ids, named="tagged" if all(nums) and len(set(nums)) == len(nums) else False)
+            if len(ids) >= 2 and all(nums) and len(set(nums)) == len(nums):
+                tie(ids, named="tagged")
         try:
             fam = _engine.index_families(parent)
         except Exception:                                # noqa: BLE001 - no index: names only
@@ -2171,8 +2232,6 @@ def _sets_split(albums, proposals) -> dict:
             for o in others:
                 if k in kids and o in kids:
                     join(kids[k][0], kids[o][0])
-        for ids in kids.values():
-            tie(ids)
         stems = {}
         for k, ids in kids.items():                     # ("Album (Disc 1)", "Album (Disc 2)": one set's)
             got = _engine.sibling_disc(k)
@@ -2193,11 +2252,12 @@ def _sets_split(albums, proposals) -> dict:
             for kk, jj in kids.items():
                 if kk != k and any(g and _engine.release_holds_folder(g, kk) for g in gids):
                     join(i, jj[0])
-        # (a folder not its albums' artist's, some albums of it not identified: no album of it is
-        # filed on less than proof - it may be one of their set)
+        # (a folder named as one album or box - "Artist - Title", "2007 - Title", "(5CD Box Set)" -
+        # holding album folders, some not identified: none of them is filed on less than proof -
+        # it may be one of that set's. Never an inbox, "New folder", "Downloads": no set said)
         mine = [i for ids in kids.values() for i in ids]
         artists = {a for i in mine for a in (_artist_of(proposals[i]),) if a}
-        if not any(_engine._artist_folder(parent, a) for a in artists):
+        if _set_named(parent) and not any(_engine._artist_folder(parent, a) for a in artists):
             lost = [i for i in mine if proposals[i].status != "identified" or tier_of(proposals[i]) == "partial"]
             unproven = [i for i in mine if where[i][0] and not _proven(proposals[i])]
             for i in lost[:1]:
@@ -2212,7 +2272,8 @@ def _sets_split(albums, proposals) -> dict:
         if len(g) < 2:
             if len(roots) > 1 and proposals[g[0]].status == "identified" and \
                     not getattr(proposals[g[0]], "one_release_folders", None) and \
-                    not _disc_folders_of_one(roots, proposals[g[0]]):
+                    not _disc_folders_of_one(roots, proposals[g[0]]) and \
+                    not _naming_disc_folders(roots, albums[g[0]]):
                 # (one album filed into two album folders; DSC-11's albums are its own check's)
                 out[g[0]] = (f"one album, which the naming would file into {len(roots)} album folders: "
                              "never split")
@@ -5305,9 +5366,15 @@ class Planner:
         # one album folder or not at all; an album some discs only of a release of more is never
         # filed out while music beside it stays. Those that would be split are planned again,
         # tagged where they are (never held)
-        kept = {id(proposals[i]): why for i, why in _sets_split(albums, proposals).items()}
+        split = _sets_split(albums, proposals)
+        kept = {id(proposals[i]): why for i, why in split.items()}
         before = self.__dict__.get("_set_kept") or {}
-        if kept and not set(kept) <= set(before) and self.__dict__.get("_set_passes", 0) < 3:
+        if kept and not set(kept) <= set(before) and self.__dict__.get("_set_passes", 0) >= 2:
+            # (planned again twice and still a split: never filed so - each album of it left where
+            # it is, its tags written)
+            for i, why in split.items():
+                _left_in_place(albums[i], why)
+        elif kept and not set(kept) <= set(before):
             keep = {k: self.__dict__[k] for k in self._TRIAL_SHARED if k in self.__dict__}
             job, passes, args = self.job, self.__dict__.get("_set_passes", 0) + 1, self._init_args
             self.__dict__.clear()

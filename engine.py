@@ -1309,6 +1309,21 @@ def release_holds_folder(gid, folder) -> bool:
     conn = _index_conn()
     if conn is None or not gid:
         return False
+    try:
+        key = (str(folder), Path(folder).stat().st_mtime_ns, str(gid))
+    except OSError:
+        return False
+    if key not in _HOLDS:
+        if len(_HOLDS) > 5000:
+            _HOLDS.clear()
+        _HOLDS[key] = _release_holds_folder(conn, gid, folder)
+    return _HOLDS[key]
+
+
+_HOLDS: dict = {}
+
+
+def _release_holds_folder(conn, gid, folder) -> bool:
     import release_index
     try:
         rid = release_index.release_id_for_gid(conn, str(gid))
@@ -3430,7 +3445,7 @@ class Engine:
             return None                                  # (a few lengths prove no album: a bonus folder's)
         import release_index
         try:
-            hyps = release_index.releases_any_order(conn, lengths, min_matched=1, loose=True)
+            hyps = release_index.releases_any_order(conn, lengths, min_matched=1, loose="always")
         except Exception as exc:                         # noqa: BLE001 - a broken index: as identified
             self.log.info("%s: the release index could not be read: %s", g.folder, exc)
             return None
@@ -4994,7 +5009,12 @@ class Engine:
                 f"Tick to tag it as disc {disc} of '{title}'.")
         thr = planmod._threshold(self.profile, "auto_min_confidence")
         prop.confidence = min(float(prop.confidence or 0), max(0.0, float(thr) - 0.1))
-        prop.held = note                                 # (planned, unticked: plan.Planner shows it as its note)
+        # (ARCHITECTURE_V2 1b, 2026-12-06: no hold for tags - tagged as that disc of the release, the
+        # closest, without a tick, marked a guess; never filed on it unasked)
+        prop.notes = list(prop.notes or []) + [note.replace("Tick to tag it", "Tagged")]
+        prop.guessed_pick = True
+        # (tagged as that disc whole: the box's title written over the disc's own, as ticking did)
+        prop.names_proven = sorted(set(getattr(prop, "names_proven", None) or []) | {"album"})
         code = "lengths_box_disc" if lengths_only else "disc_id_box_disc"
         prop.reason_codes = [code]
         prop.reason = reasons.encode(note, [code])

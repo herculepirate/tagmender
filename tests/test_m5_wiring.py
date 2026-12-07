@@ -208,7 +208,7 @@ class Callers(unittest.TestCase):
         Http.db.execute("CREATE TABLE http_cache (url TEXT PRIMARY KEY, body TEXT)")
         seen, orig = [], ma._combine
         cfg = dict(mc.DEFAULT_CFG, **{k: v for k, v in WANT.items() if k != "preferred_countries"})
-        with mock.patch.object(ma, "_combine", lambda *a: seen.append(a) or orig(*a)):
+        with mock.patch.object(ma, "_combine", lambda *a, **k: seen.append(a) or orig(*a, **k)):
             ma.process(row, Http(), cfg, None, types.SimpleNamespace(ocr=False, use_shops=False, use_gnudb=False,
                                                                      acoustid="off", use_discogs=False))
         self.assertTrue(seen)

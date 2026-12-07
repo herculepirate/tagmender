@@ -389,7 +389,7 @@ class CAT6PrintedNumbersAreSearched(unittest.TestCase):
         orig_search, orig_again, orig_combine = ma.discogs_search, ma._scored_again, ma._combine
         ma.discogs_search = lambda http, probe, cfg, dm: asked.append(list(probe["catno_search"])) or []
         ma._scored_again = lambda res, extra, name, album, cfg, text="": res
-        ma._combine = lambda mb, dg, countries=None, prefs=None: {}
+        ma._combine = lambda mb, dg, countries=None, prefs=None, album=None: {}
         try:
             res = self.res("CDXYZ 3")
             alb = album(printed_text="CDXYZ 3")
@@ -407,7 +407,7 @@ class CAT6PrintedNumbersAreSearched(unittest.TestCase):
         orig_search, orig_again, orig_combine = ma.discogs_search, ma._scored_again, ma._combine
         ma.discogs_search = lambda http, probe, cfg, dm: asked.append(list(probe["catno_search"])) or []
         ma._scored_again = lambda res, extra, name, album, cfg, text="": res
-        ma._combine = lambda mb, dg, countries=None, prefs=None: {}
+        ma._combine = lambda mb, dg, countries=None, prefs=None, album=None: {}
         try:
             res = self.res("CDXYZ 3")
             settled = {"status": "auto", "best": {"cand": {"barcodes": {"5013929020160"}}}}

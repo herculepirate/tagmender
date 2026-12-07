@@ -326,6 +326,10 @@ class DUP1CopiesNeverVanish(F1Base):
         self.assertTrue(any(Path(gone).name in n and "left as it is" in n for n in entry.get("notes") or ()),
                         entry.get("notes"))
         self.assertFalse(any(fe.get("src") == gone for fe in entry.get("files") or ()))
+        # (and listed among the album's skipped files, as every file the plan leaves alone is)
+        self.assertIn({"file": gone, "label": "Skipped", "rule": "duplicate_copy",
+                       "matched": "a copy of another track of this album: left as it is"},
+                      entry.get("skipped") or [])
 
 
 class ORN1VariousArtistsDistinctive(te.Base):

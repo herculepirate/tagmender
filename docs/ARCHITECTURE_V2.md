@@ -529,3 +529,17 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    evidence extensions (matrix on scans, printed marks, codeless picks) move into match_core
    under rule IDs, never dropped; (6) the plugin switches Picard's release only on disc-ID or
    barcode proof.
+23. **Wave C, sets (mine, 2026-12-07, open to the owner):** a box with a few discs missing (up to a
+   fifth) is confirmed by its present discs within the index's tolerance (a partial box still
+   needs every length); a set folder whose disc folders are tagged as albums of their own stays
+   one album when one release matches every disc exactly; one shared album tag naming the release
+   names a set found whole; a disc missed only on tolerance is placed by its folder's name when its
+   album's other discs matched; a record's run-in and run-out are allowed on each side's edge
+   tracks where names agree (ORN-1); a Various Artists album with a distinctive title is taken
+   when nine in ten lengths agree; folder names with underscores read as spaced (FLD-3), a
+   multi-part folder name split where the files' tags agree (FLD-4); files numbered differently
+   are never copies of each other (TRK-10b) and a copy is listed as left alone (DUP-1). Gates
+   (seed 11, n=1000, mix): plain 92.4 -> 93.6 %, real 91.9 -> 93.0 %; false identifications at the
+   baseline in both (the gate caught two new ones on the way - c0963, c0344 - closed first); wrong
+   joins 0. Next (owner, 2026-12-07: "work on your weak points, which is basically box sets. Try a
+   few soundboards as well"): a box-set focus in the benchmark and soundboard negatives.

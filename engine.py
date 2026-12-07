@@ -1218,6 +1218,8 @@ def _disc_dirs_one_release(folder, files) -> list:
     except Exception:                                    # noqa: BLE001 - a broken index: as before
         return []
     for h in hyps[:1]:
+        if len(dirs) >= 3 and h["matched"] == len(dirs) - 1:
+            h = _placed_by_name(conn, h, dirs, lengths, [0] * len(dirs), least=2)     # (F4)
         n = len(h["audio_positions"])
         near = n >= 3 and len(h["missing"]) <= max(1, n // INDEX_SET_MISSING)
         if h["matched"] == len(dirs) and not h.get("aligned") and (h["covers"] or near):
@@ -1437,14 +1439,16 @@ def _disc_standalone(conn, lengths, rg=None) -> bool:
     return False
 
 
-def _present_discs_agree(gid, discs, mapping, aligned=None) -> bool:
+def _present_discs_agree(gid, discs, mapping, aligned=None, named=()) -> bool:
     """SET-1 / IDX-1 (F1, 2026-12-07): with whole discs of release GID missing, every disc there -
     DISCS, each its track lengths in ms; MAPPING {disc index: the release's position} - agrees with
     its medium within the release index's own tolerance, the one that matched it (release_index.
     _compare: a real rip's drift, an MP3's delay), not only within the matcher's few seconds; a length
     the index does not list compares with nothing. ALIGNED (releases_any_order's): a disc matched with
     a file too many is compared without that file; one matched with a track missing, a disc not
-    mapped, or a medium not found, never agrees. False without an index or the release."""
+    mapped, or a medium not found, never agrees. NAMED (F4: discs placed by their folders' names,
+    _placed_by_name, which compared their track count and running time) are not compared again.
+    False without an index or the release."""
     conn = _index_conn()
     if conn is None or not gid or not discs or set(mapping) != set(range(len(discs))):
         return False
@@ -1459,6 +1463,8 @@ def _present_discs_agree(gid, discs, mapping, aligned=None) -> bool:
         ref, how = media.get(int(mapping[i])), (aligned or {}).get(i) or {}
         if not ref or "missing" in how:
             return False
+        if i in named:
+            continue
         q = [int(x or 0) for x in lengths]
         if "extra" in how and 0 <= int(how["extra"]) < len(q):
             del q[int(how["extra"])]
@@ -1468,12 +1474,72 @@ def _present_discs_agree(gid, discs, mapping, aligned=None) -> bool:
     return True
 
 
+_NAME_DISC_NO = re.compile(r"^\s*(?:cd|disc|disk)\s*[-_.]?\s*(\d{1,3})\b", re.I)
+NAMED_DISC_TOTAL = 0.05            # (F4: a disc placed by its folder's name - its running time within 5 %)
+
+
+def _name_disc_no(d) -> int | None:
+    """F4: the disc number a disc folder's own name gives ("Disc 7 - Title", "CD03", "Album (Disc 2)"),
+    else None."""
+    if d is None:
+        return None
+    d = Path(d)
+    m = _NAME_DISC_NO.match(d.name)
+    if m:
+        return int(m.group(1))
+    sib = sibling_disc(d)
+    return int(sib[1]) if sib else None
+
+
+def _placed_by_name(conn, h, dirs, lengths, owner, least=1):
+    """SET-1 / IDX-1 (F4, 2026-12-07): hit H (releases_any_order's) with a disc the index did not
+    match only for its lengths' tolerance (a vinyl rip's run-in, drift) counted as present: a disc
+    folder (DIRS[i]) of an album (OWNER[i]) whose other discs - LEAST at least - each matched the
+    release's disc its folder's name numbers, its own name numbering a disc of the release no disc
+    filled, with as many tracks as that disc and its running time within NAMED_DISC_TOTAL of it (of
+    the tracks whose length the index lists; none listed: the track count only). One
+    such disc an album at most. A new hit ("named": those discs' indexes - never "aligned": the other
+    discs, matched track for track, say which release), else H."""
+    unmatched = [i for i in range(len(dirs)) if i not in h["mapping"]]
+    if not unmatched or not h["missing"]:
+        return h
+    import release_index
+    try:
+        info = release_index.release_info(conn, h["release"])
+    except Exception:                                    # noqa: BLE001 - a broken index: as found
+        return h
+    media = {int(m["position"]): m["lengths_ms"] for m in (info or {}).get("media") or () if m.get("is_audio")}
+    free, placed = set(h["missing"]), {}
+    for i in unmatched:
+        n, gi = _name_disc_no(dirs[i]), owner[i]
+        mates = [j for j in h["mapping"] if owner[j] == gi]
+        if n is None or n not in free or len(mates) < least or any(o == gi for o in placed.values()) or \
+                [j for j in unmatched if owner[j] == gi and j != i] or \
+                any(_name_disc_no(dirs[j]) != int(h["mapping"][j]) for j in mates):
+            continue
+        ref, mine = media.get(n) or [], [int(x or 0) for x in lengths[i]]
+        known = [(q, r) for q, r in zip(mine, ref) if q > 0 and r > 0]
+        # (a disc the index lists no length of: its track count only - the lengths are neutral)
+        if len(ref) != len(mine) or (known and abs(sum(q for q, _r in known) - sum(r for _q, r in known))
+                                     > NAMED_DISC_TOTAL * sum(r for _q, r in known)):
+            continue
+        placed[i] = gi
+        free.discard(n)
+        h = dict(h, mapping=dict(sorted({**h["mapping"], i: n}.items())), matched=h["matched"] + 1)
+    if not placed:
+        return h
+    missing = [p for p in h["audio_positions"] if p in free]
+    return dict(h, missing=missing, covers=not missing, whole=not missing and h["matched"] == len(dirs),
+                named=sorted(placed))
+
+
 def _set_present_agree(info) -> bool:
     """SET-1 (F1): _present_discs_agree for a set's Group.index_set INFO (its "present" discs)."""
     present = info.get("present") or ()
     return bool(present) and _present_discs_agree(
         info.get("gid"), [ls for ls, _p, _a in present], {i: p for i, (_ls, p, _a) in enumerate(present)},
-        {i: a for i, (_ls, _p, a) in enumerate(present) if a})
+        {i: a for i, (_ls, _p, a) in enumerate(present) if a and not a.get("named")},
+        {i for i, (_ls, _p, a) in enumerate(present) if a and a.get("named")})
 
 
 def _set_said(members, h) -> bool:
@@ -1579,6 +1645,9 @@ def _index_set_groups(eng, groups, found, path) -> list:
         artist_dir = any(a and _artist_folder(parent, a) for a in tag_artists)
         pick, bigger = None, []
         for h in hyps:
+            # (F4: a disc of an album whose other discs matched, unmatched only by its lengths'
+            # tolerance, placed by its folder's name - "Disc 9" the release's disc 9)
+            h = _placed_by_name(conn, h, [d for d, _fs, _g in discs], lengths, [gi for _d, _fs, gi in discs])
             mine = {discs[i][2] for i in h["mapping"]}
             if len(mine) < 2:
                 continue
@@ -1625,7 +1694,8 @@ def _index_set_groups(eng, groups, found, path) -> list:
                   for i, al in (h.get("aligned") or {}).items() if "extra" in al and i in h["mapping"]]
         # (F1: each disc there, its lengths, position and alignment - _present_discs_agree's, where
         # discs of the release are missing)
-        present = [(lengths[i], int(pos), (h.get("aligned") or {}).get(i) or {}) for i, pos in h["mapping"].items()]
+        present = [(lengths[i], int(pos), {"named": True} if i in (h.get("named") or ()) else
+                    (h.get("aligned") or {}).get(i) or {}) for i, pos in h["mapping"].items()]
         info = {"gid": h["gid"], "title": h.get("title", ""), "mapping": mapping, "alts": alts,
                 "discs": len(mapping), "missing": list(h["missing"]), "extras": extras, "present": present}
         for g in members:
@@ -3636,6 +3706,11 @@ class Engine:
         except Exception as exc:                         # noqa: BLE001 - a broken index: as identified
             self.log.info("%s: the release index could not be read: %s", g.folder, exc)
             return None
+        if len(discs) >= 3:
+            # (F4: N - 1 of N discs matched, the last placed by its folder's name - "Disc 4" the
+            # release's disc 4 - its lengths outside the tolerance only: _placed_by_name)
+            hyps = [_placed_by_name(conn, x, [d for d, _fs in discs], lengths, [0] * len(discs), least=2)
+                    if x["matched"] == len(discs) - 1 else x for x in hyps]
         hyps = [h for h in hyps if h["matched"] == len(discs)]
         if not hyps:
             return None
@@ -3703,7 +3778,8 @@ class Engine:
         # tolerance - F1, 2026-12-07: _present_discs_agree, not the matcher's few seconds)
         hg = next((x for x in hyps if x["gid"] == gid), h)
         if got.status != "identified" or (h["missing"] and not getattr(got, "all_lengths", False) and
-                                          not _present_discs_agree(gid, lengths, hg["mapping"], hg.get("aligned"))) or \
+                                          not _present_discs_agree(gid, lengths, hg["mapping"], hg.get("aligned"),
+                                                                   set(hg.get("named") or ()))) or \
                 {str(f) for f in got.files} != {str(f) for f in files}:
             self.log.info("%s: '%s' (%s), found by its discs' lengths, not confirmed: %s", g.folder,
                           h.get("title"), gid, got.reason or "its track lengths do not all agree")

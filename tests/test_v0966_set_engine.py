@@ -189,6 +189,57 @@ class SET1OneAlbumTagNoDiscNumbers(F1Base):
         self.assertFalse(any(g.set_shape == "index" for g in eng.albums_in(self.lib)))
 
 
+class SET1DiscPlacedByName(F1Base):
+    """F4 (c0541, c0950): albums of a box each on two discs ("Part 2/Disc 3", "/Disc 4"), one disc
+    unmatched only by its lengths' tolerance (two tracks 7 s off: a vinyl rip's run-in) - placed by its
+    folder's name, the release's disc of that number, when its album's other discs matched theirs."""
+
+    def plan(self, name4="Disc 4"):
+        top = self.lib / "Stuff" / "1999 - Gathered"
+        self.box_disc(top, "Alpha", 0)
+        for k, (part, name) in enumerate([("Beta", "Disc 2"), ("Beta", "Disc 3"), ("Gamma", name4),
+                                          ("Gamma", "Disc 5")], 1):
+            self.box_disc(top / part, name, k, 7.0 if k == 3 else 0.0, (1, 2), album=part)
+        (gid,) = self.build([("Gathered", BOX)])
+        eng = self.engine(t10.DiscHttp(mb=[box_release(gid, "Gathered")]))
+        return gid, eng.proposals(self.lib)
+
+    def test_SET1_a_disc_off_by_its_lengths_named_as_its_position_is_present(self):
+        gid, props = self.plan()
+        mine = [p for p in props if p.release_id == gid]
+        self.assertEqual([(p.status, len(p.files)) for p in mine], [("identified", 20)],
+                         [(p.source_dir, p.status, p.release_id, len(p.files)) for p in props])
+
+    def test_SET1_a_disc_off_by_its_lengths_named_as_another_position_is_not(self):
+        gid, props = self.plan(name4="Disc 7")
+        self.assertFalse(any(p.status == "identified" and p.release_id == gid and len(p.files) == 20 for p in props),
+                         [(p.source_dir, p.status, p.release_id, len(p.files)) for p in props])
+
+
+class IDX1DiscPlacedByName(F1Base):
+    """F4 (c0610, c0294): one album's disc folders "Disc 1" .. "Disc 4", disc 4 unmatched only by its
+    lengths' tolerance: three of four matched, the fourth placed by its name."""
+
+    def plan(self, name4="Disc 4"):
+        top = self.lib / "Stuff" / "1988 - Gathered"
+        for k in range(4):
+            self.box_disc(top, name4 if k == 3 else f"Disc {k + 1}", k, 7.0 if k == 3 else 0.0, (1, 2),
+                          album="Gathered", artist="Somebody", albumartist="Somebody")
+        (gid,) = self.build([("Gathered", BOX[:4])])
+        eng = self.engine(t10.DiscHttp(mb=[box_release(gid, "Gathered", BOX[:4])]))
+        return gid, eng.proposals(self.lib)
+
+    def test_IDX1_three_of_four_discs_and_the_fourth_named_as_its_position(self):
+        gid, props = self.plan()
+        self.assertEqual([(p.status, p.release_id, len(p.files)) for p in props], [("identified", gid, 16)],
+                         [(p.reason, p.why) for p in props])
+
+    def test_IDX1_three_of_four_discs_and_the_fourth_named_otherwise(self):
+        gid, props = self.plan(name4="Bonus")
+        self.assertFalse(any(p.status == "identified" and p.release_id == gid and len(p.files) == 16 for p in props),
+                         [(p.source_dir, p.status, p.release_id, len(p.files)) for p in props])
+
+
 class F1Helper(F1Base):
     def test_SET1_IDX1_present_discs_agree_within_the_index_tolerance(self):
         (gid,) = self.build([("Gathered", BOX)])

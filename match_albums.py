@@ -883,6 +883,10 @@ def _two_digit_discs(infos):
     starts = [min(ns) for ns in by_disc.values()]
     if any(s > 2 for s in starts) or (2 in starts and (len(starts) < 2 or min(starts) > 1)):
         return None
+    # (wave B review: "01-1. Allegro", "02-2. Presto", "03-1. Largo" are a sonata's movements, no
+    # discs - a disc from track 2 counts only with two tracks on it, and discs are fewer than files)
+    if any(min(ns) == 2 and len(ns) < 2 for ns in by_disc.values()) or len(got) <= len(by_disc):
+        return None
     return got
 
 

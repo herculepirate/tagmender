@@ -78,5 +78,22 @@ class DSC14_OneDiscTieKeepsOnlyOneOfOne(unittest.TestCase):
         self.assertEqual(out.get("discnumber"), ["1"])
 
 
+class TRK13_OneTrackDiscsFromTwo(unittest.TestCase):
+    def read(self, names):
+        infos = [(f"/x/{n}.flac", {}) for n in names]
+        return ma._two_digit_discs(infos)
+
+    def test_TRK13_a_disc_from_track_2_needs_two_tracks(self):
+        # (a sonata's movements numbered within it: four files are no four discs)
+        self.assertIsNone(self.read(["01-1. Allegro", "02-2. Presto", "03-1. Largo", "04-2. Vivace"]))
+
+    def test_TRK13_no_more_discs_than_files(self):
+        self.assertIsNone(self.read(["01-1 Allegro", "02-1 Largo"]))
+
+    def test_TRK13_disc_missing_its_first_track_still_read(self):
+        got = self.read(["10-01 A", "10-02 B", "11-02 C", "11-03 D"])
+        self.assertEqual(sorted(v[:2] for v in got.values()), [(10, 1), (10, 2), (11, 2), (11, 3)])
+
+
 if __name__ == "__main__":
     unittest.main()

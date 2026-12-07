@@ -844,7 +844,7 @@ class Watcher:
         later = []                       # HF-3: retries (and re-checks), after every new album of the pass
         for root, prof in self.roots():
             orig, prof = prof, watch_profile(prof, self.log)   # WAT-0: tagged in place by default
-            self._filing = filing_profile(orig, prof)             # WAT-1: a drop filed as one unit
+            filing = filing_profile(orig, prof)                   # WAT-1: a drop filed as one unit
             if self.stop or self.stop_pass:
                 break
             if not root.is_dir():
@@ -859,7 +859,8 @@ class Watcher:
                 continue
             e = eng_mod.Engine(prof, log=self.log)
             libs = self.library_inside(root, orig)
-            self._libs = libs
+            # (by watched folder: the retries of every folder run after the pass's new albums)
+            self.__dict__.setdefault("_filing", {})[str(root)] = (filing, libs)
             flat = self.shallow(root, prof)
             top = Path(os.path.realpath(root))
             again = self.recheck_groups(e, prof, db)     # (after those dropped in: below)
@@ -981,9 +982,9 @@ class Watcher:
             n_jobs = getattr(self, "_n", 0) + 1
             self._n = n_jobs
             plan = None
-            filing = getattr(self, "_filing", None)
+            filing, libs = (getattr(self, "_filing", None) or {}).get(str(root)) or (None, ())
             if filing is not None and not recheck:
-                plan = self._filed_whole(props, filing, root, g, e.job + f"-{n_jobs}")
+                plan = self._filed_whole(props, filing, root, g, libs, e.job + f"-{n_jobs}")
             if plan is None:
                 plan = planmod.build(props, prof, e.job + f"-{n_jobs}",
                                      extra_roots=[root, g.folder] if recheck else [root])
@@ -1083,11 +1084,11 @@ class Watcher:
             self.record(db, g.folder, prof, status, attempts, str(exc)[:200], key=k, files=scope, deep=deep)
             done[str(g.folder)] = "error"
 
-    def _filed_whole(self, props, filing, root, g, job):
+    def _filed_whole(self, props, filing, root, g, libs, job):
         """WAT-1: the plan that moves the dropped unit G belongs to into the library as one unit -
         planned with your move profile (FILING) - when it files every audio file of that unit into
         one album folder (one_unit); None otherwise: the drop is tagged in place (WAT-0)."""
-        unit = drop_unit(root, g, getattr(self, "_libs", ()))
+        unit = drop_unit(root, g, libs)
         if unit is None:
             return None
         folder, audio = unit

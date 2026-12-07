@@ -456,3 +456,14 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    one hidden), and the evidence is titles alone; content from the local data (step 3) and the
    Discogs dump (step 6) is what can join them safely. Allowing a two-disc tie whose one disc is
    itself a standalone album is refused: owning the single and disc 2 would be joined wrongly.
+17. **Lengths with a track missing or extra prove nothing alone (mine, 2026-12-07, open to the owner;
+   supersedes the rip-noise rule of decision 16):** the wave B review measured that no length
+   tolerance separates a rip of the release from another performance - a 1.5 %+0.3 s bound refused
+   another performance only for short tracks (100 % at 2-3 min, 30 % at 4-5 min) while refusing the
+   benchmark's own drift and vinyl rips about half the time. So a content (IDX-1) hit that is
+   aligned - a track missing or a file too many - is written only when the files' or folder's names
+   agree with it or the files carry its release ID; an exact content hit needs 7 tracks or agreeing
+   names (decision 16). Decision 16's "proportional drift and vinyl speed pass" was wrong and is
+   withdrawn. Also from the review: the rival check of an unknown-artist pick reads the album's own
+   title hits (a Discogs rival found by the search counts even when its details fail); a one-disc
+   tie keeps disc numbers only when they read 1 of 1 (never a box disc's set numbering).

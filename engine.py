@@ -1534,8 +1534,13 @@ def _placed_by_name(conn, h, dirs, lengths, owner, least=1):
 
 
 def _set_present_agree(info) -> bool:
-    """SET-1 (F1): _present_discs_agree for a set's Group.index_set INFO (its "present" discs)."""
-    present = info.get("present") or ()
+    """SET-1 (F1): _present_discs_agree for a set's Group.index_set INFO (its "present" discs) - only
+    for a box with a few discs missing (N // 5, one at least, of N >= 3): a partial box (discs 1 and 2
+    of 5) is confirmed by every length agreeing only (gate review, c0344: two albums of an artist's
+    folder taken for a "Greatest Hits" box's first two discs)."""
+    present, n = info.get("present") or (), int(info.get("audio") or 0)
+    if not (n >= 3 and len(info.get("missing") or ()) <= max(1, n // INDEX_SET_MISSING)):
+        return False
     return bool(present) and _present_discs_agree(
         info.get("gid"), [ls for ls, _p, _a in present], {i: p for i, (_ls, p, _a) in enumerate(present)},
         {i: a for i, (_ls, _p, a) in enumerate(present) if a and not a.get("named")},
@@ -1697,7 +1702,8 @@ def _index_set_groups(eng, groups, found, path) -> list:
         present = [(lengths[i], int(pos), {"named": True} if i in (h.get("named") or ()) else
                     (h.get("aligned") or {}).get(i) or {}) for i, pos in h["mapping"].items()]
         info = {"gid": h["gid"], "title": h.get("title", ""), "mapping": mapping, "alts": alts,
-                "discs": len(mapping), "missing": list(h["missing"]), "extras": extras, "present": present}
+                "discs": len(mapping), "missing": list(h["missing"]), "extras": extras, "present": present,
+                "audio": len(h["audio_positions"])}
         for g in members:
             if g.siblings:                               # (a set by names only: content decides)
                 g.siblings, g.set_folder, g.set_shape = [], None, ""
@@ -5452,6 +5458,16 @@ class Engine:
         prop.group_files = [str(f) for f in g.files if disc is None or Path(f).parent == disc]
         if getattr(prop, "split", None) and disc is None:    # (one version of a folder holding two)
             prop.group_files = [str(f) for f in prop.files]
+        # (DUP-1: a music file of the album the reading dropped as a copy of another track - the same
+        # audio, or the same title and length: match_albums.read_album's dropped_tracks/formats -
+        # never vanishes from the plan: named in its notes, left where it is, untouched)
+        planned = {str(f) for q in [prop] + list(getattr(prop, "parts", None) or []) for f in q.files or ()}
+        left = [f for f in prop.group_files if f not in planned]
+        if left and planned and not getattr(prop, "left_copies", None):
+            prop.left_copies = {f: "a copy of another track of this album: left as it is" for f in left}
+            names = ", ".join(Path(f).name for f in left[:5]) + (f" and {len(left) - 5} more" if len(left) > 5 else "")
+            prop.notes = list(prop.notes or []) + [
+                f"{len(left)} file(s) a copy of another track of this album, left as it is, untouched: {names}"]
 
     def _identify(self, g: Group, names=None) -> planmod.Proposal:
         """names: (artist folder, album folder) the album is read with, when they are not
@@ -9407,7 +9423,8 @@ class Engine:
         if not why or not all(ORN_GATES.match(w) for w in why) or \
                 float(best.get("artist_sim") or 0) < ORN_MIN_SIM or float(best.get("title_sim") or 0) < ORN_MIN_SIM:
             return None
-        if ma._VARIOUS_HEAD.fullmatch(str(album.get("artist") or best.get("artist") or "").strip()):
+        various = bool(ma._VARIOUS_HEAD.fullmatch(str(album.get("artist") or best.get("artist") or "").strip()))
+        if various and not _distinctive_title(str(album.get("album") or best.get("title") or "")):
             return None              # (an album artist "Various Artists" names no album: its title alone)
         m = re.match(r"durations (\d+)/(\d+) agree", next((e for e in evidence_of(out, best)
                                                            if str(e).startswith("durations ")), ""))
@@ -9502,6 +9519,8 @@ class Engine:
             return None
         if agree.get(gid) is None and not any(holds(r, 0) for r in doc.get("releases") or ()) and not of_year(doc):
             return None              # (no lengths to compare, another track count: the year must name it too)
+        if various and (agree.get(gid) or 0) < ORN_VARIOUS_SHARE:
+            return None              # (F6: "Various Artists" and a distinctive title: your lengths must agree too)
         got = self._group_original_wide(gid, doc, album, n, errors, base.get("source_dir"))
         if not got:
             return None
@@ -12869,6 +12888,25 @@ ORG_MIN_ARTIST = 0.4          # ORG-1: an artist this unlike yours is another's 
 # ORN-1: the album's original release by its names, when only the matcher's numbers say no
 ORN_MIN_SIM = 0.85            # (album artist and album title, each, at least this alike)
 ORN_LOOKUPS = 10              # (the named candidates whose release groups are read, at most)
+ORN_VARIOUS_SHARE = 0.9       # (F6: a "Various Artists" album's lengths agreeing, at least this share)
+# (F6: words a compilation's title is made of that name no album - "Greatest Hits of the 80s", "Best
+# Love Songs Vol. 2": a title of these words, numbers and years only is no distinctive title)
+_GENERIC_ALBUM_WORDS = frozenset(
+    "the a an of and & in to for from with at by on our your my best greatest great hits hit top classic classics "
+    "collection collected essential essentials ultimate gold golden greatest favourite favorite favourites "
+    "favorites love songs song music album albums anthology volume vol pt part disc cd edition deluxe "
+    "remastered remaster original originals christmas xmas party dance club summer winter rock pop jazz "
+    "soul blues country number ones no now that thats what call live sessions "
+    "collection: various artists va compilation mix mixed selection years decade decades century"
+    .split())
+
+
+def _distinctive_title(title) -> bool:
+    """F6: TITLE names one album - some word of it is not a compilation's stock word, a number or a
+    year (_GENERIC_ALBUM_WORDS): "Trade: Past, Present, Future" is, "Greatest Hits 1985" is not."""
+    words = re.findall(r"[^\W_]+", _title_fold(title))
+    return any(w not in _GENERIC_ALBUM_WORDS and not w.isdigit() and not re.fullmatch(r"\d+(?:s|th|st|nd|rd)", w)
+               and (len(w) >= 3 or not w.isascii()) for w in words)
 ORN_GATES = re.compile(r"track count differs$|only \d+% of durations agree$|confidence [\d.]+ < [\d.]+$|"
                        r"\d+ files share their track numbers on one disc\b|"
                        r"runner-up \S+ within [\d.]+ points \(likely another pressing\)$|"

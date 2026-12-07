@@ -79,6 +79,21 @@ class SET1PresentDiscsAgree(F1Base):
                          [(p.source_dir, p.status, p.release_id) for p in props])
 
 
+class SET1PartialBoxStaysStrict(F1Base):
+    def test_SET1_a_partial_box_with_a_track_drifting_is_not_confirmed(self):
+        # (c0344: two albums of an artist's folder, by their lengths discs 1 and 2 of a five-disc
+        # "Greatest Hits", three discs missing - a partial box, not a box with a disc missing: only
+        # every length agreeing confirms it, never the index's looser tolerance - a false
+        # identification otherwise)
+        top = self.lib / ARTIST / "1999 - Gathered"
+        for k in range(2):
+            self.box_disc(top, f"0{k + 1} - {WORDS[k]} ({1970 + k})", k, DRIFT if k == 1 else 0.0)
+        (gid,) = self.build([("Gathered", BOX)])
+        props = self.engine(t10.DiscHttp(mb=[box_release(gid, "Gathered")])).proposals(self.lib)
+        self.assertFalse(any(p.status == "identified" and p.release_id == gid for p in props),
+                         [(p.source_dir, p.status, p.release_id, len(p.files)) for p in props])
+
+
 class IDX1PresentDiscsAgree(F1Base):
     THREE = BOX[:3]
 
@@ -286,6 +301,64 @@ class ORN1VinylRunInOut(unittest.TestCase):
         theirs = [200.0, 180.0, 220.0, 240.0, 160.0, 210.0]
         mine = [200.0, 185.0, 220.0, 240.0, 165.0, 210.0]
         self.assertEqual(engine._lengths_share(mine, [theirs], self.cfg, [{0, 2, 3, 5}]), 4 / 6)
+
+
+class DUP1CopiesNeverVanish(F1Base):
+    """A music file read_album drops as a copy of another (the same track twice: the same audio, the
+    same title and length) never vanishes from the plan: the album names it as left where it is."""
+
+    def test_DUP1_a_copy_of_a_track_is_named_in_the_plan_and_left_as_it_is(self):
+        import shutil
+        import plan as pl
+        top = self.lib / ARTIST / f"{ARTIST} - Trio"
+        self.box_disc(top, "", 0, album="Trio")
+        copy = top / "01 (copy).flac"
+        shutil.copyfile(top / "01.flac", copy)
+        (gid,) = self.build([("Trio", [BOX[0]])])
+        eng = self.engine(t10.DiscHttp(mb=[box_release(gid, "Trio", [BOX[0]])]))
+        props = eng.proposals(self.lib)
+        self.assertEqual(len(props), 1, [(p.source_dir, p.files) for p in props])
+        p = props[0]
+        pair = {str(copy), str(top / "01.flac")}
+        (gone,) = pair - set(p.files)                    # (one of the two kept, the other a copy)
+        self.assertEqual(set(getattr(p, "left_copies", {})), {gone})
+        entry = pl.build(props, eng.profile, "job", extra_roots=[self.lib])["albums"][0]
+        self.assertTrue(any(Path(gone).name in n and "left as it is" in n for n in entry.get("notes") or ()),
+                        entry.get("notes"))
+        self.assertFalse(any(fe.get("src") == gone for fe in entry.get("files") or ()))
+
+
+class ORN1VariousArtistsDistinctive(te.Base):
+    """F6 (c0109): "Various Artists" names no album by itself - with a distinctive title ("Trade: Past,
+    Present, Future") and nine in ten of your lengths agreeing, ORN-1 writes the album's original."""
+
+    def plan_of(self, title, n_files, n_release):
+        import test_v0960_orn1_names_original as orn
+        import plan as pl
+        d = self.album("Various Artists", title, n=n_files)
+        rels = [orn.release("mb-va", "Various Artists", title, "rg-va", n=n_release)]
+        eng = self.engine(orn.GroupHttp(mb=rels))
+        p = eng.identify(eng.albums_in(d)[0])
+        return p, pl.build([p], eng.profile, "job", extra_roots=[self.lib])["albums"][0]
+
+    def test_ORN1_various_artists_a_distinctive_title_and_its_lengths_write_the_original(self):
+        p, a = self.plan_of("Trade: Past, Present, Future", 10, 11)
+        self.assertEqual((p.status, p.tier), ("identified", "album_only"), p.why)
+        self.assertEqual(a["files"][0]["changes"].get("musicbrainz_releasegroupid"), ["rg-va"])
+
+    def test_ORN1_various_artists_a_stock_title_writes_nothing(self):
+        p, a = self.plan_of("Greatest Hits of the 80s", 10, 11)
+        self.assertNotIn("musicbrainz_releasegroupid", a["files"][0]["changes"], p.why)
+
+    def test_ORN1_various_artists_a_distinctive_title_and_too_few_lengths_writes_nothing(self):
+        p, a = self.plan_of("Trade: Past, Present, Future", 4, 3)      # (three of four lengths: 0.75)
+        self.assertNotIn("musicbrainz_releasegroupid", a["files"][0]["changes"], p.why)
+
+    def test_ORN1_distinctive_titles(self):
+        self.assertTrue(engine._distinctive_title("Trade: Past, Present, Future"))
+        self.assertFalse(engine._distinctive_title("Greatest Hits of the 80s"))
+        self.assertFalse(engine._distinctive_title("Now That's What I Call Music! 42"))
+        self.assertFalse(engine._distinctive_title("Album N"))
 
 
 class F1Helper(F1Base):

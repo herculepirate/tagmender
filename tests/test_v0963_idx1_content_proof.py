@@ -76,5 +76,40 @@ class IDX1ExactFewTracks(IDXProof):
         self.assertNothingWritten(p, a)
 
 
+# (ten tracks of about a minute and a half, s: the files hold nine of them, the fifth missing)
+TEN = (82, 95, 88, 99, 91, 84, 97, 86, 93, 90)
+
+
+def nine_of(lens, shift):
+    """TEN less its fifth track, each length moved by SHIFT(i, length) seconds."""
+    mine = list(lens[:4]) + list(lens[5:])
+    return [round(s + shift(i, s), 3) for i, s in enumerate(mine)]
+
+
+class IDX1RipNoise(IDXProof):
+    folder = property(lambda self: self.lib / "Stuff" / "unknown rip")
+
+    def test_IDX1_aligned_tracks_each_seconds_off_either_way_write_nothing(self):
+        # (another performance of the tracklist: each track 1.9 s off, either way, no names agreeing)
+        files = nine_of(TEN, lambda i, s: 1.9 if i % 2 else -1.9)
+        _gid, p, a = self.run_case(self.folder, files, TEN)
+        self.assertNothingWritten(p, a)
+
+    def test_IDX1_aligned_tracks_at_another_speed_are_still_taken(self):
+        # (a vinyl rip: every track 1.2% long - proportional, a turntable's speed)
+        gid, p, _a = self.run_case(self.folder, nine_of(TEN, lambda i, s: 0.012 * s), TEN)
+        self.assertTaken(gid, p)
+
+    def test_IDX1_aligned_tracks_drifting_within_a_rips_noise_are_still_taken(self):
+        # (a rip's drift: each track 0.8% off, either way)
+        gid, p, _a = self.run_case(self.folder, nine_of(TEN, lambda i, s: (0.008 if i % 2 else -0.008) * s), TEN)
+        self.assertTaken(gid, p)
+
+    def test_IDX1_aligned_tracks_seconds_off_whose_folder_names_the_album_are_taken(self):
+        files = nine_of(TEN, lambda i, s: 1.9 if i % 2 else -1.9)
+        gid, p, _a = self.run_case(self.lib / "Stuff" / "Miles Davis - Ten Pieces", files, TEN, title="Ten Pieces")
+        self.assertTaken(gid, p)
+
+
 if __name__ == "__main__":
     unittest.main()

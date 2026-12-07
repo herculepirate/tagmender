@@ -1590,6 +1590,30 @@ def _align_any(q: list[int], ref: list[int], tol_ms: int):
     return None
 
 
+def paired_lengths(conn: sqlite3.Connection, hit: dict, discs: list[list[int]]) -> list[list[tuple[int, int]]]:
+    """A releases_any_order HIT's discs side by side with the media they matched: for each disc
+    of DISCS it maps, [(file's length, the medium's track's length)] in track order, aligned as
+    the hit was (a file too many left out; the track missing left out) - lengths unknown on
+    either side left out."""
+    out = []
+    for i, p in sorted((hit.get("mapping") or {}).items()):
+        row = conn.execute("SELECT lengths FROM medium WHERE release = ? AND position = ?",
+                           (hit["release"], int(p))).fetchone()
+        if not row or not (0 <= int(i) < len(discs)):
+            continue
+        q, ref = list(discs[int(i)]), unpack_lengths(row[0])
+        al = (hit.get("aligned") or {}).get(i) or {}
+        if "extra" in al and len(q) == len(ref) + 1:
+            q = q[:al["extra"]] + q[al["extra"] + 1:]
+        elif "missing" in al and len(ref) == len(q) + 1:
+            k = int(al["missing"]) - 1
+            ref = ref[:k] + ref[k + 1:]
+        if len(q) != len(ref):
+            continue
+        out.append([(a, b) for a, b in zip(q, ref) if a > 0 and b > 0])
+    return out
+
+
 def _in_context(conn, rid, keys, mapping, audio, opts, how, tol_ms) -> bool:
     """releases_any_order(loose): the discs of KEYS no medium of release RID was found for,
     compared with its audio media no disc fills - track for track or aligned (_align_any), as

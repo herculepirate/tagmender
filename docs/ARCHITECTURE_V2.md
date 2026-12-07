@@ -335,6 +335,12 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    many of its tags as can be gathered, with a notes reason. Replaces PRS-1's written inference
    (1b item 4a). Implemented as rule REL-2 (docs/MATCHING_RULES.md): pressing_infer.py removed;
    a code several pressings carry writes the pick among them, marked "catalogue", never proof;
-   TAGMENDER_PRESSING = proven / catalogue / original. Interpretation (mine, 2026-12-06, open to
-   the owner): disc ID, matrix and shop UPC count as the barcode tier; a barcode several pressings
+   TAGMENDER_PRESSING = proven / catalogue / original. Interpretation (mine, 2026-12-06, confirmed by
+   the owner 2026-12-07, item 7): disc ID, matrix and shop UPC count as the barcode tier; a barcode several pressings
    carry is handled as the catalogue tier (one of them written, marked catalogue).
+7. **Interpretations confirmed (owner, 2026-12-07):** the owner agreed to the four choices made
+   while implementing items 5 and 6: (a) disc ID, matrix and shop UPC count as the barcode tier;
+   (b) a barcode several pressings carry is handled as the catalogue tier; (c) the watcher does not
+   file an album tagged from a busy database's closest guess (OUT-2), as it is looked up again
+   later; (d) the watcher does not file an unproven album that may be one disc of a set (WAT-2's
+   set-part guard). Items 5 and 6's "open to the owner" notes are settled by this entry.

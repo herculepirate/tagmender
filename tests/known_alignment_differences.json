@@ -1,0 +1,30 @@
+[
+ {
+  "case": "2002-Beginnings-Tomorrow-91eda168",
+  "album": "01.DOS.flac",
+  "field": "discogs",
+  "rule": "DGL-1",
+  "reason": "pre-step-5 baseline: Discogs none vs plugin's 8752298 (album_only)"
+ },
+ {
+  "case": "2002-Beginnings-Tomorrow-91eda168",
+  "album": "01.DOS.flac",
+  "field": "tier",
+  "rule": "REL-2",
+  "reason": "pre-step-5 baseline: TagMender partial vs plugin album_only"
+ },
+ {
+  "case": "Food-b8d5bd9c",
+  "album": "2010 - Mannheim 2010-11-11 feat. Fennesz & Molvaer/001.D.flac",
+  "field": "tier",
+  "rule": "REL-2",
+  "reason": "pre-step-5 baseline: TagMender album_only vs plugin nomatch"
+ },
+ {
+  "case": "Food-b8d5bd9c",
+  "album": "2010 - Mannheim 2010-11-11 feat. Fennesz & Molvaer/001.D.flac",
+  "field": "pressing",
+  "rule": "REL-2",
+  "reason": "pre-step-5 baseline: TagMender pressing original vs plugin nomatch"
+ }
+]

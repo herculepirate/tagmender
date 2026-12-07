@@ -1,5 +1,5 @@
-# WAT-0 (docs/ARCHITECTURE_V2.md 3.6): the watcher never moves files by itself - a "move" profile
-# is run as "in_place", its unresolved albums marked, not moved; a "copy" profile stays a copy
+# WAT-0 (docs/ARCHITECTURE_V2.md 3.6): by default the watcher does not move files - a "move" profile
+# is run as "in_place" (WAT-1 then files a dropped folder whole when its plan cannot split it), its unresolved albums marked, not moved; a "copy" profile stays a copy
 # (its originals are never touched). Found 2026-12-06: a watcher job split two box sets in the
 # library, unattended. Synthetic data only.
 import os
@@ -61,9 +61,14 @@ class WAT0Watcher(twf.DropBase):
             os.environ["TAGMENDER_WATCH_MAY_MOVE"] = self._was
         super().tearDown()
 
-    def test_WAT0_a_dropped_album_is_tagged_where_it_is(self):
+    def test_WAT0_a_drop_that_is_not_one_unit_is_tagged_where_it_is(self):
+        # (WAT-1, ARCHITECTURE_V2 1d item 6: a dropped folder of ONE album is filed whole now -
+        # tests test_v0945_wat1_one_unit_filing; a drop holding two albums is still tagged in place)
         prof = self.profile()
-        d = self.drop("Band X", "Album X")
+        batch = self.inbox / "Batch"
+        batch.mkdir()
+        d = self.drop("Band X", "Album X", where=batch)
+        self.drop("Band Y", "Album Y", where=batch)
         watcher.Watcher([prof], once=True).tick()
         self.assertTrue(d.exists())                        # (never moved)
         self.assertEqual(self.audio_in(self.dest), [])

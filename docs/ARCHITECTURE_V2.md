@@ -122,7 +122,7 @@ All 120 owner requirements, extracted from every session with quotes and dates, 
 | D. Box sets (one folder, Disc NN, whole folder view, learn from databases, partial sets completed over time, SACD layers) | 3.2, 3.5, 3.6b | built: SET-0/SET-1/IDX-1, partial boxes, 0 wrong moves | slices of bigger releases; Discogs-only boxes (Discogs dump) |
 | E. Databases (Discogs preferred = Discogs first, MB fills; never standalone recordings; outage: retry and move on) | 3.3b, 3.4 | preferred modes built; outage holds still exist | busy -> tag from what is known, look again later, no hold (no-holds sweep) |
 | F. Filing (profile target, holds only for moves, move all files, never split, undo, owner's naming scripts, originals untouched) | 3.5, 3.6 | built | - |
-| G. Watcher (timer, recursive, completes what it can, retries) | 3.6 | tags in place; filing paused (WAT-0) | **safe one-unit filing of a dropped folder** restores the inbox -> library flow without split risk |
+| G. Watcher (timer, recursive, completes what it can, retries) | 3.6 | tags in place (WAT-0); a dropped folder its plan files into one album folder is filed whole (WAT-1) | **safe one-unit filing of a dropped folder** restores the inbox -> library flow without split risk |
 | H. Speed and stability (responsive Picard, no hidden long work, measured concurrency) | 3.7, 3.7b | cache/OCR gate built; stage timings planned | local data, two queues, live measurement |
 | I. UI/UX | 3.6, fewer states | existing app features kept | fewer row states once holds are gone |
 | J. Alignment (same decisions in both, parity on every fix) | 3 (core), alignment gate | credits shared | one decide for both (strangler), alignment test on the replay set |
@@ -206,6 +206,9 @@ holds it together with a sibling**, and never when its release has more discs th
 brings and the siblings hold music. No rule can bypass it.
 
 ### 3.6 Watcher: autonomy earned
+(2026-12-06, WAT-1, 1d item 6: built - a dropped top-level folder, or the watched folder's loose
+tracks, is moved as one unit when its plan files every music file of it into one album folder;
+anything else is tagged in place. Per-disc regrouping still waits for the benchmark below.)
 Until the benchmark shows 0 wrong moves on >= 200 confirmed held-out cases: the watcher **tags in
 place, never moves**, does nothing when MusicBrainz/Discogs is busy or the index is missing, and
 writes its plans for you to audit (dry-run period). Then moves are allowed with two independent

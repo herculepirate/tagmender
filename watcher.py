@@ -843,7 +843,8 @@ class Watcher:
         version_since(db)                # (HF-8: from before any album this version looks at)
         later = []                       # HF-3: retries (and re-checks), after every new album of the pass
         for root, prof in self.roots():
-            orig, prof = prof, watch_profile(prof, self.log)   # WAT-0: the watcher never moves files
+            orig, prof = prof, watch_profile(prof, self.log)   # WAT-0: tagged in place by default
+            self._filing = filing_profile(orig, prof)             # WAT-1: a drop filed as one unit
             if self.stop or self.stop_pass:
                 break
             if not root.is_dir():
@@ -858,6 +859,7 @@ class Watcher:
                 continue
             e = eng_mod.Engine(prof, log=self.log)
             libs = self.library_inside(root, orig)
+            self._libs = libs
             flat = self.shallow(root, prof)
             top = Path(os.path.realpath(root))
             again = self.recheck_groups(e, prof, db)     # (after those dropped in: below)
@@ -978,7 +980,13 @@ class Watcher:
                         getattr(e, step)(p)
             n_jobs = getattr(self, "_n", 0) + 1
             self._n = n_jobs
-            plan = planmod.build(props, prof, e.job + f"-{n_jobs}", extra_roots=[root, g.folder] if recheck else [root])
+            plan = None
+            filing = getattr(self, "_filing", None)
+            if filing is not None and not recheck:
+                plan = self._filed_whole(props, filing, root, g, e.job + f"-{n_jobs}")
+            if plan is None:
+                plan = planmod.build(props, prof, e.job + f"-{n_jobs}",
+                                     extra_roots=[root, g.folder] if recheck else [root])
             a = plan["albums"][0]
             for x in plan["albums"]:
                 if x.get("joins"):            # DSC-12: the one move you approved beforehand, said so
@@ -1075,6 +1083,28 @@ class Watcher:
             self.record(db, g.folder, prof, status, attempts, str(exc)[:200], key=k, files=scope, deep=deep)
             done[str(g.folder)] = "error"
 
+    def _filed_whole(self, props, filing, root, g, job):
+        """WAT-1: the plan that moves the dropped unit G belongs to into the library as one unit -
+        planned with your move profile (FILING) - when it files every audio file of that unit into
+        one album folder (one_unit); None otherwise: the drop is tagged in place (WAT-0)."""
+        unit = drop_unit(root, g, getattr(self, "_libs", ()))
+        if unit is None:
+            return None
+        folder, audio = unit
+        import copy as _copy
+        try:
+            trial = planmod.build(_copy.deepcopy(props), filing, job, extra_roots=[root])
+        except Exception:
+            self.log.exception("watch: %s could not be planned for filing", g.folder)
+            return None
+        home = one_unit(trial, audio)
+        if not home:
+            self.log.info("%s: tagged in place - its plan does not file the drop %s into one album folder "
+                          "(WAT-1)", g.folder, folder or "(loose tracks)")
+            return None
+        self.log.info("%s: filed as one unit into %s (WAT-1)", folder or g.folder, home)
+        return trial
+
     def _look_set_members(self, db, g, props, prof, status, attempts, a, worst):
         """DSC-10: the other folders of a set planned as one album with g's (Proposal.set_members),
         remembered as it was - each by its own key, as the watcher finds it - so none of them is
@@ -1141,11 +1171,12 @@ def next_on_clock(interval, now=None) -> float:
 
 
 def watch_profile(prof, log=None):
-    """WAT-0 (docs/ARCHITECTURE_V2.md 3.6): what the watcher runs a profile as - never moving
-    files by itself until the benchmark proves moves safe (TAGMENDER_WATCH_MAY_MOVE=1 lifts it).
-    A "move" profile is run as "in_place" (your files tagged where they are, nothing moved), its
-    unresolved albums marked, not moved; a "copy" profile stays a copy (the originals are never
-    touched; SET-0 still keeps a set's albums together). The profile itself is not changed."""
+    """WAT-0 (docs/ARCHITECTURE_V2.md 3.6): what the watcher runs a profile as by default - a
+    "move" profile as "in_place" (your files tagged where they are), its unresolved albums marked,
+    not moved; a "copy" profile stays a copy (the originals are never touched; SET-0 still keeps a
+    set's albums together). WAT-1 (filing_profile, one_unit) then files a dropped folder whole when
+    its plan cannot split it. TAGMENDER_WATCH_MAY_MOVE=1 runs the profile as it is. The profile
+    itself is not changed."""
     if os.environ.get("TAGMENDER_WATCH_MAY_MOVE") == "1":
         return prof
     data = getattr(prof, "data", None)
@@ -1163,6 +1194,80 @@ def watch_profile(prof, log=None):
     if log is not None:
         log.info("watcher: profile %s runs tag-in-place (the watcher never moves files: WAT-0)", d.get("name"))
     return type(prof)(d)
+
+
+def filing_profile(orig, prof):
+    """WAT-1: the profile a dropped folder may be filed with - ORIG (yours) when it is a move
+    profile that watch_profile ran in place (PROF), its unresolved albums marked where they are
+    (never moved aside by the watcher); None otherwise (a copy or in-place profile, or
+    TAGMENDER_WATCH_MAY_MOVE=1: the watcher runs the profile as it is)."""
+    data = getattr(orig, "data", None)
+    if prof is orig or not isinstance(data, dict) or data.get("operation") != "move":
+        return None
+    import copy as _copy
+    d = _copy.deepcopy(data)
+    if (d.get("unresolved") or {}).get("action") == "move":
+        d["unresolved"]["action"] = "mark"
+    return type(orig)(d)
+
+
+def drop_unit(root, g, libs=()):
+    """WAT-1: the dropped unit album G belongs to - (folder, its audio files): the direct child of
+    the watched folder ROOT holding it, or G's own loose tracks right in ROOT ((None, G's files)).
+    None when there is no such unit: G outside ROOT, or a library (LIBS) inside the unit."""
+    top = Path(os.path.realpath(str(root)))
+    real = Path(os.path.realpath(str(g.folder)))
+    if real == top:
+        return None, [Path(os.path.realpath(str(f))) for f in g.files]
+    if top not in real.parents:
+        return None
+    unit = top / real.relative_to(top).parts[0]
+    for lb in libs or ():
+        lb = Path(os.path.realpath(str(lb)))
+        if lb == unit or unit in lb.parents or lb in unit.parents:
+            return None
+    audio = []
+    for dirpath, dirs, names in os.walk(unit):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        audio += [Path(os.path.realpath(os.path.join(dirpath, n))) for n in names
+                  if not n.startswith(".") and Path(n).suffix.lower() in ex.AUDIO_EXT]
+    return unit, audio
+
+
+def one_unit(plan, unit_files) -> str:
+    """WAT-1 (ARCHITECTURE_V2 1d item 6): the one album folder PLAN files every one of
+    UNIT_FILES (a dropped folder's audio files) into, or "" - when the plan would put them into
+    two album folders or more (a set split, a per-disc regrouping), leave any behind (tagged in
+    place, Unresolved, kept with a set, skipped), move a file of another folder, or an album of it
+    is not Ready. A disc folder ("Disc 01") counts as its album folder; the files of an album it
+    joins (DSC-12, already filed) are only tagged and do not count."""
+    want = {os.path.realpath(str(f)) for f in unit_files}
+    if not want:
+        return ""
+    homes, moved = set(), set()
+    for a in plan.get("albums") or []:
+        fes = [fe for fe in a.get("files") or []
+               if Path(fe.get("src") or "").suffix.lower() in ex.AUDIO_EXT and not fe.get("joined")]
+        if not fes:
+            if a.get("status") not in ("excluded",):
+                for f in a.get("album_files") or ():
+                    if os.path.realpath(str(f)) in want:
+                        return ""                          # (an album of the drop planned with no file)
+            continue
+        if a.get("status") != "ready" or a.get("set_kept") or planmod.held(a):
+            return ""
+        for fe in fes:
+            src, dst = os.path.realpath(str(fe["src"])), str(fe.get("dst") or "")
+            if fe.get("op") != "move" or not dst or os.path.realpath(dst) == src:
+                return ""
+            home = Path(dst).parent
+            if eng_mod.is_disc_dir(home):
+                home = home.parent
+            homes.add(os.path.normpath(str(home)))
+            moved.add(src)
+    if len(homes) != 1 or moved != want:
+        return ""
+    return homes.pop()
 
 
 def forget(root, undone=False) -> int:

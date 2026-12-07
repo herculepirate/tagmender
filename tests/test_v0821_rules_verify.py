@@ -487,13 +487,19 @@ class HF4_PreferredDatabaseDownHolds(te.Base):
         eng = self.engine(te.FakeHttp(dg=[te.dg_release(905, "Band H", "Album H")], mb_down=True),
                           source="musicbrainz_preferred")
         p = eng.identify(eng.albums_in(d)[0])
-        self.assertEqual(p.status, "unresolved", (p.tier, p.provider))
+        # (ARCHITECTURE_V2 1b, HF-4 amended 2026-12-06: no hold - decided from the other database,
+        # album-wide only, never filed on it, looked up again when the preferred one answers)
+        self.assertEqual((p.status, p.tier), ("identified", "album_only"), (p.tier, p.provider))
+        self.assertTrue(p.kept_in_place)
 
     def test_discogs_preferred_and_down(self):
         d = self.album("Band H", "Album H")
         eng = self.engine(_DiscogsDown(mb=[te.mb_release("mb-h", "Band H", "Album H")]), source="discogs_preferred")
         p = eng.identify(eng.albums_in(d)[0])
-        self.assertEqual(p.status, "unresolved", (p.tier, p.provider))
+        # (ARCHITECTURE_V2 1b, HF-4 amended 2026-12-06: no hold - decided from the other database,
+        # album-wide only, never filed on it, looked up again when the preferred one answers)
+        self.assertEqual((p.status, p.tier), ("identified", "album_only"), (p.tier, p.provider))
+        self.assertTrue(p.kept_in_place)
 
 
 class HF5_PartialAlbumTaggedAsTheRelease(te.Base):

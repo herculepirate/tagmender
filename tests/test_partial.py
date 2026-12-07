@@ -372,7 +372,9 @@ class Partial(Base):
                     raise ma.ProviderUnavailable("mb", "outage", "503")
                 return super().get_json(url, host)
         _e, p, _d = self.run_partial(Down(mb=[mb_release("mb-a")]), review(MB_BEST))
-        self.assertEqual(p.status, "unresolved")
+        # (OUT-2 amended, ARCHITECTURE_V2 1b: a busy database holds nothing - the best candidate so far is
+        # written album-wide, marked Partial, never filed on it, and looked up again by itself)
+        self.assertEqual((p.status, p.tier, p.busy_closest), ("identified", "album_only", "MusicBrainz"))
         self.assertIn("musicbrainz_unavailable", p.reason_codes)
         self.assertEqual(p.provider_errors["musicbrainz"], "outage")
 

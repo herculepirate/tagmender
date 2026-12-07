@@ -18,7 +18,8 @@ An album is processed when:
     may identify it);
     retry.after_days 0 (Never) leaves it for you at once. A Partial one is retried after
     retry.after_days, at most retry.max_attempts times; a provider outage or throttling is
-    retried sooner, with growing pauses, and never decided on the other database alone (HF-4);
+    retried sooner, with growing pauses; meanwhile it is written album-wide from the other database or
+    the best candidate so far, never filed on it (HF-4, OUT-2 amended: ARCHITECTURE_V2 1b);
   - new albums go before retries in every pass, and the retries of one pass stop after a
     watch interval (RETRY_PASS_SECONDS at least), so they never keep a new drop waiting;
   - with a move profile, one that is not unresolved but still here after it was handled -

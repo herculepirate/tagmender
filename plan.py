@@ -171,6 +171,12 @@ class Proposal:
     # DSC-20: a set its own notes list, proposed from your copy: its disc subtitles (each part
     # folder's own name) are written though the album is Partial
     noted_set: bool = False
+    # ARCHITECTURE_V2 1b: the closest, written without a tick but never filed on it - why ("" for
+    # any other album): a busy database's best candidate so far, the other database while the
+    # preferred one is down (HF-4), a version your copy names that no release is (VER-1)
+    kept_in_place: str = ""
+    # (with kept_in_place: the database(s) that did not answer - an earlier TagMender mark stays)
+    busy_closest: str = ""
     # WEB-1 (retired, ARCHITECTURE_V2 1b, 2026-12-06: no hold for tags): why the album was planned
     # but held for your tick. Nothing sets it now; a saved plan or proposal may still carry it
     held: str = ""
@@ -3028,6 +3034,16 @@ class Planner:
                 entry["status"] = "skipped"
                 entry["label"] = "Skipped"
                 return entry
+        elif op in ("copy", "move") and identified and getattr(prop, "kept_in_place", "") and \
+                not self.asked_to_file(prop, partial=True):
+            # (ARCHITECTURE_V2 1b: the closest is written without a tick; filing waits for proof)
+            entry["notes"].append(prop.kept_in_place + ": " + ("not copied" if op == "copy"
+                                                               else "tagged in place, not moved"))
+            if op == "copy":
+                entry["status"] = "skipped"
+                entry["label"] = "Skipped"
+                return entry
+            op = "in_place"
         elif op in ("copy", "move") and set_hold and not self.asked_to_file(prop, partial=True):
             # DSC-14b / DSC-16 (ARCHITECTURE_V2 1b): a box not every disc of which your copy proves is
             # tagged as the release where it is - filing waits for proof (or for your ask)
@@ -3415,11 +3431,26 @@ class Planner:
                 # again; never proof of the copy)
                 target["tagmender"] = ["Partial"]
                 target["tagmender_reason"] = [set_hold]
+            if identified and getattr(prop, "kept_in_place", "") and target.get("tagmender"):
+                # (1b: the closest - Partial with why, so a later look-up replaces it)
+                target["tagmender"] = ["Partial"]
+                target["tagmender_reason"] = [reasons.encode(str(prop.reason or prop.kept_in_place),
+                                                             prop.reason_codes or None)]
+                if getattr(prop, "busy_closest", "") and before.get("tagmender"):
+                    # (a database did not answer: the mark an earlier run left stays, said in the notes)
+                    was = f"{(before.get('tagmender') or [''])[0]}" + (
+                        f" ({(before.get('tagmender_reason') or [''])[0]})" if before.get("tagmender_reason") else "")
+                    line = f"the earlier TagMender mark is kept while {prop.busy_closest} does not answer: {was}"
+                    if line not in entry["notes"]:
+                        entry["notes"].append(line)
+                    target.pop("tagmender", None)
+                    target.pop("tagmender_reason", None)
             if not identified and p["unresolved"]["action"] in ("leave", "mark", "move"):
                 target = {"tagmender": ["Unresolved"], "tagmender_reason": [entry["identification"]["reason"]]}
                 if _busy(prop) and before.get("tagmender"):
                     target = {}             # (OUT-3: an earlier run's mark stays while a database is busy)
-            removals = ["tagmender_reason"] if identified and not (partial or album_only or guessed or set_hold) and \
+            removals = ["tagmender_reason"] if identified and not (partial or album_only or guessed or set_hold
+                                                                   or getattr(prop, "kept_in_place", "")) and \
                 before.get("tagmender_reason") and \
                 str((before.get("tagmender") or [""])[0]).lower() in ("unresolved", "partial") else []
             if identified and not (partial or album_only or guessed or unproven) and before.get("discogs_pressing"):

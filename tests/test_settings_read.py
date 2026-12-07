@@ -263,12 +263,15 @@ class MusicBrainzDown(Base):
         e = engine.Engine(prof, http=DownHttp(dg=[dg_release(905, "Band D", "Album D")]))
         return e.plan(self.lib)
 
-    def test_preferred_down_holds_the_album_and_says_so(self):       # HF-4
+    def test_preferred_down_tags_album_wide_from_the_other_and_says_so(self):       # HF-4
+        # (ARCHITECTURE_V2 1b, HF-4 amended 2026-12-06: no hold - decided from the other database,
+        # album-wide only, never filed on it, looked up again when the preferred one answers)
         p = self.plan("musicbrainz_preferred")
         a = p["albums"][0]
-        self.assertEqual(a["identification"]["status"], "unresolved", a["identification"])
+        self.assertEqual(a["identification"]["status"], "identified", a["identification"])
+        self.assertEqual(a["identification"]["tier"], "album_only")
         self.assertIn("musicbrainz", a["identification"]["provider_errors"])
-        self.assertIn("held and tried again later", p["provider_notes"]["musicbrainz"])
+        self.assertIn("looked up again when MusicBrainz answers", p["provider_notes"]["musicbrainz"])
 
     def test_discogs_preferred_carries_on_with_discogs(self):
         p = self.plan("discogs_preferred")

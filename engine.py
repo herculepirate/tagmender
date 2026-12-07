@@ -3209,8 +3209,9 @@ class Engine:
         busy = "busy" if kind == "rate_limited" else "not answering"
         if self.use_discogs and self._preferred() == "musicbrainz":     # HF-4
             self.run_notes["musicbrainz"] = (
-                f"{kind}: MusicBrainz is {busy}. MusicBrainz is preferred in Sources: albums are held "
-                "and tried again later, not decided from Discogs alone.")
+                f"{kind}: MusicBrainz is {busy}. MusicBrainz is preferred in Sources: albums are tagged "
+                "album-wide from Discogs meanwhile, never filed on it, and looked up again when MusicBrainz "
+                "answers (HF-4).")
         elif self.use_discogs:
             self.run_notes["musicbrainz"] = (
                 f"{kind}: MusicBrainz is {busy}. TagMender carries on with Discogs: albums Discogs proves are "
@@ -5052,8 +5053,84 @@ class Engine:
         and rule metadata are read once (ex.meta_memo, tagio.reading)."""
         with ex.meta_memo(), tagio.reading():
             if names is None and len(getattr(g, "discs", None) or ()) > 1:
-                return _outage_noted(self._identify_set(g))
-            return _outage_noted(self._identify_album(g, names))
+                return _outage_noted(self._closest_while_busy(self._identify_set(g)))
+            return _outage_noted(self._closest_while_busy(self._identify_album(g, names)))
+
+    def _closest_kept(self, base, best, words, codes, version=""):
+        """ARCHITECTURE_V2 1b: the matcher's best candidate as the closest - its album and album
+        artist, album-wide only (album known: no release ID, no pressing field), at a confidence below
+        replace_min_confidence (it fills what your tags lack; a later proven answer replaces it),
+        marked Partial with WORDS, never filed on it (Proposal.kept_in_place). VERSION: the version
+        your copy names, noted in the album title. None when the candidate names no album."""
+        title, artist = str(best.get("title") or "").strip(), str(best.get("artist") or "").strip()
+        if not (title and artist):
+            return None
+        if version:
+            title = f"{title} ({version[:1].upper()}{version[1:]})"
+        files = list(base.get("files") or [])
+        thr = planmod._threshold(self.profile, "replace_min_confidence")
+        p = planmod.Proposal(**base, status="identified", tier="album_only",
+                             targets=[{"album": [title], "albumartist": [artist]} for _ in files],
+                             provider=str(best.get("source") or ""), release_id="", url=str(best.get("url") or ""),
+                             confidence=min(float(best.get("confidence") or 0), max(0.0, float(thr) - 0.1)),
+                             reason=reasons.encode(words, list(codes) or None), reason_codes=list(codes),
+                             why=[words], release={"album": [title], "albumartist": [artist]})
+        p.kept_in_place = words
+        p.notes = [words]
+        return p
+
+    def _closest_while_busy(self, p):
+        """ARCHITECTURE_V2 1b item 6: a database busy or down is no verdict and no hold.
+        OUT-2/OUT-3: an album left Unresolved only because MusicBrainz or Discogs did not answer is
+        written from the matcher's best candidate so far (_closest_kept). HF-4 (amended): an album
+        decided while the preferred database did not answer is written from the other database's
+        answer, album-wide only (no pressing), never filed on it. Either way marked Partial with the
+        reason, an earlier TagMender mark kept (plan), looked up again by itself (the watcher's
+        provider_error schedule, the app's retry) - the later answer replaces it."""
+        if not isinstance(p, planmod.Proposal):
+            return p
+        errs = getattr(p, "provider_errors", None) or {}
+        names = {"musicbrainz": "MusicBrainz", "mb": "MusicBrainz", "discogs": "Discogs"}
+        down = sorted({names[k] for k, v in errs.items() if k in names and v in ("outage", "rate_limited",
+                                                                              "invalid_response")})
+        if not down:
+            return p
+        said = " and ".join(down)
+        if p.status == "unresolved":
+            if not set(p.reason_codes or ()) & planmod.BUSY_CODES or getattr(self, "_trialling", False):
+                return p
+            best = ((getattr(self, "_last_out", None) or {}).get("best") or {})
+            if not best or (p.release_id and str(best.get("id") or "") != str(p.release_id)):
+                return p
+            words = (f"{said} did not answer: written from the closest found so far, {best.get('artist')} - "
+                     f"{best.get('title')}, album-wide only; looked up again by itself (OUT-2)")
+            q = self._closest_kept(dict(source_dir=p.source_dir, files=list(p.files), provider_errors=errs),
+                                   best, words, [c for c in p.reason_codes if c in planmod.BUSY_CODES])
+            if q is None:
+                return p
+            q.busy_closest = said
+            q.restore = getattr(p, "restore", None)
+            q.candidates = list(getattr(p, "candidates", None) or [])
+            return q
+        pref = self._preferred()
+        kind = errs.get(pref) if pref else None
+        if p.status != "identified" or kind not in ("outage", "rate_limited", "invalid_response"):
+            return p
+        name, other = (("MusicBrainz", "Discogs") if pref == "musicbrainz" else ("Discogs", "MusicBrainz"))
+        code = "rate_limited" if kind == "rate_limited" else f"{pref}_unavailable"
+        words = (f"{name} (preferred in Sources) did not answer ({kind.replace('_', ' ')}): decided from {other}, "
+                 f"album-wide only, never filed on it; looked up again when {name} answers (HF-4)")
+        if planmod.tier_of(p) == "exact":
+            # (no pressing of the other database written: album-wide fields only, as apply_level does)
+            p.tier = "album_only"
+            import levels
+            p.targets = [levels.restrict(t, self.profile, tier="album_only") for t in p.targets or []]
+        p.kept_in_place, p.busy_closest = words, name
+        p.reason_codes = [code]
+        p.reason = reasons.encode(words, [code])
+        p.why = list(p.why or []) + [words]
+        p.notes = list(getattr(p, "notes", None) or []) + [words]
+        return p
 
     def _identify_set(self, g: Group) -> planmod.Proposal:
         """DSC-1: the discs of a set in folders side by side ("Album CD1", "Album CD2"),
@@ -5151,9 +5228,8 @@ class Engine:
             self.log.info("AI for %s: %d requests, %d answers from the cache", g.folder,
                           out["ai"]["calls"], out["ai"]["cache_hits"], extra={"provider": "ai"})
         self._last_out = out                         # (the matcher's answer: _versions_split's candidates)
-        held = self._preferred_down(errors, g.folder, [str(f) for f in g.files])
-        if held is not None:
-            return held
+        # (HF-4 amended, ARCHITECTURE_V2 1b: the preferred database down holds nothing - the album is
+        # decided from the other one and written album-wide, _closest_while_busy)
         trialling = getattr(self, "_trialling", False)      # DSC-10: a whole-set search, nothing more
         if mixed and not _holds_every_file(out, len(g.files)):
             if trialling:
@@ -5241,13 +5317,15 @@ class Engine:
                                     reason="set search: no release proven for the whole set")
         cv = ((out or {}).get("best") or {}).get("copy_version") if out and out.get("status") != "auto" else ""
         if cv:
-            # your copy names a version (an instrumental album) no release found is: held, never
-            # tagged as the vocal album's release nor its album-only or Partial tags
-            held = planmod.Proposal(**base, status="unresolved", reason_codes=["conflicting_sources"],
-                                    reason=f"your folder or album title names the {cv} version, and no release "
-                                           f"found is it (the best fit, {out['best'].get('id')}, is not): "
-                                           "choose the release with Album > Change Release",
-                                    why=list(out.get("why") or []))
+            # VER-1 (ARCHITECTURE_V2 1b): your copy names a version (an instrumental album) no release
+            # found is: never tagged as the other version's release nor its album-only or Partial
+            # tags - the closest written instead: the album with the version noted in its title,
+            # filling what your tags lack, marked Partial, never filed on it; never Unresolved
+            words = (f"your folder or album title names the {cv} version, and no release found is it (the best "
+                     f"fit, {out['best'].get('id')}, is not): the album is written with the version noted (VER-1)")
+            held = self._closest_kept(dict(base), out["best"], words, ["conflicting_sources"], version=cv) or \
+                planmod.Proposal(**base, status="unresolved", reason_codes=["conflicting_sources"], reason=words)
+            held.why = list(out.get("why") or []) + [words]
             # (TagMender's own earlier pick of that release is withdrawn: what its job wrote of the
             # pressing goes back to what the files held before it)
             held.restore = self._withdraw_own(held.files, out, pick=None, title=True, errors=errors)
@@ -5396,24 +5474,6 @@ class Engine:
             return ""
         pref = (getattr(self, "cfg", None) or {}).get("prefer_source", "")
         return pref if pref in ("musicbrainz", "discogs") else ""
-
-    def _preferred_down(self, errors, folder, files):
-        """HF-4: the Sources-preferred database is down, rate-limited or not answering for this
-        album: it is held (Unresolved with that database's error, so the watcher retries it on
-        PROVIDER_RETRY), never decided from the other database alone. None: not held."""
-        pref = self._preferred()
-        kind = (errors or {}).get(pref) if pref else None
-        if kind not in ("outage", "rate_limited", "invalid_response"):
-            return None
-        if not (self.use_mb if pref == "musicbrainz" else self.use_discogs):
-            return None
-        name, other = (("MusicBrainz", "Discogs") if pref == "musicbrainz" else ("Discogs", "MusicBrainz"))
-        code = "rate_limited" if kind == "rate_limited" else f"{pref}_unavailable"
-        words = (f"{name} (preferred in Sources) did not answer ({kind.replace('_', ' ')}): held and "
-                 f"tried again later, not decided from {other} alone")
-        return planmod.Proposal(source_dir=str(folder), files=list(files), provider_errors=errors,
-                                status="unresolved", tier="unresolved", reason=words, reason_codes=[code],
-                                why=[words])
 
     def _per_disc(self, g: Group, errors):
         """The album's discs, each identified alone as a one-disc release, when the whole

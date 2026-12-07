@@ -133,12 +133,17 @@ class OWN_CopyVersion(te.Base):
         self.assertEqual(mc.copy_version({"title": "Rust in Peace", "folder": "1990 - Rust in Peace"},
                                          {"title": "Rust in Peace", "tracks": []}), "")
 
-    def test_OWN_an_instrumental_album_no_release_is_is_held(self):
+    def test_OWN_an_instrumental_album_no_release_is_is_written_with_its_version(self):
+        # (VER-1, ARCHITECTURE_V2 1b: never Unresolved - the closest, the album with the version noted)
         d = self.album("Band I", "Album I", folder="1990 - Album I (Instrumental)")
         e = self.engine(te.FakeHttp(mb=[te.mb_release("mb-i", "Band I", "Album I")]))
         p = e.identify(e.albums_in(d)[0])
-        self.assertEqual((p.status, p.reason_codes), ("unresolved", ["conflicting_sources"]), (p.reason, p.why))
+        self.assertEqual((p.status, p.tier, p.reason_codes), ("identified", "album_only", ["conflicting_sources"]),
+                         (p.reason, p.why))
         self.assertIn("instrumental version", p.reason)
+        self.assertEqual(p.targets[0]["album"], ["Album I (Instrumental)"])
+        self.assertNotIn("musicbrainz_albumid", p.targets[0])     # (never the other version's release)
+        self.assertTrue(p.kept_in_place)
 
     def test_OWN_an_instrumental_release_matches_an_instrumental_copy(self):
         # (MusicBrainz's disambiguation names the version)
@@ -224,7 +229,8 @@ class OWN_Withdrawn(te.Base):
         e = self.engine(te.FakeHttp(mb=[rel]), unresolved={"action": "leave"})
         with mock.patch.object(ma, "tagmender_pressing_writes", return_value=writes):
             p = e.identify(e.albums_in(d)[0])
-        self.assertEqual(p.status, "unresolved", p.why)
+        # (VER-1, ARCHITECTURE_V2 1b: never Unresolved - the closest, the album with the version noted)
+        self.assertEqual(p.status, "identified", p.why)
         a = pl.build([p], e.profile)["albums"][0]
         ch = a["files"][0]["changes"]
         self.assertIsNone(ch.get("musicbrainz_albumid", "kept"))
@@ -232,7 +238,7 @@ class OWN_Withdrawn(te.Base):
         self.assertIsNone(ch.get("media", "kept"))
         # (ARCHITECTURE_V2 1b: "leave" is read as "mark" - the album is marked where it is, never left
         # unwritten for a tick)
-        self.assertEqual(ch.get("tagmender"), ["Unresolved"])
+        self.assertEqual(ch.get("tagmender"), ["Partial"])
         self.assertEqual(ch.get("album"), ["Album I (Instrumental)"], "the title TagMender's job wrote goes back")
         self.assertEqual(a["files"][0]["dst"], a["files"][0]["src"], "a held album is never renamed or moved")
 

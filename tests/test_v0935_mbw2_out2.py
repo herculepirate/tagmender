@@ -63,11 +63,15 @@ class Out2(ok.OtherKind):
     test_an_only_entry_of_another_media_is_no_tie_and_stays_with_a_person = None
     test_the_band_still_files_under_its_member = None
 
-    def test_a_busy_database_holds_the_album_never_a_weaker_tier(self):
+    def test_a_busy_database_writes_the_closest_never_a_weaker_tier(self):
+        # (OUT-2 amended, ARCHITECTURE_V2 1b: a busy database holds nothing - the best candidate so far is
+        # written album-wide, marked Partial, never filed on it, and looked up again by itself)
         busy = ma.ProviderUnavailable("mb", "rate_limited", "giving up on https://musicbrainz.org/ws/2/release/x")
         with mock.patch.object(engine.Engine, "_album_only", side_effect=busy):
             p, _a = self.run_album("Vinyl", "CD")
-        self.assertEqual((p.status, p.reason_codes), ("unresolved", ["rate_limited"]), p.why)
+        self.assertEqual((p.status, p.tier, p.reason_codes), ("identified", "album_only", ["rate_limited"]), p.why)
+        self.assertTrue(p.kept_in_place)
+        self.assertNotIn("recording", p.tier)                  # (never Recordings only)
 
 
 if __name__ == "__main__":

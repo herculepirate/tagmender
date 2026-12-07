@@ -221,7 +221,10 @@ class FBK3_ExactPathFails(Base):
                 mock.patch.object(type(eng), "_identified", side_effect=RuntimeError("tracks do not line up")), \
                 mock.patch.object(type(eng), "_partial", side_effect=ma.ProviderUnavailable("mb", "outage")):
             p = eng.identify(eng.albums_in(self.album())[0])
-        self.assertEqual((p.status, p.reason_codes), ("unresolved", ["musicbrainz_unavailable"]))
+        # (OUT-2 amended, ARCHITECTURE_V2 1b: a busy database holds nothing - the best candidate so far is
+        # written album-wide, marked Partial, never filed on it, and looked up again by itself)
+        self.assertEqual((p.status, p.reason_codes), ("identified", ["musicbrainz_unavailable"]))
+        self.assertEqual(p.busy_closest, "MusicBrainz")
 
 
 class LVE1_LeaveHolds(Base):

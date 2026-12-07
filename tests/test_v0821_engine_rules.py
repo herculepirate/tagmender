@@ -101,21 +101,31 @@ class _DiscogsDown(te.FakeHttp):
 
 
 class HF4_PreferredDatabaseDownHolds(te.Base):
-    def test_musicbrainz_preferred_down_is_held_with_its_reason(self):
+    def test_musicbrainz_preferred_down_is_decided_from_discogs_album_wide(self):
         d = self.album("Band H", "Album H")
         eng = self.engine(te.FakeHttp(dg=[te.dg_release(905, "Band H", "Album H")], mb_down=True),
                           source="musicbrainz_preferred")
         p = eng.identify(eng.albums_in(d)[0])
-        self.assertEqual((p.status, p.tier), ("unresolved", "unresolved"))
+        # (ARCHITECTURE_V2 1b, HF-4 amended 2026-12-06: no hold - decided from the other database,
+        # album-wide only, never filed on it, looked up again when the preferred one answers)
+        self.assertEqual((p.status, p.tier), ("identified", "album_only"))
         self.assertEqual(p.reason_codes, ["musicbrainz_unavailable"])
         self.assertEqual(p.provider_errors.get("musicbrainz"), "outage")
-        self.assertFalse(any(p.targets or []))
+        self.assertEqual(p.busy_closest, "MusicBrainz")
+        self.assertIn("(HF-4)", p.kept_in_place)
+        a = pl.build([p], eng.profile)["albums"][0]
+        ch = a["files"][0]["changes"]
+        self.assertNotIn("discogs_release_id", ch)                  # (no pressing of the other database)
+        self.assertNotIn("catalognumber", ch)
+        self.assertEqual(ch.get("tagmender"), ["Partial"])
 
-    def test_discogs_preferred_rate_limited_is_held(self):
+    def test_discogs_preferred_rate_limited_is_decided_from_musicbrainz(self):
         d = self.album("Band H", "Album H")
         eng = self.engine(_DiscogsDown(mb=[te.mb_release("mb-h", "Band H", "Album H")]), source="discogs_preferred")
         p = eng.identify(eng.albums_in(d)[0])
-        self.assertEqual(p.status, "unresolved")
+        # (ARCHITECTURE_V2 1b, HF-4 amended 2026-12-06: no hold - decided from the other database,
+        # album-wide only, never filed on it, looked up again when the preferred one answers)
+        self.assertEqual((p.status, p.busy_closest), ("identified", "Discogs"))
         self.assertEqual(p.reason_codes, ["rate_limited"])
 
     def test_the_other_database_down_does_not_hold(self):

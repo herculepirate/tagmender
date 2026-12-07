@@ -167,7 +167,10 @@ class Down(Base):
         http = self.probe_http("recording-level-rels")
         eng = self.engine(http)
         p = eng.identify(eng.albums_in(d)[0])
-        self.assertNotEqual(p.status, "identified")                           # (never planned as not classical)
+        # (OUT-2 amended, ARCHITECTURE_V2 1b: no hold - the best candidate so far, album-wide only, never
+        # filed on it, marked Partial and looked up again; the later answer replaces it)
+        self.assertEqual((p.status, p.tier, p.busy_closest), ("identified", "album_only", "MusicBrainz"))
+        self.assertTrue(p.kept_in_place)
         self.assertIn("musicbrainz_unavailable", p.reason_codes)
         http.down = False                                                     # (back: the same engine asks again)
         p = eng.identify(eng.albums_in(d)[0])
@@ -177,7 +180,10 @@ class Down(Base):
         d = self.album_cls()
         eng = self.engine(self.probe_http("/ws/2/work/"))
         p = eng.identify(eng.albums_in(d)[0])
-        self.assertNotEqual(p.status, "identified")
+        # (OUT-2 amended, ARCHITECTURE_V2 1b: no hold - the best candidate so far, album-wide only, never
+        # filed on it, marked Partial and looked up again; the later answer replaces it)
+        self.assertEqual((p.status, p.tier, p.busy_closest), ("identified", "album_only", "MusicBrainz"))
+        self.assertTrue(p.kept_in_place)
         self.assertIn("musicbrainz_unavailable", p.reason_codes)
 
     def test_CLS3_past_the_lookup_cap_each_track_has_its_own_work_as_CLS1_writes_it(self):

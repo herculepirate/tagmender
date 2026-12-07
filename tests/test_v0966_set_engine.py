@@ -160,6 +160,35 @@ class SET1DiscFoldersTaggedApart(F1Base):
                          [(p.source_dir, p.status, p.release_id, len(p.files)) for p in props])
 
 
+class SET1OneAlbumTagNoDiscNumbers(F1Base):
+    """F3 (c0824): an artist's folder of disc folders each tagged with one album title - the release's -
+    and no disc number, every disc of the release there by its lengths: its discs (_set_said), though
+    each disc is an album of its own elsewhere too."""
+
+    def plan(self, album="Gathered", k=3):
+        top = self.lib / ARTIST
+        for i in range(k):
+            self.box_disc(top, f"Band_J_-_{WORDS[i]}", i, album=album)
+        return top, self.build([("Gathered", BOX[:3])] + [(WORDS[i], [BOX[i]]) for i in range(3)])[0]
+
+    def test_SET1_one_album_title_the_releases_and_every_disc_there_is_its_set(self):
+        self.plan()
+        eng = self.engine(t10.DiscHttp(mb=[]))
+        gs = eng.albums_in(self.lib)
+        self.assertEqual({g.set_shape for g in gs}, {"index"}, [(g.folder, g.set_shape) for g in gs])
+
+    def test_SET1_another_album_title_is_not_its_set(self):
+        self.plan(album="Something Else")
+        eng = self.engine(t10.DiscHttp(mb=[]))
+        self.assertFalse(any(g.set_shape == "index" for g in eng.albums_in(self.lib)))
+
+    def test_SET1_one_album_title_a_disc_of_the_release_not_there_is_not_its_set(self):
+        # (two of three discs: the hit does not cover the release - an artist's albums, as before)
+        self.plan(k=2)
+        eng = self.engine(t10.DiscHttp(mb=[]))
+        self.assertFalse(any(g.set_shape == "index" for g in eng.albums_in(self.lib)))
+
+
 class F1Helper(F1Base):
     def test_SET1_IDX1_present_discs_agree_within_the_index_tolerance(self):
         (gid,) = self.build([("Gathered", BOX)])

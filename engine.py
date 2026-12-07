@@ -1496,9 +1496,13 @@ def _set_said(members, h) -> bool:
         numbers.append(mine)
     titles.discard("")
     # (one album title, and each folder its own disc number of it: "1 of 6" ... "6 of 6" - never
-    # albums of one title each disc 1, as a tagger tags the albums a set also holds)
-    if len(titles) != 1 or any(len(m) != 1 or not next(iter(m)).isdigit() for m in numbers) or \
-            len({next(iter(m)) for m in numbers}) != len(numbers):
+    # albums of one title each disc 1, as a tagger tags the albums a set also holds. F3, 2026-12-07:
+    # or no folder numbered at all, when the index found every disc of the release there track for
+    # track - one title, the release's, over its whole content)
+    whole = bool(h.get("covers")) and not h.get("aligned") and all(m == {""} for m in numbers)
+    if len(titles) != 1 or (not whole and (
+            any(len(m) != 1 or not next(iter(m)).isdigit() for m in numbers) or
+            len({next(iter(m)) for m in numbers}) != len(numbers))):
         return False
     want = _title_fold(str(h.get("title") or ""))
     return bool(want) and mc.title_sim(next(iter(titles)), want) >= 0.85

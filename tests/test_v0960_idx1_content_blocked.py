@@ -56,7 +56,8 @@ class GroupDiscHttp(t10.DiscHttp):
 
 def mb(gid, title, discs):
     rel = t10.release(gid, title, tuple(f"P{k}" for k in range(len(discs))),
-                      lens={k: [s * 1000 for s in d] for k, d in enumerate(discs)}, barcode="")
+                      lens={k: [s * 1000 for s in d] for k, d in enumerate(discs)}, barcode="",
+                      disc_titles=[""] * len(discs))
     rel["release-group"] = dict(rel["release-group"], id=f"rg-{gid}", title=title)
     return rel
 
@@ -80,20 +81,36 @@ class IDX1Blocked(IDXBase):
                     self.assertNotIn(k, ch, (fe["src"], ch))
 
     def test_IDX1_a_flat_untagged_set_named_by_disc_is_read_as_its_discs(self):
+        self.flat_set("{d}-Track {t:02d}.flac", (1, 2))
+
+    def test_IDX1_two_digit_disc_prefixes_never_number_a_file_wrong(self):
+        # (the benchmark's 12-disc audiobook: "10-01 - Title" read as track 10 by the release's own
+        # read of the names, "10-" sorted before "2-" - its tracks tagged on another disc and place;
+        # never so: the album's tags only, or every file on its own disc and place)
+        discs = [tuple(40 + 13 * d + 3 * t for t in range(2)) for d in range(10)]
+        self.flat_set("{d}-{t:02d} - Song {d}{t}.flac", tuple(range(1, 11)), discs)
+
+    def flat_set(self, pattern, nums, discs=(A, B)):
         top = self.lib / "Stuff" / "rip"
-        for d, lens in ((1, A), (2, B)):
+        for d, lens in zip(nums, discs):
             for i, s in enumerate(lens):
-                flac(top, f"{d}-Track {i + 1:02d}.flac", s, freq=300 + 40 * d + 9 * i)
-        (gid,) = self.build([("Two Discs", [A, B])])
-        http = GroupDiscHttp(mb=[mb(gid, "Two Discs", [A, B])])
+                flac(top, pattern.format(d=d, t=i + 1), s, freq=300 + 40 * d + 9 * i)
+        (gid,) = self.build([("Two Discs", list(discs))])
+        http = GroupDiscHttp(mb=[mb(gid, "Two Discs", list(discs))])
         eng, props = self.run_plan(http)
         self.assertEqual(len(props), 1, [(p.source_dir, p.status, p.reason) for p in props])
         p = props[0]
         self.assertFalse(str(p.reason or "").startswith(engine.MIXED_WORDS), p.reason)
         self.assertEqual(p.status, "identified", (p.reason, p.why))
         self.assertTrue(any("IDX-1" in n for n in p.notes or ()), p.notes)
-        self.assertEqual(len(p.files), len(A) + len(B))
+        self.assertEqual(len(p.files), sum(map(len, discs)))
         self.assertEqual({(t.get("album") or [""])[0] for t in p.targets}, {"Two Discs"})
+        for f, t in zip(p.files, p.targets):
+            if t.get("tracknumber") or t.get("discnumber"):
+                d = int(Path(f).name.split("-")[0])
+                k = int(Path(f).stem.split("-")[1].split()[-1] if "Track" in f else Path(f).stem.split("-")[1][:2])
+                self.assertEqual(((t.get("discnumber") or ["1"])[0].split("/")[0], t["tracknumber"][0].split("/")[0]),
+                                 (str(d), str(k)), f)
         self.second_run_writes_nothing_more(eng, p, http)
 
     def test_IDX1_name_discs_need_every_file_prefixed_and_two_discs(self):

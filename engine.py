@@ -2196,6 +2196,21 @@ def _content_discs(g) -> list:
     return [(None, sorted(g.files, key=_track_order))]
 
 
+def _numbered_as_discs(prop, discs, mapping) -> bool:
+    """IDX-1: every file of PROP tagged with the disc the index mapped its disc of DISCS to (MAPPING
+    {disc index: the release's disc}) and the place it holds on that disc (its order in DISCS)."""
+    want = {}
+    for i, (_d, fs) in enumerate(discs):
+        for j, f in enumerate(fs):
+            want[str(f)] = (str(mapping.get(i, mapping.get(str(i), i + 1))), str(j + 1))
+    for f, t in zip(prop.files or (), prop.targets or ()):
+        got = (str(_first_text(t.get("discnumber")) or "1").split("/")[0],
+               str(_first_text(t.get("tracknumber"))).split("/")[0])
+        if str(f) in want and got != want[str(f)]:
+            return False
+    return bool(prop.targets)
+
+
 # IDX-1: a disc number in front of a file's track number ("1-Track 01", "2-01 Song", "11.03 X"); never
 # "01 - Song" or "01-Song" (a track's own number before its title)
 _NAME_DISC = re.compile(r"^(\d{1,2})\s*[-.]\s*(?=\d{1,3}\b|track\b)", re.I)
@@ -3530,11 +3545,19 @@ class Engine:
             return None
         finally:
             self._in_set, self._alone = was
+        # (IDX-1: discs told apart by their file names only - the release's read of the files numbers
+        # them by its own reading of those names, which may put "10-01" on another disc: its track tags
+        # only when every file lands on the disc and place its name and the index give it)
+        by_names = len(discs) > 1 and mapping is None and bool(_name_discs(g.files))
+        if by_names and got.status == "identified" and not aligned and \
+                not _numbered_as_discs(got, discs, h.get("mapping") or {}):
+            got = planmod.Proposal(source_dir=str(g.folder), files=list(got.files), status="unresolved",
+                                   reason="its discs as the file names number them are not the release's numbering")
         if got.status != "identified" or (h["missing"] and not getattr(got, "all_lengths", False)) or \
                 {str(f) for f in got.files} != {str(f) for f in files}:
             self.log.info("%s: '%s' (%s), found by its discs' lengths, not confirmed: %s", g.folder,
                           h.get("title"), gid, got.reason or "its track lengths do not all agree")
-            if (aligned or (len(discs) > 1 and mapping is None)) and not h["missing"] and not alts:
+            if (aligned or by_names) and not h["missing"] and not alts:
                 # (IDX-1: a disc aligned with a track missing, or discs told apart by their file
                 # names only, which the release's own read of the files turns away for its count or
                 # numbering: the album at album level - its original release, never this pressing's)

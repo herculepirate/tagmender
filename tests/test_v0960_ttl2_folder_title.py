@@ -92,6 +92,14 @@ class TTL2_FolderTitleScore(unittest.TestCase):
         self.assertEqual(live["title_sim"], 1.0)
         self.assertGreater(mine["confidence"], live["confidence"])
 
+    def test_TTL2_not_for_a_set_of_discs(self):
+        # (a set's folder names the set, its discs' tags their own titles: DSC's to decide)
+        a = album(folder_title="Back 2 Basic", discs=2,
+                  tracks=[{"disc": 1 + i // 2, "num": i % 2 + 1, "title": f"T{i}", "secs": s} for i, s in enumerate(MINE)])
+        c = cand("Back 2 Basic", MINE)
+        c.update(disc_count=2, tracks=[dict(t, disc=1 + i // 2) for i, t in enumerate(c["tracks"])])
+        self.assertLess(self.score(a, c)["title_sim"], 0.85)
+
     def test_TTL2_no_folder_title_as_before(self):
         s = self.score(album(), cand("Back 2 Basic", MINE))
         self.assertLess(s["title_sim"], 0.85)

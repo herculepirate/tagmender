@@ -5214,9 +5214,11 @@ def score_candidate(album, cand, cfg, ocr_text=""):
                              f"track{'s' if abs(extra) != 1 else ''})")
     # TTL-2: your folder names another title than your album tag ("Back 2 Basic", the tag "Live"):
     # the release is scored by the better of the two - the folder's only when the lengths agree too
-    # (two sources against one tag); a release of the folder's title and other lengths is not
+    # (two sources against one tag); a release of the folder's title and other lengths is not. One
+    # disc each, no box's disc: a set's folder names the set, its discs' tags their own titles (DSC)
     ft = str(album.get("folder_title") or "")
-    if ft and dur_frac is not None and dur_frac >= cfg["auto_min_duration_frac"] and (tracks_ok or aligned):
+    if ft and dur_frac is not None and dur_frac >= cfg["auto_min_duration_frac"] and (tracks_ok or aligned) \
+            and (album.get("discs") or 1) <= 1 and (cand.get("disc_count") or 1) <= 1 and not cand.get("box_disc"):
         f_sim = title_sim(ft, cand["title"])
         if f_sim > t_sim:
             pts += cfg["w_title"] * (f_sim - t_sim)

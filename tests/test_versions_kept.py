@@ -168,22 +168,24 @@ class KeepVersion(Base):
                     if self.answer == "raise":
                         raise ma.ProviderUnavailable("mb", "outage", "503")
                     return None
-                got = super().get_json(url, host)
-                if host == "mb" and "/ws/2/release/?" in url and isinstance(got, dict):
-                    # (the search hits as this test was written: naming no release group - only the
-                    # version view reads the group here)
-                    got = dict(got, releases=[{k: v for k, v in r.items() if k != "release-group"}
-                                              for r in got.get("releases") or ()])
-                return got
+                return super().get_json(url, host)
 
         for answer in ("raise", None):
             d = self.folder()
             for f in d.glob("*.flac"):
                 tagio.write(f, {"albumversion": ["Remaster 2024"], "releasecomment": ["remaster 2024"]})
+                if answer == "raise":
+                    # (the search's listing of the group fails too: your barcode proves the pick
+                    # without it - REL-2 (1) - so only the version view is left to test here;
+                    # without proof, test_v0953_b1_group_outage)
+                    tagio.write(f, {"barcode": ["0123456789012"]})
             _p, a = self.plan(d, Down(answer, mb=[remaster()], groups=self.group()))
             ch = a["files"][0]["changes"]
             for k in ("album", "title", "albumversion", "releasecomment"):
                 self.assertNotIn(k, ch, (answer, k, ch.get(k)))
+            self.assertEqual(a["identification"]["release_id"], "mb-v1", answer)
+            self.assertEqual(a["identification"]["provider_errors"],
+                             {"musicbrainz": "outage"} if answer == "raise" else {}, answer)
 
     def test_a_discogs_release_names_its_version_in_the_format_text(self):
         d = self.album("Band W", "Album W", folder="2005 - Album W (Remix 2024)")

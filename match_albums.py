@@ -4399,9 +4399,11 @@ def hard_proof(best):
 _CLUE_FAILED = {"ctdb": "CUETools DB lookup of the disc failed ({msg}); its MusicBrainz/Discogs links were not used",
                 "musicbrainz disc ID": "MusicBrainz disc ID lookup failed ({msg}); the disc ID was not checked",
                 "musicbrainz link lookup": "MusicBrainz lookup of the files' links or ISRCs failed ({msg}); "
-                                           "their releases were not checked"}
+                                           "their releases were not checked",
+                "musicbrainz release group": "MusicBrainz listing of the album's other releases failed ({msg}); "
+                                             "only the releases its search found were compared"}
 # the lookups whose failure counts as MusicBrainz's (a source note: the album is retried)
-MB_CLUES = ("musicbrainz disc ID", "musicbrainz link lookup")
+MB_CLUES = ("musicbrainz disc ID", "musicbrainz link lookup", "musicbrainz release group")
 
 
 def clue_failure_notes(album, provider_errors=None):
@@ -6175,8 +6177,7 @@ def mb_search(http, album, cfg):
     group = {}
     rg2_info, data2 = None, None
     if rg:
-        data = http.get_json(f"https://musicbrainz.org/ws/2/release?release-group={rg}"
-                             f"&inc=media+labels&limit=100&fmt=json", "mb")
+        data = _group_listing(http, album, rg)
         group = _digital_count(data, "releases", "release-count",
                                lambda v: [m.get("format") for m in v.get("media") or []])
         versions = [v for v in (data or {}).get("releases", []) if v.get("id") not in have]
@@ -6206,8 +6207,7 @@ def mb_search(http, album, cfg):
                         if g.get("id") and g["id"] != rg
                         and mc.title_sim(album["title"], g.get("title") or "") > 0.85), None)
             if rg2:
-                data2 = http.get_json(f"https://musicbrainz.org/ws/2/release?release-group={rg2}"
-                                      f"&inc=media+labels&limit=100&fmt=json", "mb")
+                data2 = _group_listing(http, album, rg2)
                 rg2_info = next((r["release-group"] for r in hits if (r.get("release-group") or {}).get("id") == rg2), None)
                 have = {r["id"] for r in chosen}
                 more = sorted((v for v in (data2 or {}).get("releases", [])
@@ -6244,6 +6244,21 @@ def mb_search(http, album, cfg):
                 det = dict(det, **{"release-group": groups[det["id"]]})
             out.append(dict(mb_candidate(det), **group.get(det["id"], {})))
     return out
+
+
+def _group_listing(http, album, rg):
+    """A release group's releases (their media and labels), None when MusicBrainz did not answer
+    (busy, down, a broken answer): the hits already found are still fetched and scored - a busy
+    site is no verdict (ARCHITECTURE_V2 1b item 6) - and the failure is recorded as a MusicBrainz
+    clue's (album["clue_failures"], MB_CLUES): MusicBrainz's error, so the album is looked up
+    again, and a pick nothing else proves is the album's tags only (OUT-1), as for a disc ID."""
+    try:
+        return http.get_json(f"https://musicbrainz.org/ws/2/release?release-group={rg}"
+                             f"&inc=media+labels&limit=100&fmt=json", "mb")
+    except ProviderUnavailable as exc:
+        album.setdefault("clue_failures", {})["musicbrainz release group"] = (
+            _clue_error_text(exc), getattr(exc, "kind", "outage"))
+        return None
 
 
 def _group_relations(http, rg, cfg, need_date=False):

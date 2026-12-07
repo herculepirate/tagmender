@@ -344,3 +344,16 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    file an album tagged from a busy database's closest guess (OUT-2), as it is looked up again
    later; (d) the watcher does not file an unproven album that may be one disc of a set (WAT-2's
    set-part guard). Items 5 and 6's "open to the owner" notes are settled by this entry.
+8. **Development method: think before coding (owner request, 2026-12-07; rules mine, open to
+   the owner):** every code change goes plan -> explore -> failing test -> minimum change ->
+   verify -> log -> adversarial review -> gate. Sized by what it can alter, not by file count:
+   anything that can change an album, release, tier, hold, tag value, path or filing outcome
+   (even one threshold) runs the replay + offline benchmark gate (tools/run_gen_benchmark.py)
+   against a named baseline run (run file, options, case count, commit); an unnamed or stale
+   baseline is inconclusive, not a pass. A regression test fails first, asserts exact values,
+   carries its rule ID in its name and fails under a one-line mutation of the fix. Changing an
+   existing test's expectation needs a cited rule or owner decision and an independent review,
+   whatever the size. A change to anything shared with the Picard plugin names its parity test;
+   the plugin repository changes only with the owner's go-ahead. A known failing test blocks a
+   push; only the owner chooses `--no-verify`. Adapted from a published plan-first method;
+   the dropped parts (many-agent roster, PR-bot cycle) conflict with the two-worker limit.

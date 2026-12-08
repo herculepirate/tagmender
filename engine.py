@@ -1765,11 +1765,14 @@ def _placed_by_name(conn, h, dirs, lengths, owner, least=1):
                 named=sorted(placed))
 
 
-def _tags_say_other_product(parts, info, conn, gid) -> bool:
+def _tags_say_other_product(parts, info, conn, gid, holders=()) -> bool:
     """SET-2 C (2026-12-08, decision 43; c0503: six discs whose disc IDs are on "DOUBLE HEADS" alone,
     every file tagged "1980–1981", 10 discs): a disc ID proves the CDs, not the product holding them -
-    the members' own tags agreeing on more discs than the release has, or on one album title unlike
-    its title (under 0.6, not within it), make the carrier of your disc IDs no proof of the pressing."""
+    the members' own tags agreeing on more discs than the carrier GID has - every medium of it, a DVD
+    or data disc too, as a tagger counts them -, or on one album title unlike its title (under 0.6, not
+    within it) and unlike any Pseudo-Release among HOLDERS (the same discs under a translated title),
+    make the carrier of your disc IDs no proof of the pressing. Without an index: INFO's title and
+    audio disc count."""
     totals, albums = set(), set()
     for q in parts:
         for f in list(q.files)[:1]:
@@ -1784,21 +1787,25 @@ def _tags_say_other_product(parts, info, conn, gid) -> bool:
             v = str((m.get("album") or [""])[0]).strip()
             if v:
                 albums.add(v)
-    n = int(info.get("audio") or 0)
-    if not n:
-        import release_index
+    n, titles = int(info.get("audio") or 0), [str(info.get("title") or "")]
+    if conn is not None:
         try:
-            got = release_index.release_info(conn, release_index.release_id_for_gid(conn, gid)) or {}
-            n = sum(1 for m in got.get("media") or () if m.get("is_audio"))
-        except Exception:                                # noqa: BLE001
-            n = 0
+            row = conn.execute("SELECT title, medium_count FROM release WHERE gid = ?", (str(gid),)).fetchone()
+            if row:
+                titles, n = [str(row[0] or "")], max(int(row[1] or 0), n)
+            for g in holders:
+                r2 = conn.execute("SELECT title, status FROM release WHERE gid = ?", (str(g),)).fetchone()
+                if r2 and str(r2[1] or "") == "Pseudo-Release":
+                    titles.append(str(r2[0] or ""))
+        except Exception:                                # noqa: BLE001 - a broken index: INFO's
+            pass
     if len(totals) == 1 and n and next(iter(totals)) > n:
         return True
-    title = str(info.get("title") or "")
-    if len(albums) == 1 and title:
+    titles = [t for t in titles if t]
+    if len(albums) == 1 and titles:
         one = next(iter(albums))
-        if mc.title_sim(one, title) < 0.6 and _title_fold(title) not in _title_fold(one) and \
-                _title_fold(one) not in _title_fold(title):
+        if not any(mc.title_sim(one, t) >= 0.6 or _title_fold(t) in _title_fold(one) or
+                   _title_fold(one) in _title_fold(t) for t in titles):
             return True
     return False
 
@@ -2092,12 +2099,25 @@ def _index_set_groups(eng, groups, found, path) -> list:
             n = len(h["audio_positions"])
             whole_albums = all(i in h["mapping"] for i, (_d, _fs, gi) in enumerate(discs) if gi in mine)
             near = n >= 3 and len(h["missing"]) <= max(1, n // INDEX_SET_MISSING)
-            if whole_albums and not (h["covers"] or near) and n >= 3:
+            partial = whole_albums and not (h["covers"] or near) and n >= 3
+            if partial:
                 # (a partial box - discs 2 and 4 of 5: the box's, however many are missing, when no
                 # disc of them is an album of its own; the owner's requirement, 2026-12-06)
                 near = not any(_disc_standalone(conn, lengths[i]) for i in h["mapping"])
             if not whole_albums or not (h["covers"] or near):
                 continue
+            if partial:
+                # (A1 here too - second review, 2026-12-08: some discs of a box in folders of their own
+                # whose files are tagged as another album are not that box's)
+                idx = sorted(h["mapping"])
+                sub = dict(h, mapping={j: h["mapping"][i] for j, i in enumerate(idx)})
+                alike = [dict(x, mapping={j: x["mapping"][i] for j, i in enumerate(idx)}) for x in hyps
+                         if x is not h and set(x["mapping"]) == set(idx)]
+                if _part_tags_other_album(conn, sub, [(discs[i][0], discs[i][1]) for i in idx], [sub] + alike):
+                    eng.log.info("%s: %d of its folders' discs are discs of '%s' (%s) but their files are tagged "
+                                 "as another album: not joined (SET-1, A1)", parent, len(idx), h.get("title"),
+                                 h["gid"])
+                    continue
             in_artist = artist_dir or bool(h.get("artist") and _artist_folder(parent, h["artist"]))
             # (a self-titled release names its artist's folder too: the artist's folder holds the albums)
             named = strong_box_name(parent.name) or bool(_ALBUM_FOLDER_NAME.match(parent.name)) or \
@@ -4956,17 +4976,25 @@ class Engine:
         # pressing, proven; else an Official release over a Pseudo-Release; else the closest - as IDX-1)
         holders = info.get("holders") or {}
         guess, proven, carriers = info["gid"], False, set()
-        conn = _index_conn() if len(gids) > 1 and holders else None
+        conn = _index_conn() if holders else None
         if conn is not None:
             order = sorted(mapping, key=lambda d: mapping[d])
             mine = {str(f): f for q in parts for f in q.files}
             discs = [(d, sorted((f for f in mine.values() if Path(f).parent == d), key=_track_order)) for d in order]
-            guess, proven, carriers = _holders_ranked(conn, discs, [(x, {i: (holders.get(x) or {}).get(d, -1)
-                                                                          for i, d in enumerate(order)}) for x in gids])
-            if proven and _tags_say_other_product(parts, info, conn, guess):
+            ranked = [(x, {i: (holders.get(x) or {}).get(d, -1) for i, d in enumerate(order)}) for x in gids]
+            if len(gids) > 1:
+                guess, proven, carriers = _holders_ranked(conn, discs, ranked)
+            else:
+                # (one holder: proven only when its media carry the copy's disc ID of every disc there -
+                # never by the lengths that found it, 1b 4a; second review, 2026-12-08)
+                media = _disc_id_media(conn, discs)
+                proven = bool(discs) and all((str(gids[0]), int(ranked[0][1].get(i, -1))) in media[i]
+                                             for i in range(len(discs)))
+                carriers = {gids[0]} if proven else set()
+            if proven and _tags_say_other_product(parts, info, conn, guess, gids):
                 proven = False                           # (C: your disc IDs prove the CDs, not that product)
-                self.log.info("%s: your disc IDs are on '%s' (%s), but your files' tags say a bigger set or "
-                              "another album: not proven (SET-2 C)", folder, info.get("title"), guess)
+                self.log.info("%s: your disc IDs are on MusicBrainz release %s, but your files' tags say a bigger "
+                              "set or another album: not proven (SET-2 C)", folder, guess)
         # (not proven: a holder your files name is never overridden by a guess - review P5)
         pick = guess if proven else next((x for x in gids if x in named), None)
         if pick is None and guess != info["gid"]:
@@ -4987,7 +5015,7 @@ class Engine:
                                 missing_discs=info.get("missing") or (), numbered=info.get("numbered") or None,
                                 # (DGL-1: the closest of those alike is a guess - no Discogs pressing
                                 # beside it; as guessed_pick is set below)
-                                guessed=bool(not proven and info.get("alts") and (pick is None or pick == guess or pick not in named)))
+                                guessed=bool(not proven and (pick is None or pick == guess or pick not in named)))
         except Exception as exc:                         # noqa: BLE001 - as before, each alone
             self.log.info("%s: the release the index found could not be read: %s", folder, exc)
             return None
@@ -5008,13 +5036,18 @@ class Engine:
                 f"{len(info['alts']) + 1} pressings hold these discs alike: your copy's disc IDs are on MusicBrainz "
                 f"release {info['gid']}'s discs - that pressing; the others: {', '.join(info['alts'])}"]
             _proven_over_named(prop, [f for q in parts for f in q.files[:1]], named, info["gid"])
-        elif info.get("alts") and (pick is None or pick == guess or pick not in named):
+        elif pick is None or pick == guess or pick not in named:
             # (several pressings hold these discs alike and nothing of your copy names one: written as
             # the closest - the index's best by lengths - without a tick (ARCHITECTURE_V2 1b), the
-            # others named in its notes; never filed on it unasked: a guess is no proven pressing)
-            prop.notes = list(prop.notes or []) + [
+            # others named in its notes; never filed on it unasked: a guess is no proven pressing. One
+            # release alone holding them, nothing of your copy proving it: the same - lengths never
+            # prove a pressing, 1b 4a)
+            prop.notes = list(prop.notes or []) + ([
                 f"{len(info['alts']) + 1} pressings hold these discs alike and {_unproven_words(carriers)}: "
                 f"written as the closest, MusicBrainz release {info['gid']}; the others: {', '.join(info['alts'])}"]
+                if info.get("alts") else [
+                f"nothing of your copy proves the pressing (its disc ID, barcode or catalogue number): written as "
+                f"the only release its discs' lengths fit, MusicBrainz release {info['gid']}, not proven"])
             prop.guessed_pick = True
             floor = planmod._threshold(self.profile, "organize_min_confidence")
             prop.confidence = min(float(prop.confidence or 0), max(0.0, float(floor) - 0.1))

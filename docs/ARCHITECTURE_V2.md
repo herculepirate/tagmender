@@ -765,6 +765,8 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    mix unchanged (93.0 %, 11, 0, 0). Narrowed after the gate: a release holding the discs alike titled
    as the tags (the album's entry in another wording) is no other album - c0224 back; c0645 and c0799
    are bad_tags cases whose files are tagged as another album: lost by design.
+   After a second review (2026-12-08): A1 now also guards SET-1's partial box of sibling folders
+   ("Bonfire CD2", "Bonfire CD4" joined as discs of another box) - it held only within one folder.
 42. ~~**A release with discs missing is a set only with what can be its missing discs (SET-1 A2; mine,
    2026-12-08, open to the owner):** c0690 and c0718 joined folders as a release missing some discs
    (a 40-disc "The Masterworks" missing six discs of 21, 22, 15, 15, 17 and 18 tracks) while the folders
@@ -784,6 +786,14 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    decision 36). It stays a claim; only its tier changes.
    Gate (fd99ece, new scorer): no case changed on either run - c0503's carrier was already written
    as a guess there (another holder lists no disc ID: TOC-3); kept for the case the test describes.
+   Corrected after a second review (2026-12-08; mine, open to the owner): C compared the tags with the
+   index's top holder's title and its audio discs; it now compares them with the carrier of the disc IDs -
+   its own title, or a Pseudo-Release of the same discs (a translated title), and every medium of it as a
+   tagger counts them (a CD+DVD set tagged "of 3" is no bigger set). And one release alone holding a
+   set's discs by their lengths was written as a proven pressing (nothing ranked it, nothing marked it a
+   guess): it is now proven only when its media carry the copy's disc ID of every disc there (then C
+   applies), else written as the only release the lengths fit, not proven - inferred, no tick, never
+   filed unasked - as several alike already were (1b 4a: no pressing from lengths alone).
    Gates for 39 (narrowed), 40, 41 and 43 together (3f38f4a, --real, seed 11, n=1000, new scorer,
    against 31877ab): boxes 85.4 % (85.6), false identifications 9 (11; c0639, c0685), contained 6,
    wrong joins 0, wrong moves 69, idempotent 99.0 %; mix 93.0 %, 11, contained 3, 0, 0, idempotent

@@ -799,3 +799,7 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    wrong joins 0, wrong moves 69, idempotent 99.0 %; mix 93.0 %, 11, contained 3, 0, 0, idempotent
    99.5 % (unchanged). Lost: c0645 and c0799, bad_tags cases tagged as another album (41, by design).
    On the old scorer, 39 narrowed (b6f3649): boxes 85.6 %, 9, 0, 69; mix 93.0 %, 5, 0, 0.
+   Gates after the second review (6e102d9, same settings, new scorer): boxes 85.4 %, false
+   identifications 9, contained 6, wrong joins 0, wrong moves 69, idempotent 99.0 %; mix 93.0 %, 11, 3,
+   0, 0, 99.5 % - no case's outcome changed against 3f38f4a. Tagged in place, not filed: boxes 601 ->
+   795, mix 793 -> 840 units - the sets one release alone holds by lengths, now inferred, not proven.

@@ -7078,6 +7078,19 @@ def links_other_discogs(a, b):
     return False
 
 
+def years_agree(a, b) -> bool:
+    """VIN-11's years: A and B (candidates) are of one year as far as their entries tell - the same
+    year, one of them undated, or a year apart (a December release, a date typed off by one) with
+    their catalogue numbers agreeing and their barcode or label too. DGL-1 (b) asks it of every
+    format: a repress of another year keeping the barcode is another pressing."""
+    ya, yb = _year_of(a), _year_of(b)
+    if not ya or not yb or ya == yb:
+        return True
+    return bool(abs(ya - yb) == 1 and catnos_agree(_catnos(a), _catnos(b)) and (
+        ({barcode_key(x) for x in a.get("barcodes") or ()} & {barcode_key(x) for x in b.get("barcodes") or ()}) - {""}
+        or (a.get("label") and b.get("label") and _label_key(a.get("label")) & _label_key(b.get("label")))))
+
+
 def same_pressing(a, b, sole_digital=False, disc_on_both=False):
     """A MusicBrainz and a Discogs candidate for the same pressing: MusicBrainz links
     to that Discogs release, or the barcode, or the catalogue number and country agree.
@@ -7104,12 +7117,8 @@ def same_pressing(a, b, sole_digital=False, disc_on_both=False):
     # 614223116013)
     # (a year apart, a December release or a date typed off by one: one pressing when its number
     # and its barcode or label agree)
-    if fa and fb and fa | fb <= set(RECORD_KINDS) and _year_of(a) and _year_of(b) and _year_of(a) != _year_of(b):
-        near = abs(_year_of(a) - _year_of(b)) == 1 and catnos_agree(_catnos(a), _catnos(b)) and (
-            ({barcode_key(x) for x in a.get("barcodes") or ()} & {barcode_key(x) for x in b.get("barcodes") or ()}) - {""}
-            or (a.get("label") and b.get("label") and _label_key(a.get("label")) & _label_key(b.get("label"))))
-        if not near:
-            return False
+    if fa and fb and fa | fb <= set(RECORD_KINDS) and not years_agree(a, b):
+        return False
     a, b = dict(a, catnos=_catnos(a)), dict(b, catnos=_catnos(b))
     digital = sole_digital and fa == fb == {"digital"} and _lengths_agree(a, b)
     # one barcode is often printed on several countries' pressings (SPV's US and German
@@ -7587,8 +7596,9 @@ def discogs_beside(mb_best, dg_scored, rank, catalogue=False) -> str:
     copy against it (no conflict, no code against it, no clue against it the pick lacks). (b) Else, the pick proven by a disc
     ID, barcode or matrix (RANK 2 or 3, not CATALOGUE: a code several pressings carry, REL-2): the
     one Discogs candidate your copy's own code proves as strongly (pressing_proven: no other Discogs
-    entry carrying it as strongly) that is the same pressing (same_pressing - MusicBrainz linking
-    other Discogs releases says it is not, unless your disc ID is on both). Never by likeness alone
+    entry carrying it as strongly, whatever its tracks) that is the same pressing (same_pressing -
+    MusicBrainz linking other Discogs releases says it is not, unless your disc ID is on both) of
+    the same year (years_agree: a repress of another year keeping the barcode is not). Never by likeness alone
     (a shared barcode or number in the databases, a download of the same lengths), never a release
     MusicBrainz links among others, never a candidate sharing only a weaker code than the pick's."""
     if not mb_best or not rank or (mb_best.get("cand") or {}).get("source") != "mb":
@@ -7610,8 +7620,14 @@ def discogs_beside(mb_best, dg_scored, rank, catalogue=False) -> str:
             return str(hit[0]["cand"]["id"])
     if catalogue or rank < 2:
         return ""
+    # (every Discogs entry carrying your code as strongly counts against uniqueness, whatever its
+    # tracks or lengths: an original listed without its tracks beside its full repress is two)
+    carriers = {str(s["cand"].get("id")) for s in scored if copy_proves(dict(s, conflict=False)) >= rank}
+    if len(carriers) != 1:
+        return ""
     mb_disc = copy_proves(mb_best) == 3
     proven = [s for s in scored if clean(s) and s.get("tracks_ok") and pressing_proven(s, scored) >= rank
+              and str(s["cand"].get("id")) in carriers and years_agree(mb, s["cand"])
               and same_pressing(mb, s["cand"], disc_on_both=mb_disc and copy_proves(s) == 3)]
     return str(proven[0]["cand"]["id"]) if len(proven) == 1 else ""
 

@@ -342,11 +342,12 @@ class ORN1VariousArtistsDistinctive(te.Base):
     """F6 (c0109): "Various Artists" names no album by itself - with a distinctive title ("Trade: Past,
     Present, Future") and nine in ten of your lengths agreeing, ORN-1 writes the album's original."""
 
-    def plan_of(self, title, n_files, n_release):
+    def plan_of(self, title, n_files, n_release, groups=1):
         import test_v0960_orn1_names_original as orn
         import plan as pl
         d = self.album("Various Artists", title, n=n_files)
-        rels = [orn.release("mb-va", "Various Artists", title, "rg-va", n=n_release)]
+        rels = [orn.release("mb-va" + ("" if k == 0 else str(k)), "Various Artists", title,
+                            "rg-va" + ("" if k == 0 else str(k)), n=n_release) for k in range(groups)]
         eng = self.engine(orn.GroupHttp(mb=rels))
         p = eng.identify(eng.albums_in(d)[0])
         return p, pl.build([p], eng.profile, "job", extra_roots=[self.lib])["albums"][0]
@@ -356,19 +357,26 @@ class ORN1VariousArtistsDistinctive(te.Base):
         self.assertEqual((p.status, p.tier), ("identified", "album_only"), p.why)
         self.assertEqual(a["files"][0]["changes"].get("musicbrainz_releasegroupid"), ["rg-va"])
 
-    def test_ORN1_various_artists_a_stock_title_writes_nothing(self):
-        p, a = self.plan_of("Greatest Hits of the 80s", 10, 11)
+    def test_ORN1_various_artists_a_title_of_two_release_groups_writes_nothing(self):
+        # (wave D, R3: a stock title is told by the evidence - the search finds two Various Artists
+        # release groups of it - never by a list of words, 3.8b)
+        p, a = self.plan_of("Greatest Hits of the 80s", 10, 11, groups=2)
         self.assertNotIn("musicbrainz_releasegroupid", a["files"][0]["changes"], p.why)
+        p, a = self.plan_of("Trade: Past, Present, Future", 10, 11, groups=2)
+        self.assertNotIn("musicbrainz_releasegroupid", a["files"][0]["changes"], p.why)
+
+    def test_ORN1_various_artists_one_release_group_of_the_title_writes_its_original(self):
+        p, a = self.plan_of("Greatest Hits of the 80s", 10, 11)
+        self.assertEqual(a["files"][0]["changes"].get("musicbrainz_releasegroupid"), ["rg-va"], p.why)
 
     def test_ORN1_various_artists_a_distinctive_title_and_too_few_lengths_writes_nothing(self):
         p, a = self.plan_of("Trade: Past, Present, Future", 4, 3)      # (three of four lengths: 0.75)
         self.assertNotIn("musicbrainz_releasegroupid", a["files"][0]["changes"], p.why)
 
-    def test_ORN1_distinctive_titles(self):
-        self.assertTrue(engine._distinctive_title("Trade: Past, Present, Future"))
-        self.assertFalse(engine._distinctive_title("Greatest Hits of the 80s"))
-        self.assertFalse(engine._distinctive_title("Now That's What I Call Music! 42"))
-        self.assertFalse(engine._distinctive_title("Album N"))
+    def test_ORN1_various_artists_five_lengths_write_nothing(self):
+        # (R3: six agreeing lengths at least, however alike five are)
+        p, a = self.plan_of("Trade: Past, Present, Future", 5, 6)
+        self.assertNotIn("musicbrainz_releasegroupid", a["files"][0]["changes"], p.why)
 
 
 class F1Helper(F1Base):

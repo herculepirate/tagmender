@@ -9517,8 +9517,9 @@ class Engine:
                 float(best.get("artist_sim") or 0) < ORN_MIN_SIM or float(best.get("title_sim") or 0) < ORN_MIN_SIM:
             return None
         various = bool(ma._VARIOUS_HEAD.fullmatch(str(album.get("artist") or best.get("artist") or "").strip()))
-        if various and not _distinctive_title(str(album.get("album") or best.get("title") or "")):
-            return None              # (an album artist "Various Artists" names no album: its title alone)
+        if various and len([t for t in album.get("tracks") or () if float(t.get("secs") or 0) > 0]) < \
+                ORN_VARIOUS_MIN_TRACKS:
+            return None              # (F6, R3: a few lengths of a "Various Artists" album prove no album)
         m = re.match(r"durations (\d+)/(\d+) agree", next((e for e in evidence_of(out, best)
                                                            if str(e).startswith("durations ")), ""))
         if m and int(m.group(2)) and int(m.group(1)) * 2 < int(m.group(2)):
@@ -9612,8 +9613,12 @@ class Engine:
             return None
         if agree.get(gid) is None and not any(holds(r, 0) for r in doc.get("releases") or ()) and not of_year(doc):
             return None              # (no lengths to compare, another track count: the year must name it too)
-        if various and (agree.get(gid) or 0) < ORN_VARIOUS_SHARE:
-            return None              # (F6: "Various Artists" and a distinctive title: your lengths must agree too)
+        if various and (len(groups) != 1 or (agree.get(gid) or 0) < ORN_VARIOUS_SHARE or
+                        round((agree.get(gid) or 0) * len(mine_secs)) < ORN_VARIOUS_MIN_TRACKS):
+            # (F6, R3: "Various Artists" names no album by itself - its title does only when the search
+            # finds one Various Artists release group of it (a stock title has many: "Greatest Hits of
+            # the 80s"), never by a list of words; and your lengths agree, nine in ten, six at least)
+            return None
         got = self._group_original_wide(gid, doc, album, n, errors, base.get("source_dir"))
         if not got:
             return None
@@ -13003,24 +13008,7 @@ ORG_MIN_ARTIST = 0.4          # ORG-1: an artist this unlike yours is another's 
 ORN_MIN_SIM = 0.85            # (album artist and album title, each, at least this alike)
 ORN_LOOKUPS = 10              # (the named candidates whose release groups are read, at most)
 ORN_VARIOUS_SHARE = 0.9       # (F6: a "Various Artists" album's lengths agreeing, at least this share)
-# (F6: words a compilation's title is made of that name no album - "Greatest Hits of the 80s", "Best
-# Love Songs Vol. 2": a title of these words, numbers and years only is no distinctive title)
-_GENERIC_ALBUM_WORDS = frozenset(
-    "the a an of and & in to for from with at by on our your my best greatest great hits hit top classic classics "
-    "collection collected essential essentials ultimate gold golden greatest favourite favorite favourites "
-    "favorites love songs song music album albums anthology volume vol pt part disc cd edition deluxe "
-    "remastered remaster original originals christmas xmas party dance club summer winter rock pop jazz "
-    "soul blues country number ones no now that thats what call live sessions "
-    "collection: various artists va compilation mix mixed selection years decade decades century"
-    .split())
-
-
-def _distinctive_title(title) -> bool:
-    """F6: TITLE names one album - some word of it is not a compilation's stock word, a number or a
-    year (_GENERIC_ALBUM_WORDS): "Trade: Past, Present, Future" is, "Greatest Hits 1985" is not."""
-    words = re.findall(r"[^\W_]+", _title_fold(title))
-    return any(w not in _GENERIC_ALBUM_WORDS and not w.isdigit() and not re.fullmatch(r"\d+(?:s|th|st|nd|rd)", w)
-               and (len(w) >= 3 or not w.isascii()) for w in words)
+ORN_VARIOUS_MIN_TRACKS = 6    # (F6, R3: a "Various Artists" album's agreeing lengths, at least this many)
 ORN_GATES = re.compile(r"track count differs$|only \d+% of durations agree$|confidence [\d.]+ < [\d.]+$|"
                        r"\d+ files share their track numbers on one disc\b|"
                        r"runner-up \S+ within [\d.]+ points \(likely another pressing\)$|"

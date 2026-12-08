@@ -5048,9 +5048,14 @@ class Engine:
                 if info.get("alts") else [
                 f"nothing of your copy proves the pressing (its disc ID, barcode or catalogue number): written as "
                 f"the only release its discs' lengths fit, MusicBrainz release {info['gid']}, not proven"])
-            prop.guessed_pick = True
-            floor = planmod._threshold(self.profile, "organize_min_confidence")
-            prop.confidence = min(float(prop.confidence or 0), max(0.0, float(floor) - 0.1))
+            if info.get("alts"):
+                prop.guessed_pick = True
+                floor = planmod._threshold(self.profile, "organize_min_confidence")
+                prop.confidence = min(float(prop.confidence or 0), max(0.0, float(floor) - 0.1))
+            else:
+                # (one release alone: the album is sure - filed as any tagged album is (3.6, 3.6b); only
+                # its pressing is no proven one: inferred, never "proven" - merge review, 2026-12-08)
+                prop.pressing_tier = "inferred"
         if extras:
             _ride_extras(prop, extras)
         names = f"{len(mapping)} discs in {len(parts)} folders"

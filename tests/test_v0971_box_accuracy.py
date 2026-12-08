@@ -417,7 +417,9 @@ class SET2CSecondReview(SET2PickAmongPressings):
         self.assertEqual([(p.status, p.release_id) for p in props], [("identified", gid)],
                          [(p.source_dir, p.status, p.release_id, p.reason) for p in props])
         self.assertEqual(pl.pressing_tier_of(props[0]), "inferred", props[0].notes)
-        self.assertTrue(props[0].guessed_pick)
+        # (the album is sure: filed as any tagged album is - 3.6, 3.6b; only the pressing is unproven -
+        # merge review 2026-12-08, tests/test_v0943_partial_box.py)
+        self.assertFalse(props[0].guessed_pick)
 
     def test_SET2_one_holder_carrying_the_disc_ids_is_proven(self):
         import plan as pl

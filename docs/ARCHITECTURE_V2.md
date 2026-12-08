@@ -803,3 +803,8 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    identifications 9, contained 6, wrong joins 0, wrong moves 69, idempotent 99.0 %; mix 93.0 %, 11, 3,
    0, 0, 99.5 % - no case's outcome changed against 3f38f4a. Tagged in place, not filed: boxes 601 ->
    795, mix 793 -> 840 units - the sets one release alone holds by lengths, now inferred, not proven.
+   Corrected after the merge's full run (2026-12-08; mine, open to the owner): the one-holder pick was
+   also capped below the filing floor as a guess, so a partial box of one release was never filed
+   (tests/test_v0943_partial_box.py). Its album is sure; only its pressing is not: it is now written
+   with the pressing tier "inferred" (TAGMENDER_PRESSING, never "proven") and filed as any tagged album
+   is (3.6, 3.6b). Several pressings alike stay a guess, as before.

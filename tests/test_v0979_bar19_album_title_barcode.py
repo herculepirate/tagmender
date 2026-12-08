@@ -337,9 +337,12 @@ class BAR19_LiveShape(BAR19_Base):
         self.assertNotIn("catalogue", ch.get("tagmender_pressing") or [], ch)
 
 
-def scored(i, src="mb", clue=None, code="", box=None):
-    return {"cand": {"source": src, "id": i, "box_disc": box}, "clues": {clue: "x"} if clue else {}, "code": code,
-            "tracks_ok": True, "conflict": False, "confidence": 100.0}
+def scored(i, src="mb", clue=None, code="", box=None, carriers=3, **kw):
+    """A scored entry; CARRIERS: how many MusicBrainz releases carry your exact disc ID (distinct
+    pressings, album["exact_toc_releases"])."""
+    return dict({"cand": {"source": src, "id": i, "box_disc": box}, "clues": {clue: "x"} if clue else {},
+                 "code": code, "tracks_ok": True, "conflict": False, "confidence": 100.0, "toc_carriers": carriers},
+                **kw)
 
 
 class REL2_BarcodeOnOneOverSharedDiscId(unittest.TestCase):
@@ -349,20 +352,102 @@ class REL2_BarcodeOnOneOverSharedDiscId(unittest.TestCase):
     proves none of them, so it is no rival to a code on one release."""
 
     def test_REL2_a_barcode_on_one_release_is_proof_over_a_disc_id_on_several(self):
-        box = scored("box", code="barcode", box=6)
+        box = scored("box", code="barcode", box=6, discid_less=True)     # (its disc 6 lists no disc ID)
         pool = [scored(f"cd{i}", clue="disc TOC") for i in range(3)] + [scored("other")] + [box]
         self.assertEqual(mc.copy_proves(box), 2)
         self.assertEqual(mc.pressing_proven(box, pool), 2)
         self.assertEqual(mc.pressing_proven(pool[0], pool), 0, "the disc ID on three proves none")
 
     def test_REL2_a_disc_id_on_one_other_release_still_contradicts_it(self):
-        box = scored("box", code="barcode", box=6)
-        self.assertEqual(mc.pressing_proven(box, [scored("cd0", clue="disc TOC"), box]), 0)
+        box = scored("box", code="barcode", box=6, discid_less=True, carriers=1)
+        self.assertEqual(mc.pressing_proven(box, [scored("cd0", clue="disc TOC", carriers=1), box]), 0)
 
     def test_REL2_a_barcode_on_two_releases_proves_neither(self):
         a, b = scored("box", code="barcode"), scored("box2", code="barcode")
         pool = [scored("cd0", clue="disc TOC"), scored("cd1", clue="disc TOC"), a, b]
         self.assertEqual(mc.pressing_proven(a, pool), 0)
+
+
+class REL2_ReviewOfTheSoleCodeRule(unittest.TestCase):
+    """Review 2026-12-08 of 4be15e9: the rule is narrow - your barcode (or catalogue number) on that
+    pressing alone among distinct pressings, no rival carrying it, your disc ID unknown on it (a
+    Discogs entry, or a MusicBrainz release listing no disc ID there), and the disc ID on several
+    distinct pressings."""
+
+    def test_REL2_a_barcode_the_disc_id_carriers_carry_too_proves_none(self):
+        x = scored("X", code="barcode", discid_less=True)
+        a, b = scored("A", code="barcode", clue="disc TOC"), scored("B", code="barcode", clue="disc TOC")
+        self.assertEqual(mc.pressing_proven(x, [x, a, b]), 0)
+        z = scored("Z", code="catalogue number", discid_less=True)
+        y1, y2 = scored("Y1", code="barcode"), scored("Y2", code="barcode")
+        self.assertEqual(mc.pressing_proven(z, [z, y1, y2]), 0, "a number on three releases proves none")
+
+    def test_REL2_several_is_distinct_pressings_not_scored_entries(self):
+        # (one MusicBrainz release with your disc ID, linking two Discogs entries: one pressing)
+        dx = scored("DX", src="discogs", code="barcode", carriers=1)
+        d1 = scored("D1", src="discogs", clue="disc TOC", carriers=1)
+        d2 = scored("D2", src="discogs", clue="disc TOC", carriers=1)
+        self.assertEqual(mc.pressing_proven(dx, [dx, d1, d2]), 0)
+        x = scored("X", code="barcode", discid_less=True, carriers=1)
+        a = scored("A", clue="disc TOC", carriers=1)
+        self.assertEqual(mc.pressing_proven(x, [x, a, dict(a)]), 0, "a duplicate entry is one pressing")
+
+    def test_REL2_a_musicbrainz_release_listing_other_disc_ids_is_contradicted(self):
+        x = scored("X", code="barcode")                       # (not known to list no disc ID)
+        pool = [x, scored("A", clue="disc TOC"), scored("B", clue="disc TOC")]
+        self.assertEqual(mc.pressing_proven(x, pool), 0)
+        x2 = dict(x, discid_less=True)
+        self.assertEqual(mc.pressing_proven(x2, [x2] + pool[1:]), 2)
+        dx = scored("DX", src="discogs", code="barcode")      # (Discogs lists no disc IDs: unknown)
+        self.assertEqual(mc.pressing_proven(dx, [dx, scored("D1", src="discogs", clue="disc TOC"),
+                                                 scored("D2", src="discogs", clue="disc TOC")]), 2)
+
+
+class REL2_ClassifyPromotion(unittest.TestCase):
+    """Review 2026-12-08: the promotion keeps _weigh's neutralised disc IDs and leaves no stale guess."""
+
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "tests"))
+        import test_match as tm
+        self.tm = tm
+
+    def test_REL2_a_borrowed_discogs_disc_id_still_picks_nothing(self):
+        tm = self.tm
+        a = tm.album(toc_discogs={"br"}, exact_toc_releases={"mbbr"})
+        for order in (("br", "nb"), ("nb", "br")):
+            cs = {"br": tm.cand(id="br", source="discogs", country="Brazil", label="Shinigami"),
+                  "nb": tm.cand(id="nb", source="discogs", country="Germany", label="Nuclear Blast")}
+            r = mc.classify([mc.score_candidate(a, cs[k], tm.CFG_PREF) for k in order], tm.CFG_PREF)
+            self.assertNotEqual(r["best"]["cand"]["id"], "br", r["why"])
+
+    def test_REL2_a_disc_id_a_discid_less_pressing_ties_with_picks_nothing(self):
+        tm = self.tm
+        a = tm.album(toc_releases={"br"}, exact_toc_releases={"br"}, discid_less={"nb"})
+        r = mc.classify([mc.score_candidate(a, tm.cand(id="br", country="BR"), tm.CFG_PREF),
+                         mc.score_candidate(a, tm.cand(id="nb", country="DE"), tm.CFG_PREF)], tm.CFG_PREF)
+        self.assertEqual(r["best"]["cand"]["id"], "nb", r["why"])
+
+    def test_REL2_a_promoted_pressing_carries_no_country_order_guess(self):
+        tm = self.tm
+        cfg = dict(tm.CFG_PREF, preferred_countries=["DE", "BR"])
+        a = tm.album(toc_releases={"br"}, exact_toc_releases={"br"})
+        br = mc.score_candidate(a, tm.cand(id="br", country="BR"), cfg)
+        br["clues_against"] = ["scans say made in Germany"]
+        nb = mc.score_candidate(a, tm.cand(id="nb", country="DE"), cfg)
+        r = mc.classify([nb, br], cfg)
+        best = r["best"]
+        self.assertFalse(best["cand"]["id"] == "br" and best.get("guessed_pick"), (best["cand"]["id"], best["notes"]))
+        # your barcode on one Discogs entry, your disc ID on two others: promoted, and never a guess
+        b = tm.album(barcodes={BOX_EAN}, folder_barcodes=[BOX_EAN], toc_discogs={"d1", "d2"},
+                     exact_toc_releases={"m1", "m2"})
+        d1 = mc.score_candidate(b, tm.cand(id="d1", source="discogs", country="DE"), cfg)
+        d2 = mc.score_candidate(b, tm.cand(id="d2", source="discogs", country="BR"), cfg)
+        bx = mc.score_candidate(b, tm.cand(id="bx", source="discogs", country="UK", year=2014,
+                                           barcodes={BOX_EAN}), cfg)
+        r = mc.classify([d1, d2, bx], cfg)
+        self.assertEqual(r["best"]["cand"]["id"], "bx", r["best"]["notes"])
+        self.assertFalse(r["best"].get("guessed_pick"), r["best"]["notes"])
+        self.assertFalse([n for n in r["best"]["notes"] if "country order" in str(n)], r["best"]["notes"])
 
 
 if __name__ == "__main__":

@@ -871,3 +871,12 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    1216703 in both variants. Also: tools/real_test.py judged a soundboard pick's folder by the pick's
    kind, so "no release" counted right for an album whose files name one; each album is now judged as
    the kind it is.
+   *Narrowed (mine, 2026-12-08, open to the owner), after review:* the first form let any stronger
+   code several scored entries carry stop counting, so a barcode on three releases proved one, two
+   Discogs entries of one MusicBrainz release counted as "several", a MusicBrainz release listing other
+   disc IDs was proven over your disc ID, and borrowed or neutralised disc IDs (_weigh: Discogs's, TOC-3's
+   discid_less) picked pressings again. Now (`mc.sole_code`) your barcode or catalogue number proves X
+   over your disc ID only when no other pressing carries it or any code of yours as strong (the disc ID
+   set aside), your disc ID is unknown on X (a Discogs entry, or a MusicBrainz release known to list
+   none there), and it is on two or more distinct MusicBrainz releases. Only such a pressing is promoted
+   in the tie (never by a disc ID), as proven: the country order's guess and its note are dropped.

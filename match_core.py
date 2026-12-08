@@ -5558,6 +5558,8 @@ def score_candidate(album, cand, cfg, ocr_text=""):
         # (TOC-3: a MusicBrainz release with no disc ID attached to any medium: your disc ID's
         # absence from it is unknown, not different - match_albums.discid_less_tie)
         "discid_less": str(cand.get("id")) in (album.get("discid_less") or ()),
+        # (REL-2's sole_code: the distinct MusicBrainz releases your exact disc ID is attached to)
+        "toc_carriers": len(album.get("exact_toc_releases") or ()),
         "folder_catno_agrees": bool(inside) or catnos_agree(album.get("catnos_from_folder"), cand.get("catnos")),
         "folder_catno_absent": bool(album.get("catnos_from_folder") and cand.get("catnos") and not inside
                                     and not catnos_agree(set(album.get("catnos_from_folder") or ())
@@ -6709,19 +6711,21 @@ def classify(scored, cfg):
             best, scan_pick, audio_split = fits_audio[0], None, [s for s in barcoded if s is not fits_audio[0]]
         if audio_split or barcode_split:
             ranked = [best] + [s for s in ranked if s is not best]
-    # REL-2 (owner, ARCHITECTURE_V2 1b item 4a): the one pressing of the tie your copy's barcode,
-    # disc ID or matrix proves (on it alone - a code several pressings carry proves none of them:
-    # pressing_proven) leads it, whatever the year or country put ahead (Radiohead - I Might Be
-    # Wrong: your title's barcode on the 2007 box, your disc ID on three standalone CDs of 2001)
+    # REL-2 (owner, ARCHITECTURE_V2 1b item 4a; decision 47): the one pressing of the tie your copy's
+    # barcode or catalogue number is on alone, your disc ID unknown on it and on several other
+    # pressings (sole_code), leads it whatever the year or country put ahead (Radiohead - I Might Be
+    # Wrong: your title's barcode on the 2007 box, your disc ID on three standalone CDs of 2001).
+    # It is proven, never a tie-break's guess: the country order's pick is dropped with it
     if not kept_choice and not pressing_proven(best, scored):
-        sole = [s for s in tied if s is not best and s.get("tracks_ok") and not s.get("conflict")
-                and pressing_proven(s, scored) >= 2]
+        sole = [s for s in tied if s is not best and s.get("tracks_ok") and sole_code(s, scored)
+                and pressing_proven(s, scored)]
         if len(sole) == 1:
-            best = sole[0]
+            best, scan_pick = sole[0], None
             ranked = [best] + [s for s in ranked if s is not best]
-            best["notes"] = list(best.get("notes") or []) + [
-                f"your copy's {'disc ID' if copy_proves(best) == 3 else 'barcode'} is on this pressing alone: "
-                "it leads the pressings that fit as well (REL-2)"]
+            best["guessed_pick"] = False
+            best["notes"] = [n for n in best.get("notes") or [] if not str(n).startswith("pressing chosen by")] + [
+                f"your copy's {'barcode' if barcode_proves(best) else 'catalogue number'} is on this pressing "
+                "alone, your disc ID on several others: it leads the pressings that fit as well (REL-2)"]
     # TIE-5: no runner-up your copy rules out holds the pick back - a bootleg TIE-4 set aside
     # (Egberto Gismonti - Orfeo Novo: a Brazilian CD-R), a vinyl or download release against a
     # CD rip (whole CD sectors, a rip log: the 1971 LP) - unless the pick is ruled out as well
@@ -8878,6 +8882,38 @@ def only_unopposed(tied: list):
     return None
 
 
+def sole_code(x, pool) -> bool:
+    """REL-2 (owner, ARCHITECTURE_V2 1b item 4a; decision 47, narrowed after review 2026-12-08): X is
+    proven by your barcode (or catalogue number) though your disc ID - a stronger code - is on other
+    pressings, when (1) that code is your copy's own and on X, and no other pressing scored carries it
+    or any code of yours as strong once the disc ID is set aside (a barcode on three releases proves
+    none, whatever else they carry); (2) your disc ID is unknown on X, never different: X a Discogs
+    entry (Discogs lists no disc IDs), or a MusicBrainz release known to list none there
+    ("discid_less"); (3) your disc ID is on several distinct pressings ("toc_carriers": the
+    MusicBrainz releases carrying it - Discogs entries linked to one of them are that one pressing),
+    so it proves none of them. Nothing of your copy against X (Radiohead - I Might Be Wrong: your
+    title's barcode on the 2007 box alone, your disc ID on three standalone CDs)."""
+    if not x or x.get("conflict") or x.get("code_against") or x.get("clues_against"):
+        return False
+    clues = x.get("clues") or {}
+    if "disc TOC" in clues or not (barcode_proves(x) or _own_catno_on(x)):
+        return False
+    if (x.get("cand") or {}).get("source") != "discogs" and not x.get("discid_less"):
+        return False
+    if int(x.get("toc_carriers") or 0) < 2:
+        return False
+    rank = copy_proves(x)
+    key = (str((x.get("cand") or {}).get("source")), str((x.get("cand") or {}).get("id")))
+    for y in pool or ():
+        if y is x or (str((y.get("cand") or {}).get("source")), str((y.get("cand") or {}).get("id"))) == key \
+                or not y.get("tracks_ok"):
+            continue
+        bare = dict(y, clues={k: v for k, v in (y.get("clues") or {}).items() if k != "disc TOC"})
+        if copy_proves(bare) >= rank:
+            return False
+    return True
+
+
 def pressing_proven(best, scored=(), twin=None) -> int:
     """PRF-1: the rank (copy_proves) by which your copy proves BEST as your pressing, 0 when it does
     not: nothing of your copy on it, or another candidate of its
@@ -8895,14 +8931,8 @@ def pressing_proven(best, scored=(), twin=None) -> int:
         rivals = [y for y in pool or () if y is not x
                   and (str((y.get("cand") or {}).get("source")), str((y.get("cand") or {}).get("id"))) != key
                   and y.get("tracks_ok") and copy_proves(y) >= rank]
-        # REL-2 (owner, ARCHITECTURE_V2 1b item 4a): a stronger code several pressings carry proves
-        # none of them, so it is no rival to a code on one release (Radiohead - I Might Be Wrong:
-        # your disc ID on three standalone CDs, your barcode on the 2007 box alone). A stronger code
-        # on one other release still contradicts it.
-        stronger = {}
-        for y in rivals:
-            stronger.setdefault(copy_proves(y), []).append(y)
-        rivals = [y for y in rivals if copy_proves(y) == rank or len(stronger[copy_proves(y)]) < 2]
+        if rivals and sole_code(x, pool):
+            rivals = []                  # (REL-2: your code on it alone, your disc ID on several others)
         if rivals and only_unopposed([x] + rivals) is not x:
             # (PRF-3: your copy's own evidence - its country - leaving x the only one is proof)
             return 0

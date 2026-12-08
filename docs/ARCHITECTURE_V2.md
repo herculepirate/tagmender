@@ -670,3 +670,12 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    (never skips), and is fsynced and marked complete. Rebuilt in 14 minutes (19,658,112 releases,
    19.7 GB, layout 2); release look-ups agree on 1,775 of 1,811 recorded (the rest data changed
    since). Installed beside the release index; removing the file turns it off.
+36. **Your files' own release kept over a shared disc ID (TAG-6, BOX-5; mine, 2026-12-08, open to the
+   owner):** the owner's real test (Radiohead - I Might Be Wrong, disc 6 of the 2007 box the files name,
+   Discogs 2412294) wrote a standalone pressing "by disc ID ... on 5 pressings" and replaced the files'
+   own ID. A disc ID (or barcode, catalogue number) several pressings carry is the catalogue tier of
+   1b item 4a, proof of none; so when the files' own release ID (any tagger's) names exactly one other
+   release of the album whose disc is the files - every track title for title, any listed length
+   agreeing, nothing of the copy against it, not unofficial - it is kept at that same catalogue tier,
+   the code's carriers in the notes. BOX-5 lets a release the files name be compared as the disc
+   their disc number names when it lists no lengths. A code on one pressing alone still proves it.

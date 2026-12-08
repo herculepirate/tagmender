@@ -8011,7 +8011,9 @@ class Engine:
             p.pressing_tier = "catalogue"
             p.pressing_notes = catalogue_note(by_code)
             words = (f"release by {by_code.get('code')}: on {1 + len(by_code.get('others') or ())} "
-                     "pressings, this one written (REL-2)")
+                     "pressings, this one written (REL-2)") if not by_code.get("kept") else \
+                (f"release by {by_code.get('code')}: your files' own release kept, written in full and "
+                 "marked catalogue (TAG-6)")
             p.why = list(p.why) + [words]
             p.notes = list(getattr(p, "notes", None) or []) + [words]
             return p

@@ -4278,6 +4278,22 @@ def _box_disc(album, cand):
                     and max(abs(a["secs"] - t["secs"]) for a, t in zip(files, tr)) <= 0.1):
                 return dict(cand, tracks=[dict(t, disc=1) for t in tr], title=album["title"], disc_count=1,
                             box_disc=d, box_title=cand.get("title") or "", box_proof="disc ID")
+    # BOX-5: the release your files' own release ID names (any tagger's: a lead, scored like any
+    # candidate - TAG-2), listing no lengths for the disc (Radiohead - the 2007 box set on a memory
+    # stick, Discogs 2412294, its "I Might Be Wrong" ripped from disc 6): the disc your files' disc
+    # number names has their track count and every title in order, any length it lists within 3 s
+    # (a disc listing every length was for the routes above). Only seen as that disc; whether it
+    # is written is decided as for any candidate
+    if tagged_release(album, cand) and len(files) >= 2 and all(a.get("title") for a in files):
+        named = {a.get("disc_tag") for a in files}
+        d = next(iter(named)) if len(named) == 1 else 0
+        tr = discs.get(d) or []
+        if d and len(tr) == len(files) and not all(t.get("secs") for t in tr) \
+                and all(title_sim(a["title"], t.get("title") or "") >= 0.85 for a, t in zip(files, tr)) \
+                and all(abs(a["secs"] - t["secs"]) <= 3 for a, t in zip(files, tr) if a.get("secs") and t.get("secs")):
+            return dict(cand, tracks=[dict(t, disc=1) for t in tr],
+                        title=(cand.get("disc_titles") or {}).get(d) or album["title"], disc_count=1,
+                        box_disc=d, box_title=cand.get("title") or "", box_proof="your files' release ID and titles")
     # BOX-3: a release that lists no lengths for the disc (Elvis Presley - The Wonderful World
     # of Christmas, FTD 2CD, "CD 1" ripped alone): your copy's own barcode is the release's, and
     # one disc alone - its track count and every title, in order - is your files; any length
@@ -8837,6 +8853,11 @@ def unproven_album_only(final, scored_all, cfg, source=""):
     # is true of your copy whichever it is: written (the plugin's shared_pressing_keys)
     carriers = [s for s in same if copy_proves(s)]
     code_tie = len(carriers) >= 2 and any(s is best for s in carriers)
+    over = (best.get("over_code") or {}).get("rank")
+    if over:
+        # TAG-6: your files' own release kept over the code's carriers, which tie with it
+        carriers = [best] + [s for s in carriers if s is not best and copy_proves(s) >= over]
+        code_tie = len(carriers) >= 2
     if code_tie:
         same = carriers
     return {"source": source, "no_lengths": False, "other_kind": other_kind, "media": "", "unproven": True,

@@ -1,0 +1,83 @@
+"""DGL-LOC review fixes (decision 33): a barcode's leading zeros (Discogs ignores them), the album's
+notes when Discogs answered locally on the search worker's thread, fields only a live answer
+carries never a reason to write, the release's page address only live, and a dump's build that
+never skips a release silently and leaves a complete file or none.
+
+    ./run_tests.sh tests/test_v0977_dgloc_review.py
+"""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
+
+import discogs_local as dl  # noqa: E402
+from test_v0974_dgloc_data import API, write_dump, _quiet  # noqa: E402
+
+SEARCH = API + "database/search?type=release&per_page=%d&barcode=%s"
+
+# One album pressed twice: its barcode typed as a 13-digit EAN on one, a 12-digit UPC on the
+# other (Discogs lists both for either form), and a third release with other digits.
+ZEROS_XML = """<releases>
+<release id="1" status="Accepted"><title>A</title><identifiers><identifier type="Barcode" value="0 075678 15302 0"/></identifiers><tracklist/></release>
+<release id="2" status="Accepted"><title>A</title><identifiers><identifier type="Barcode" value="075678153020"/></identifiers><tracklist/></release>
+<release id="3" status="Accepted"><title>B</title><identifiers><identifier type="Barcode" value="756781530201"/></identifiers><tracklist/></release>
+</releases>
+"""
+
+
+class _Data(unittest.TestCase):
+    XML = ZEROS_XML
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="dgloc-review-"))
+        cls.env = os.environ.pop("TAGMENDER_NO_DISCOGS_LOCAL", None)
+        cls.data = cls.tmp / "discogs_data.sqlite"
+        dl.build(write_dump(cls.tmp / "dump", cls.XML), cls.data, progress=_quiet, workers=1)
+        dl.DATA_PATH = cls.data
+        dl._TL.__dict__.pop("state", None)
+        dl._SETTING.update(at=float("inf"), on=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        dl.DATA_PATH = None
+        dl._TL.__dict__.pop("state", None)
+        dl._SETTING.update(at=0.0, on=True)
+        if cls.env is not None:
+            os.environ["TAGMENDER_NO_DISCOGS_LOCAL"] = cls.env
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def ids(self, url):
+        text = dl.answer(url)
+        return None if text is None else [r["id"] for r in json.loads(text)["results"]]
+
+
+class DglocLeadingZerosTest(_Data):
+    def test_dgloc_barcode_leading_zeros_both_forms_list_both(self):
+        # (L1: Discogs ignores leading zeros - the 12-digit UPC and the 13-digit EAN list the same
+        # releases; the exact digits alone would answer a strict subset that looks complete)
+        for q in ("0075678153020", "075678153020", "75678153020", "0%20075678%2015302%200"):
+            with self.subTest(q=q):
+                self.assertEqual(self.ids(SEARCH % (15, q)), [1, 2])
+                got = json.loads(dl.answer(SEARCH % (15, q)))["pagination"]
+                self.assertEqual(got["items"], 2)
+        # (other digits stay another barcode)
+        self.assertEqual(self.ids(SEARCH % (15, "756781530201")), [3])
+
+    def test_dgloc_barcode_leading_zeros_completeness_on_the_union(self):
+        # (one page of 1 cannot hold both: not answered, whichever form was typed)
+        for q in ("0075678153020", "075678153020"):
+            with self.subTest(q=q):
+                self.assertIsNone(dl.answer(SEARCH % (1, q)))
+        self.assertIsNone(dl.answer(SEARCH % (15, "0000")))            # (all zeros: no digits left)
+
+
+if __name__ == "__main__":
+    unittest.main()

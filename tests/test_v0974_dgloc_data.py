@@ -175,9 +175,11 @@ class DglocSearchTest(DglocCase):
             "master_id": 500, "master_url": API + "masters/500", "uri": "/release/101-Ann-Bo-Ce-Songs-One",
             "catno": "LAB-001", "title": "Ann & Bo = Ce* - Songs <One>", "resource_url": API + "releases/101",
             "format_quantity": 3, "formats": RELEASE_101["formats"], "year": "1999"}])
-        # (the same digits spaced; another length of them is another barcode: Discogs' own search)
+        # (the same digits spaced; a leading zero more or less is the same barcode - Discogs ignores
+        # them (DGL-LOC review L1); other digits are another barcode)
         self.assertEqual([r["id"] for r in self.get(SEARCH + "barcode=0%2012345%2067890%205")["results"]], [101])
-        self.assertIsNone(dl.answer(SEARCH + "barcode=0012345678905"))
+        self.assertEqual([r["id"] for r in self.get(SEARCH + "barcode=0012345678905")["results"]], [101])
+        self.assertIsNone(dl.answer(SEARCH + "barcode=0123456789050"))
         # (a matrix or "Other" identifier is no barcode)
         self.assertIsNone(dl.answer(SEARCH + "barcode=999"))
 

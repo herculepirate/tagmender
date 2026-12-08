@@ -15,7 +15,8 @@ shape, for the fields the engine reads - or None, and then the network is asked:
   which the dump does not give), and only when Discogs is busy or down (:func:`busy_only`)
 * ``database/search?type=release&per_page=N&barcode=X`` - that parameter alone (no artist,
   label or title: those are Discogs' free-text search) - only when the dump has between 1 and
-  N releases carrying that barcode (its digits, exactly); a catalogue number search only with
+  N releases carrying that barcode (its digits; leading zeros ignored, as Discogs does:
+  :func:`barcode_keys`); a catalogue number search only with
   SEARCH_CATNO (off: Discogs matches a number's words anywhere)
 
 Anything else - masters/<id> (the dump's masters have no tracklist), artists, a free-text
@@ -93,6 +94,19 @@ def default_data_path() -> Path:
 def barcode_key(value) -> str:
     """A barcode as the index keeps it: its digits ("0 094637 50 59 22" -> "0094637505922")."""
     return re.sub(r"\D", "", str(value or ""))
+
+
+#: Leading zeros a barcode search also matches: Discogs ignores them ("075678153020", a 12-digit
+#: UPC, and "0075678153020", the 13-digit EAN, list the same releases - 75 of 75 recorded pairs).
+BARCODE_ZEROS = 3
+
+
+def barcode_keys(value) -> list[str]:
+    """The index keys a barcode search matches: its digits without leading zeros, then with one
+    to BARCODE_ZEROS of them ("075678153020" -> "75678153020", "075678153020", ...); [] for no
+    digit but zeros."""
+    core = barcode_key(value).lstrip("0")
+    return ["0" * z + core for z in range(BARCODE_ZEROS + 1)] if core else []
 
 
 def catno_key(value) -> str:
@@ -615,15 +629,16 @@ def _search(conn, params):
     if name == "barcode":
         if not re.fullmatch(r"[\d\s-]+", value or ""):
             return None
-        kind, key = K_BARCODE, barcode_key(value)
+        kind, keys = K_BARCODE, barcode_keys(value)
     elif name == "catno" and SEARCH_CATNO:
-        kind, key = K_CATNO, catno_key(value)
+        kind, keys = K_CATNO, [catno_key(value)]
     else:
         return None
-    if not key:
+    if not keys or not all(keys):
         return None
-    ids = [r for (r,) in conn.execute("SELECT DISTINCT release FROM code WHERE kind=? AND key=? "
-                                      "ORDER BY release LIMIT ?", (kind, key, per_page + 1))]
+    ids = [r for (r,) in conn.execute(
+        "SELECT DISTINCT release FROM code WHERE kind=? AND key IN (%s) ORDER BY release LIMIT ?"
+        % ",".join("?" * len(keys)), (kind, *keys, per_page + 1))]
     if not ids or len(ids) > per_page:
         return None
     recs = [rec for rec in (_record(conn, r) for r in ids) if rec]

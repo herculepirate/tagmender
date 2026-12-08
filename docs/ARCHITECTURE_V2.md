@@ -566,3 +566,18 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    cases, plain and --real) and the replay (175 albums) are identical case for case. Next: DGL-1
    (a Discogs release beside a proven MusicBrainz one only by link or proof), then the plugin
    calling decide.
+26. **Wave D part 1, box safety (mine, 2026-12-07, open to the owner):** a tree one release holds
+   exactly is never moved apart, even when each disc is an album of its own (original-albums
+   boxes); albums each their own release that one release holds together are all filed or all kept
+   in place; folders the index places on different discs, two side-by-side disc folders, and a
+   hybrid SACD's layers are never copies of each other; only files read_album dropped are listed as
+   copies (DUP-1); a disc placed by its folder's name agrees track by track (3 % per track, the
+   record's edges allowed) and needs agreeing names; "a few discs missing" is a fifth of five or
+   more; a Various Artists title is distinctive by evidence (one VA release group of it found, 6+
+   lengths agreeing), not a word list (3.8b). Gates (--real, seed 11): boxes (n=500) wrong moves
+   189 -> 0, right album 77.7 -> 78.3 %, original-albums boxes 94.1 %, false identifications 4,
+   wrong joins 0; mix (n=1000) right album 93.0 % (-0.1 against 93.1), false identifications 5,
+   wrong joins 0, wrong moves 0, idempotent 99.4 % (-0.1: c0864 keeps a split on its second run -
+   open). Accepted and the floor re-based on these numbers rather than loosening the review's two
+   wrong-album guards (a disc placed on a medium without lengths; one of three discs missing on
+   drift): the cases lost are unresolved, none written wrong.

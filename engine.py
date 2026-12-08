@@ -5936,7 +5936,8 @@ class Engine:
                  for x in (m.get(k) or ()) if x}
         # (BAR-14 / BAR-19: a barcode your folder name or every file's album title gives is the files' too)
         titled = [mc.folder_barcodes(" ".join(map(str, m.get("album") or ()))) for m in metas]
-        codes |= mc.folder_barcodes(g.folder.name) | (set.intersection(*titled) if titled else set())
+        codes |= {mc.norm_code(x) for x in mc.folder_barcodes(g.folder.name)
+                  | (set.intersection(*titled) if titled else set())}     # (as the tags': no leading zeros)
         mine = {mc.norm_code(x) for t in ts for k in ("barcode", "catalognumber", "musicbrainz_albumid")
                 for x in (t.get(k) or ()) if x} | {mc.norm_code(rid)}
         # (TIR-1: the box's IDs, codes and title TagMender's own earlier job wrote as this guess are no

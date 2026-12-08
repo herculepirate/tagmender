@@ -23,7 +23,10 @@ from test_v0877_dsc12a_disc_not_box import LENS, flac, log_text, mb_toc, release
 
 BOX_EAN = "5099951722920"          # (valid check digit)
 BAD_EAN = "5099951722921"          # (the same digits, the check digit wrong)
+ZERO_EAN = "0602475465928"         # (a Universal EAN-13: its leading zero ...)
+ZERO_UPC = "602475465928"          # (... and the same code as a 12-digit UPC-A)
 assert mc.valid_barcode(BOX_EAN) and not mc.valid_barcode(BAD_EAN)
+assert mc.valid_barcode(ZERO_EAN) and mc.valid_barcode(ZERO_UPC)
 
 
 def dg_box(rid=9001, barcode=BOX_EAN, disc2=None):
@@ -129,6 +132,42 @@ class BAR19_AlbumTitleBarcode(BAR19_Base):
         a, _http = self.plan(d, [dg_box()])
         self.assertEqual(str(a["identification"]["release_id"]), "9001", a.get("notes"))
         self.assertNotIn("catalogue", a["files"][0]["changes"].get("tagmender_pressing") or [])
+
+    def proven_box(self, a, code):
+        self.assertEqual(str(a["identification"]["release_id"]), "9001", a.get("notes"))
+        ch = a["files"][0]["changes"]
+        self.assertNotIn("catalogue", ch.get("tagmender_pressing") or [], ch)
+        self.assertEqual(ch.get("tagmender"), ["Resolved"], ch)
+        self.assertFalse(planmod.held(a))
+
+    def test_BAR19_a_zero_leading_ean_in_the_album_title_proves_the_box(self):
+        # (review 2026-12-08: DSC-12a compared it raw against codes without their leading zeros)
+        d = self.folder(f"Alpha [Box Set #{ZERO_EAN}]")
+        a, _http = self.plan(d, [dg_box(barcode=ZERO_EAN)])
+        self.proven_box(a, ZERO_EAN)
+        import executor
+        executor.Executor(self.engine(Http(mb=carriers(), dg=[dg_box(barcode=ZERO_EAN)])).plan(d)).run()
+        again = self.engine(Http(mb=carriers(), dg=[dg_box(barcode=ZERO_EAN)])).plan(d)["albums"][0]
+        self.assertEqual(str(again["identification"]["release_id"]), "9001", again.get("notes"))
+        self.assertEqual([fe["changes"] for fe in again["files"]], [{}] * len(again["files"]))
+
+    def test_BAR19_a_upc_in_the_title_finds_the_box_listing_its_ean_and_the_reverse(self):
+        for mine, listed in ((ZERO_UPC, ZERO_EAN), (ZERO_EAN, ZERO_UPC)):
+            with self.subTest(title=mine, box=listed):
+                d = self.folder(f"Alpha [Box Set #{mine}]", name=f"Alpha {mine}")
+                a, _http = self.plan(d, [dg_box(barcode=listed)])
+                self.proven_box(a, mine)
+
+    def test_BAR19_a_zero_leading_folder_barcode_decides_when_no_title_names_the_box(self):
+        # (the album tag neither the box's title nor its disc's: only the barcode keeps the box)
+        d = self.folder("Alpha Sessions", name=f"Alpha Sessions [{ZERO_EAN}]")
+        a, _http = self.plan(d, [dg_box(barcode=ZERO_EAN)])
+        self.proven_box(a, ZERO_EAN)
+
+    def test_BAR19_a_zero_leading_barcode_on_two_boxes_proves_none(self):
+        d = self.folder(f"Alpha [Box Set #{ZERO_EAN}]")
+        a, _http = self.plan(d, [dg_box(9001, barcode=ZERO_EAN), dg_box(9002, barcode=ZERO_EAN)])
+        self.assertEqual(a["files"][0]["changes"].get("tagmender_pressing"), ["catalogue"], a.get("notes"))
 
     def test_BAR19_a_barcode_of_a_release_whose_discs_do_not_fit_is_not_taken(self):
         d = self.folder(f"Alpha [Box Set #{BOX_EAN}]")

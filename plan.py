@@ -1445,14 +1445,38 @@ def _album_tops(prop) -> set:
     return tops
 
 
-def _kept_in_set(prop, whole_here=False, unresolved=False) -> str:
+def set_ties(prop, planned=None) -> set:
+    """SET-0 (ARCHITECTURE_V2 3.5, 3.6): the folders beside this album's that the plan-wide check
+    (_sets_split) would tie it to by content - one release of the index holding them together
+    (engine.index_families), or holding them and this album each an album of its own
+    (engine.index_loose_ties) - and that are no album of this plan (PLANNED: the folders of the
+    plan's albums, _album_tops; this album's own when None). The watcher plans them with it."""
+    import engine as _engine
+    tops = _album_tops(prop)
+    out = set()
+    for t in sorted(tops):
+        if t.parent == t:
+            continue
+        try:
+            got = (_engine.index_families(t.parent).get(t) or set()) | \
+                (_engine.index_loose_ties(t.parent).get(t) or set())
+        except Exception:                                # noqa: BLE001 - no index: no tie
+            got = set()
+        out |= got
+    return out - tops - set(planned or ())
+
+
+def _kept_in_set(prop, whole_here=False, unresolved=False, planned=None) -> str:
     """SET-0, the one check: the name of a folder beside this album's that it belongs with - so it
     is never taken out alone - or "". First by content: the local release index finds one release
     (three discs or more) that holds this album's folder together with that one (engine.index_ties;
-    names play no part; the name comes back prefixed with NUL). Without such an answer, by names:
-    some discs only of a bigger release, or any album of a box beyond doubt, in a folder named as a
-    set (_set_like_parent). An album joined of several folders (SET-1's two-disc release found
-    inside a 55-disc box) is looked at folder by folder (_album_tops): one tied to a folder
+    names play no part; the name comes back prefixed with NUL) - or, for a folder that is no album
+    of this plan (PLANNED: the plan's album folders), any tie the plan-wide check makes (set_ties:
+    a two-disc set, an original-albums box, a partial box of albums of their own): planned one
+    album at a time (the watcher), no album of a tied tree is filed alone. Without such an answer,
+    by names: some discs only of a bigger release, or any album of a box beyond doubt, in a folder
+    named as a set (_set_like_parent). An album joined of several folders (SET-1's two-disc release
+    found inside a 55-disc box) is looked at folder by folder (_album_tops): one tied to a folder
     outside it keeps the whole album where it is."""
     src = Path(prop.source_dir)
     if src.parent == src:
@@ -1465,6 +1489,9 @@ def _kept_in_set(prop, whole_here=False, unresolved=False) -> str:
         tied = (_engine.index_ties(t.parent).get(t) or set()) - tops
         if tied:
             return "\x00" + sorted(x.name for x in tied)[0]
+    outside = set_ties(prop, planned)
+    if outside:
+        return "\x00" + sorted(x.name for x in outside)[0]
     if unresolved:
         return ""
     if ((_lone_discs(prop, True) and not whole_here) or _in_box_folder(prop)) and _set_like_parent(prop) and \
@@ -3145,7 +3172,8 @@ class Planner:
                                       "unresolved folder (SET-0)")
                 ua = "mark"
             if ua == "move" and op == "move" and not getattr(prop, "quality_move", False) and \
-                    (sib := _kept_in_set(prop, False, unresolved=True)):
+                    (sib := _kept_in_set(prop, False, unresolved=True,
+                                         planned=self.__dict__.get("_plan_tops"))):
                 entry["notes"].append(f"beside '{sib.lstrip(chr(0))}' of the same set: marked where it is, "
                                       f"not moved to the unresolved folder (SET-0)")
                 ua = "mark"
@@ -3202,7 +3230,8 @@ class Planner:
                 return entry
             op = "in_place"
         elif op in ("copy", "move") and identified and not self.asked_to_file(prop, partial=True) and \
-                (sib := _kept_in_set(prop, self._set_whole_here(prop))):
+                (sib := _kept_in_set(prop, self._set_whole_here(prop),
+                                     planned=self.__dict__.get("_plan_tops"))):
             # SET-0: some discs only of a release of more, in a folder that sits beside other music
             # folders ("TheCompleteColumbiaAlbumCollection/17 - Quiet Nights" beside 51 others):
             # never taken out of them alone - the set is not proven whole. Tagged where it is,
@@ -5617,6 +5646,9 @@ class Planner:
                 for rid in _release_ids(pr):
                     key = (fnm.fold(str(Path(pr.source_dir).parent)), rid)
                     cover.setdefault(key, set()).update(d[0] if isinstance(d, tuple) else d for d in _prop_discs(pr))
+        # (SET-0: every folder of this plan's albums - a tie to one of them is _sets_split's; a tie
+        # to a folder outside the plan keeps the album where it is, _kept_in_set)
+        self._plan_tops = {t for pr in proposals for t in _album_tops(pr)}
         albums = [self.album(pr) for pr in proposals]
         # SET-0, the one check over the whole plan (ARCHITECTURE_V2 3.5): albums that belong
         # together - one set by their discs' content, their names or their tags - are filed into

@@ -1352,9 +1352,20 @@ def index_ties(parent, least=3, whole=False, loose=None) -> dict:
     folders even when each is an album of its own in an artist's folder - an original-albums box
     is joined or kept in place whole, never moved apart."""
     parent = Path(parent)
+    conn = _index_conn()
+    try:                                                 # (remembered while PARENT's listing is unchanged)
+        memo = (str(parent), parent.stat().st_mtime_ns, least, whole, id(conn))
+    except OSError:
+        memo = None
+    if memo is not None and memo in _TIES:
+        got, got_loose = _TIES[memo]
+        if loose is not None:
+            for k, v in got_loose.items():
+                loose.setdefault(k, set()).update(v)
+        return {k: set(v) for k, v in got.items()}
+    mine_loose = {}
     ties = {}
     named_set = strong_box_name(parent.name) or bool(_ALBUM_FOLDER_NAME.match(parent.name))
-    conn = _index_conn()
     for h in index_kid_sets(parent):
         if not _tying(h, least):
             continue
@@ -1364,14 +1375,23 @@ def index_ties(parent, least=3, whole=False, loose=None) -> dict:
             # (albums each a release of its own - an "Original Album Series" holds them too - in an
             # artist's folder or a folder not named as that set, an inbox: the albums they are. A
             # box's discs that are no release of their own stay tied wherever they are)
-            if loose is not None:                        # (LOOSE: such albums, for index_loose_ties)
-                for k in h["kids"]:
-                    loose.setdefault(k, set()).update(set(h["kids"]) - {k})
+            for k in h["kids"]:                          # (LOOSE: such albums, for index_loose_ties)
+                mine_loose.setdefault(k, set()).update(set(h["kids"]) - {k})
             continue
         held = set(h["kids"])
         for k in held:
             ties.setdefault(k, set()).update(held - {k})
+    if memo is not None and conn is not None:
+        if len(_TIES) > 2000:
+            _TIES.clear()
+        _TIES[memo] = ({k: set(v) for k, v in ties.items()}, {k: set(v) for k, v in mine_loose.items()})
+    if loose is not None:
+        for k, v in mine_loose.items():
+            loose.setdefault(k, set()).update(v)
     return ties
+
+
+_TIES: dict = {}
 
 
 def index_families(parent) -> dict:

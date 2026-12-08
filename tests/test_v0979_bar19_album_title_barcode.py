@@ -81,11 +81,12 @@ def carriers():
 
 
 class BAR19_Base(te.Base):
-    def folder(self, album, name="Alpha"):
+    def folder(self, album, name="Alpha", albums=None, **extra):
         d = self.lib / "Band J" / name
         for i, secs in enumerate(LENS[1]):
-            flac(d, f"{i + 1:02d}.flac", secs + 1 / 75, freq=340 + 10 * i, title=f"Alpha {i}", album=album,
-                 albumartist="Band J", artist="Band J", track=str(i + 1), disc="2", date="2001")
+            flac(d, f"{i + 1:02d}.flac", secs + 1 / 75, freq=340 + 10 * i, title=f"Alpha {i}",
+                 album=albums[i] if albums else album,
+                 albumartist="Band J", artist="Band J", track=str(i + 1), disc="2", date="2001", **extra)
         (d / "Alpha.log").write_text(log_text(1))
         return d
 
@@ -187,6 +188,55 @@ class BAR19_AlbumTitleBarcode(BAR19_Base):
         self.assertFalse([u for h, u in http.calls if "barcode" in te.up.unquote(u)], "no barcode search")
         self.assertIn(str(a["identification"]["release_id"]), ("mb-a1", "mb-a2"), a.get("notes"))
 
+
+class BAR19_AnotherTaggersBarcode(BAR19_Base):
+    """Review 2026-12-08: a barcode another tagger wrote, copied into the album title by its script
+    ("%album% [%barcode%]"), is that tagger's word still (TAG-2, decision 36), never your copy's."""
+
+    def read(self, title, name="Alpha", albums=None, **extra):
+        d = self.folder(title, name=name, albums=albums, **extra)
+        return ma.read_album(d, "Band J", d.name)
+
+    def test_BAR19_a_taggers_barcode_copied_into_the_title_is_no_proof(self):
+        import decide
+        a = self.read(f"Alpha [{BOX_EAN}]", discogs_release_id="9001", barcode=BOX_EAN)
+        self.assertTrue(a["tags_by_tagger"])
+        self.assertNotIn(BOX_EAN, a["folder_barcodes"])
+        self.assertTrue(mc.tagger_barcode(a, {BOX_EAN}))
+        self.assertEqual(decide.copy_barcode(a), "")
+
+    def test_BAR19_the_folder_name_naming_it_too_is_still_your_barcode(self):
+        a = self.read(f"Alpha [{BOX_EAN}]", name=f"Alpha [{BOX_EAN}]", discogs_release_id="9001", barcode=BOX_EAN)
+        self.assertIn(BOX_EAN, a["folder_barcodes"])
+        self.assertFalse(mc.tagger_barcode(a, {BOX_EAN}))
+
+    def test_BAR19_a_title_barcode_other_than_the_taggers_stays_yours(self):
+        a = self.read(f"Alpha [{BOX_EAN}]", discogs_release_id="9001", barcode=ZERO_EAN)
+        self.assertIn(BOX_EAN, a["folder_barcodes"], "case 20's shape: the title names another barcode")
+
+    def test_BAR19_your_own_barcode_tag_and_title_agree_without_another_tagger(self):
+        import decide
+        a = self.read(f"Alpha [{BOX_EAN}]", barcode=BOX_EAN)
+        self.assertFalse(a["tags_by_tagger"])
+        self.assertIn(BOX_EAN, a["folder_barcodes"])
+        self.assertEqual(decide.copy_barcode(a), BOX_EAN)
+
+    def test_BAR19_the_taggers_upc_and_the_titles_ean_are_one_barcode(self):
+        a = self.read(f"Alpha [{ZERO_EAN}]", discogs_release_id="9001", barcode=ZERO_UPC)
+        self.assertEqual([b for b in a["folder_barcodes"] if mc.barcode_key(b) == mc.barcode_key(ZERO_EAN)], [])
+
+    def test_BAR19_a_barcode_in_only_some_titles_is_not_read(self):
+        a = self.read("", albums=[f"Alpha [{BOX_EAN}]", "Alpha", "Alpha"], discogs_release_id="9001")
+        self.assertNotIn(BOX_EAN, a["folder_barcodes"])
+
+    def test_BAR19_the_box_another_tagger_named_is_not_proven_by_its_own_barcode(self):
+        # (never written Resolved on it: as before BAR-19 - the title's digits read as a catalogue
+        # number none of the candidates lists leave this fixture for review, unchanged here)
+        d = self.folder(f"Alpha [{BOX_EAN}]", discogs_release_id="9001", barcode=BOX_EAN)
+        a, _http = self.plan(d, [dg_box()])
+        ch = a["files"][0]["changes"]
+        self.assertNotEqual(ch.get("tagmender"), ["Resolved"], a["identification"])
+        self.assertNotEqual(a["identification"].get("tier"), "exact", a["identification"])
 
 if __name__ == "__main__":
     import unittest

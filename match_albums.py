@@ -2916,7 +2916,8 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
     folder_barcodes = mc.folder_barcodes(album_folder)
     # BAR-19: one standing alone in every file's album title is your own words as the folder
     # name's ("I Might Be Wrong. Live Recordings [7CD LTD Edn 2007 Box Set #5099951722920]")
-    folder_barcodes |= set.intersection(*[mc.folder_barcodes(i.get("album")) for _p, i in infos] or [set()])
+    # (kept apart until it is known whether another tagger wrote the tags, below)
+    title_barcodes = set.intersection(*[mc.folder_barcodes(i.get("album")) for _p, i in infos] or [set()])
     tag_codes, tag_search = _tag_catno_forms(infos)          # CAT-10
     sacd_disc = sacd_disc_catnos(album_dir, album_folder)
     headers = [log["header"] for log in ripped if log.get("header")]
@@ -2953,6 +2954,15 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
         if mbs or dgs:
             id_files.append((p, min(mbs) if mbs else "", min(dgs) if dgs else ""))
     by_tagger = bool(id_files) and not blind and (foreign_ids or not tagmender_wrote(id_files))
+    values_by_tagger = by_tagger or (any(before.values()) and all(
+        before_by_tagger.get(k) for k, v in before.items() if v))
+    # BAR-19 (review 2026-12-08): a title barcode that is the barcode another tagger wrote in the
+    # tags (its script's "%album% [%barcode%]") is that tagger's word (TAG-2), never your copy's -
+    # unless your folder name names it too (BAR-14)
+    if values_by_tagger:
+        taggers = {mc.barcode_key(b) for b in tags_barcodes} - {""}
+        title_barcodes = {b for b in title_barcodes if mc.barcode_key(b) not in taggers}
+    folder_barcodes |= title_barcodes
     tag_mb_links, tag_discogs_links, tag_urls = source_links([i for _p, i in infos])
     tag_release_mb, tag_release_discogs = tag_release_ids([i for _p, i in infos])
     tag_artist = set_artist(infos, named) or top("artist")
@@ -2971,8 +2981,7 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
         # plan read them), while TagMender's own IDs keep their release in a tie (TAG-1)
         # (file by file: only when every file whose details were read so stood beside another
         # tagger's IDs - one bonus track another tagger tagged does not make the rest his)
-        "tag_values_by_tagger": by_tagger or (any(before.values()) and all(
-            before_by_tagger.get(k) for k, v in before.items() if v)),
+        "tag_values_by_tagger": values_by_tagger,
         # REP-1: the album title the files hold now, when it was read as before TagMender ("")
         "title_written": title_written[0][0] if title_written else "",
         "artist": tag_artist or named_artist or artist_folder, "title": title,

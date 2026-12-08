@@ -5,6 +5,10 @@ _sets_split's only - across one plan's albums. The watcher plans album by album,
 original-albums box (c0469) or a partial set of originals (c0386) dropped in a watched folder was
 filed apart. Now the watcher plans a tied tree's due albums in one plan (Watcher._tied_groups), and
 an album tied to a folder outside its plan is kept where it is (plan.set_ties, _kept_in_set).
+W2 (DUP-1): two disc-looking folders side by side were never copies - "CD1 (copy)" counted, and a real
+duplicate rip (the same disc twice, both tagged disc 1) became two discs, matched as exact to a
+lookalike two-disc edition. Now only two whole disc names giving different discs, and not when every
+file of both carries one disc tag (match_albums._two_disc_dirs).
 Synthetic albums, mocked providers, a FakeDump index."""
 import os
 import sys
@@ -18,7 +22,9 @@ import test_engine as te  # noqa: E402,F401  (isolates XDG dirs first)
 import test_v0868_dsc10_set_trial as t10  # noqa: E402
 import test_v0966_set_engine as s  # noqa: E402
 import test_watch_folders as twf  # noqa: E402
+import test_v0969_box_safety as bs  # noqa: E402
 import engine  # noqa: E402
+import match_albums as ma  # noqa: E402
 import watcher  # noqa: E402
 
 INDEX_ARTIST = "Miles Davis"          # (FakeDump's releases' artist)
@@ -111,6 +117,49 @@ class W1WatchedBoxes(s.F1Base, twf.DropBase):
         self.assertNotIn("move", ops, plan["albums"][0].get("notes"))
         self.assertTrue(any("SET-0" in n for a in plan["albums"] for n in a.get("notes") or ()),
                         plan["albums"][0].get("notes"))
+
+
+class W2DuplicateDiscFolders(bs.Base):
+    def test_DUP1_W2_disc_names_unit(self):
+        top = self.tmp / "Album"
+        for n in ("CD1", "CD2", "CD1 (copy)", "Disc 1 - Copy", "Disc Two", "Side A", "Side B"):
+            (top / n).mkdir(parents=True)
+        self.assertTrue(ma._two_disc_dirs(top / "CD1", top / "CD2"))
+        self.assertTrue(ma._two_disc_dirs(top / "CD1", top / "Disc Two"))
+        self.assertTrue(ma._two_disc_dirs(top / "Side A", top / "Side B"))
+        self.assertFalse(ma._two_disc_dirs(top / "CD1", top / "CD1 (copy)"))
+        self.assertFalse(ma._two_disc_dirs(top / "CD1", top / "Disc 1 - Copy"))
+        info = {Path("a"): {"disc": 1}, Path("b"): {"disc": 1}, Path("c"): {"disc": 2}, Path("d"): {"disc": 0}}
+        self.assertFalse(ma._two_disc_dirs(top / "CD1", top / "CD2", [Path("a")], [Path("b")], info))
+        self.assertTrue(ma._two_disc_dirs(top / "CD1", top / "CD2", [Path("a")], [Path("c")], info))
+        self.assertTrue(ma._two_disc_dirs(top / "CD1", top / "CD2", [Path("a")], [Path("d")], info))
+
+    def props(self, second):
+        """A one-disc album ripped twice, 'CD1' and SECOND, both tagged disc 1; the index holds it and a
+        two-disc edition of the same lengths twice (stereo and mono)."""
+        top = self.lib / s.ARTIST / f"{s.ARTIST} - Alpha"
+        self.box_disc(top, "CD1", 0, album="Alpha", discnumber="1")
+        self.box_disc(top, second, 0, album="Alpha", discnumber="1")
+        g1, g2 = self.build([("Alpha", [s.BOX[0]]), ("Alpha", [s.BOX[0], s.BOX[0]])])
+        one = album_release(g1, 0)
+        two = t10.release(g2, "Alpha", ("Alpha", "Alpha"), barcode="",
+                          lens={0: [x * 1000 for x in s.BOX[0]], 1: [x * 1000 for x in s.BOX[0]]},
+                          disc_titles=["Stereo", "Mono"])
+        return g1, g2, self.engine(t10.DiscHttp(mb=[one, two])).proposals(self.lib)
+
+    def check(self, second):
+        g1, g2, props = self.props(second)
+        self.assertFalse(any(p.release_id == g2 for p in props),
+                         [(p.status, p.tier, p.release_id, len(p.files)) for p in props])
+        got = [p for p in props if p.release_id == g1]
+        self.assertEqual(len(got), 1, [(p.status, p.release_id, len(p.files)) for p in props])
+        self.assertEqual(len(got[0].files), 4)
+
+    def test_DUP1_W2_a_copy_folder_is_no_second_disc(self):
+        self.check("CD1 (copy)")
+
+    def test_DUP1_W2_the_same_disc_twice_by_its_tags_is_no_second_disc(self):
+        self.check("CD2")
 
 
 if __name__ == "__main__":

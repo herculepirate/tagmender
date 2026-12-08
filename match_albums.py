@@ -1606,14 +1606,40 @@ def _layouts(files, info):
     return out
 
 
-def _two_disc_dirs(a, b) -> bool:
+_FULL_DISC_NAME = re.compile(r"(?:cd|disc|disk|dvd)\s*[-_.]?\s*(\d{1,3}|one|two|three|four|five|six|seven|eight|"
+                             r"nine|ten)|(side)\s*[-_.]?\s*([a-h]|\d{1,2})|(\d{1,2})", re.I)
+
+
+def _disc_name_number(d) -> str:
+    """DUP-1: the disc a folder's whole name gives ("CD1", "Disc Two", "Side B", "2" among "1", "2"),
+    "" for any other name - "CD1 (copy)" and "Disc 1 - Copy" name no disc of their own."""
+    m = _FULL_DISC_NAME.fullmatch(Path(d).name.strip())
+    if not m:
+        return ""
+    if m.group(2):
+        return "side " + m.group(3).casefold()
+    n = (m.group(1) or m.group(4)).casefold()
+    return str(int(n) if n.isdigit() else mc._WORD_NUM[n])
+
+
+def _two_disc_dirs(a, b, fa=(), fb=(), info=None) -> bool:
     """DUP-1: A and B are two disc folders of one set side by side ("CD1" and "CD2"): what they hold
-    alike - a silence, an untitled hidden track, a disc repeated - is each disc's own, never a copy."""
+    alike - a silence, an untitled hidden track, a disc repeated - is each disc's own, never a copy.
+    Only folders whose whole names give two different discs (wave D review W2: "CD1" and "CD1 (copy)"
+    are one disc twice), and not when every file of both (FA, FB, read in INFO) carries one disc
+    tag: the same disc ripped twice, whatever its folders are called."""
     a, b = Path(a), Path(b)
     if a == b or a.parent != b.parent:
         return False
     from engine import is_disc_dir                    # (engine imports this module)
-    return is_disc_dir(a) and is_disc_dir(b)
+    na, nb = _disc_name_number(a), _disc_name_number(b)
+    if not (na and nb and na != nb and is_disc_dir(a) and is_disc_dir(b)):
+        return False
+    if info is not None and fa and fb:
+        tags = {info[p].get("disc") or 0 for p in [*fa, *fb]}
+        if len(tags) == 1 and 0 not in tags:
+            return False                              # (every file tagged as one disc: a copy)
+    return True
 
 
 def _drop_duplicate_copies(files, info, album_dir):
@@ -1642,7 +1668,7 @@ def _drop_duplicate_copies(files, info, album_dir):
                 continue
             if set_discs(k1) and set_discs(k2) and set_discs(k1) != set_discs(k2):
                 continue                          # (DUP-1: two discs of a set, alike - a box holding one album twice)
-            if _two_disc_dirs(k1[0], k2[0]):
+            if _two_disc_dirs(k1[0], k2[0], groups[k1], groups[k2], info):
                 continue                          # (DUP-1: "CD1" and "CD2" alike - each disc its own)
             loser = k2 if rank[k1] <= rank[k2] else k1
             removed.append(loser)
@@ -1824,6 +1850,9 @@ def _drop_duplicate_tracks(files, info):
         if info[p].get("num"):
             by_num.setdefault((p.parent, info[p]["num"]), set()).add(_track_key(p, info[p]))
     flat_set = any(len(keys) > 1 for keys in by_num.values())
+    by_dir = {}                                       # (DUP-1: each folder's files, _two_disc_dirs)
+    for p in files:
+        by_dir.setdefault(p.parent, []).append(p)
     gone = []
     for key, group in buckets.items():
         group = [p for p in group if p not in gone]
@@ -1857,7 +1886,7 @@ def _drop_duplicate_tracks(files, info):
                 return True
             # (and two disc folders of one set, "CD1" and "CD2": the same audio on two discs - a
             # silence, an untitled hidden track - is each disc's own, never a copy)
-            return _two_disc_dirs(p.parent, k.parent)
+            return _two_disc_dirs(p.parent, k.parent, by_dir.get(p.parent), by_dir.get(k.parent), info)
         for p in sorted(group, key=preference):
             if any(close(p, k) and not other_set_disc(p, k)
                    and not (by_title and (_other_disc(p, k, info) or _other_audio(p, k, info) or other_number(p, k)))

@@ -139,6 +139,92 @@ class TAG6_FilesReleaseOverSharedCode(unittest.TestCase):
         self.assertIn(str(out["best"]["id"]), ("mb-a", "mb-b"), out["why"])
 
 
+def mb_files_release(**kw):
+    """The files' own MusicBrainz release D: the same album, no disc ID clue of yours."""
+    s = carrier("mb-d", country="US")
+    s.update(clues={}, tagged=True, tagger_tagged=True, **kw)
+    return s
+
+
+class TAG6_UnknownNotDifferent(unittest.TestCase):
+    """Review 2026-12-08: the code must be unknown on the files' release, never another."""
+
+    def test_TAG6_a_musicbrainz_release_listing_another_disc_id_is_not_kept(self):
+        a, b, d = carrier("mb-a"), carrier("mb-b"), mb_files_release()
+        mbr = res(a, b, d)
+        out = run(dict(mbr), mbr, None)
+        self.assertIn(str(out["best"]["id"]), ("mb-a", "mb-b"), out["why"])
+
+    def test_TAG6_a_musicbrainz_release_listing_no_disc_id_is_kept(self):
+        a, b, d = carrier("mb-a"), carrier("mb-b"), mb_files_release(discid_less=True)
+        mbr = res(a, b, d)
+        out = run(dict(mbr), mbr, None)
+        self.assertEqual(str(out["best"]["id"]), "mb-d", out["why"])
+        self.assertTrue((out["best"].get("pressing_catalogue") or {}).get("kept"))
+
+    def test_TAG6_a_files_release_with_another_catalogue_number_is_not_kept(self):
+        a, b = carrier("mb-a"), carrier("mb-b")
+        for s in (a, b):
+            s.update(clues={"catalogue number": "on the folder name"}, code="catalogue number (folder name)")
+        d = mb_files_release(folder_catno_absent=True, own_catno_absent=True)
+        mbr = res(a, b, d)
+        out = run(dict(mbr), mbr, None)
+        self.assertIn(str(out["best"]["id"]), ("mb-a", "mb-b"), out["why"])
+        d2 = mb_files_release()
+        mbr = res(a, b, d2)
+        out = run(dict(mbr), mbr, None)
+        self.assertEqual(str(out["best"]["id"]), "mb-d", "its number unknown, not another: kept")
+
+    def test_TAG6_the_picks_own_twin_is_not_kept_in_its_place(self):
+        a, b = carrier("mb-a", discogs_id="777"), carrier("mb-b")
+        twin = files_box()
+        twin["cand"] = dict(twin["cand"], id="777")
+        mbr, dgr = res(a, b), res(twin, status="review", source="discogs")
+        out = run(dict(mbr, dg_twin="777"), mbr, dgr)
+        self.assertIn(str(out["best"]["id"]), ("mb-a", "mb-b"), out["why"])
+
+
+class BOX5_UntitledDisc(unittest.TestCase):
+    def test_BOX5_a_disc_without_a_title_is_named_as_the_box_and_kept_by_its_track_titles(self):
+        c = box(disc_titles={})
+        s = mc.score_candidate(album(), c, CFG)
+        self.assertEqual((s["cand"].get("box_disc"), s["cand"]["title"], s["cand"].get("box_untitled")),
+                         (6, "Album Box Set", True), "never your album's title by default")
+        a, b = carrier("mb-a"), carrier("mb-b")
+        mbr, dgr = res(a, b), res(s, status="review", source="discogs")
+        out = run(dict(mbr), mbr, dgr)
+        self.assertEqual(str(out["best"]["id"]), "2412294", out["why"])
+        self.assertTrue(any("BOX-5" in str(n) for n in out["best"].get("notes") or ()), out["best"].get("notes"))
+
+
+class _DiscIdsHttp:
+    def __init__(self, answer):
+        self.answer = answer
+
+    def get_json(self, url, host):
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+class TAG6_DiscIdLookup(unittest.TestCase):
+    def mark(self, answer):
+        import match_albums as ma
+        d = mb_files_release()
+        alb = album(exact_toc_releases={"mb-a", "mb-b"})
+        ma.tagged_discid_less(_DiscIdsHttp(answer), alb, res(carrier("mb-a"), d))
+        return bool(d.get("discid_less"))
+
+    def test_TAG6_no_disc_id_on_its_media_marks_it_unknown(self):
+        self.assertTrue(self.mark({"media": [{"format": "CD", "position": 1, "discs": []}]}))
+
+    def test_TAG6_another_disc_id_or_a_failed_lookup_marks_nothing(self):
+        import match_albums as ma
+        self.assertFalse(self.mark({"media": [{"format": "CD", "position": 1, "discs": [{"id": "x"}]}]}))
+        self.assertFalse(self.mark(ma.ProviderUnavailable("mb", "outage", "HTTP 503")))
+        self.assertFalse(self.mark(None))
+
+
 # ---- end to end: identify, write, identify again --------------------------------------------
 sys.path.insert(0, str(ROOT / "tests"))
 import test_engine as te  # noqa: E402  (isolates XDG dirs)

@@ -4305,9 +4305,12 @@ def _box_disc(album, cand):
         if d and len(tr) == len(files) and not all(t.get("secs") for t in tr) \
                 and all(title_sim(a["title"], t.get("title") or "") >= 0.85 for a, t in zip(files, tr)) \
                 and all(abs(a["secs"] - t["secs"]) <= 3 for a, t in zip(files, tr) if a.get("secs") and t.get("secs")):
-            return dict(cand, tracks=[dict(t, disc=1) for t in tr],
-                        title=(cand.get("disc_titles") or {}).get(d) or album["title"], disc_count=1,
-                        box_disc=d, box_title=cand.get("title") or "", box_proof="your files' release ID and titles")
+            # (a disc with no title of its own is named as the box, never as your album - it stands by
+            # its track titles in order: review 2026-12-08)
+            name = (cand.get("disc_titles") or {}).get(d) or ""
+            return dict(cand, tracks=[dict(t, disc=1) for t in tr], title=name or cand.get("title") or "",
+                        disc_count=1, box_disc=d, box_title=cand.get("title") or "",
+                        box_proof="your files' release ID and titles", **({} if name else {"box_untitled": True}))
     # BOX-3: a release that lists no lengths for the disc (Elvis Presley - The Wonderful World
     # of Christmas, FTD 2CD, "CD 1" ripped alone): your copy's own barcode is the release's, and
     # one disc alone - its track count and every title, in order - is your files; any length

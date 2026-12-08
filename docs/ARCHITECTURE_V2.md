@@ -679,6 +679,12 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    agreeing, nothing of the copy against it, not unofficial - it is kept at that same catalogue tier,
    the code's carriers in the notes. BOX-5 lets a release the files name be compared as the disc
    their disc number names when it lists no lengths. A code on one pressing alone still proves it.
+   Narrowed after review (2026-12-08): the code must be unknown on the files' release, never another
+   (a MusicBrainz release listing another disc ID, or another catalogue number, is not kept; a Discogs
+   entry lists no disc IDs); the pick's own twin is not kept in its place; a box disc without a title
+   stands by its track titles, never by the album's title. Open to the owner: TAG-6 lets another
+   tagger's release ID decide between a shared code's carriers and that release (TAG-2 said it picks
+   nothing); it is kept at the catalogue tier only.
 37. **A bootleg listing no lengths is Album only, not unresolved (R9a; mine, 2026-12-08, open to the
    owner):** the real test's Place Pigalle (no IDs) came out unresolved, its closest candidate the right
    release at 100, while Pink Floyd - The Final Cut in the same situation was Album only: R9's album-only

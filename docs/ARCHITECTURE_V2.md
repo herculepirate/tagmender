@@ -903,3 +903,9 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    Discogs box disc for a MusicBrainz release without its own box view proves nothing. Only when a
    marked pressing is not already the pick are both results scored again (fresh, unmarked entries,
    marked again from the cached look-ups) and combined.
+   *Placed (mine, 2026-12-08, open to the owner), after the review of 2fc37ac:* `sole_code_final` now
+   runs after the country step and before the release rules are asked of the pick, so a pressing it
+   switches to is gated like any; and it changes nothing unless a marked pressing actually leads its
+   database's result after classify (promoted in its tie) - then the two are combined with the
+   profile's country order and release preferences, as the country step combines them. A mark outside
+   the tie leaves the country step's pick and status as they were.

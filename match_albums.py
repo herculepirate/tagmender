@@ -9979,12 +9979,16 @@ def sole_code_marks(http, album, mb_res, dg_res, at_most=3) -> set:
                               lambda rid: mb_audio_media(http, rid), at_most=at_most)
 
 
-def sole_code_final(http, album, cfg, mb_res, dg_res, final, text=""):
-    """REL-2 (decision 47): once every step has added its candidates, just before the decision -
-    your barcode or catalogue number on one pressing alone, your disc ID on several others
-    (sole_code_marks over the final candidates of both databases): both results are scored again,
-    marked again (the look-ups cached) and combined, so classify lets that pressing lead its tie.
-    (mb_res, dg_res, final) - as they were when nothing is marked."""
+def sole_code_final(http, album, cfg, mb_res, dg_res, final, text="", full_cfg=None):
+    """REL-2 (decision 47): once every step has added its candidates, after the country step and
+    before the release rules are asked again - your barcode or catalogue number on one pressing
+    alone, your disc ID on several others (sole_code_marks over the final candidates of both
+    databases): both results are scored again (CFG, the evidence pass), marked again (the look-ups
+    cached) and classified; only when a marked pressing then leads its database's result (promoted
+    in its tie) are they combined again - with FULL_CFG's country order and release preferences, as
+    the country step combines them. (mb_res, dg_res, final) as they were otherwise (review of 2fc37ac:
+    a mark outside the tie changes nothing)."""
+    full_cfg = full_cfg or cfg
     marked = sole_code_marks(http, album, mb_res, dg_res)
     if not marked:
         return mb_res, dg_res, final
@@ -9995,16 +9999,21 @@ def sole_code_final(http, album, cfg, mb_res, dg_res, final, text=""):
 
     def again(res):
         if not res or not res.get("scored"):
-            return res, []
+            return []
         cands = [_whole(s) for s in res["scored"]]
         mc.settle_title_numbers(album, cands)
-        return res, mc.code_twins(album, [mc.score_candidate(album, c, cfg, text) for c in cands], cfg, text)
-    (mb0, mb_scored), (dg0, dg_scored) = again(mb_res), again(dg_res)
-    if not sole_code_marks(http, album, {"scored": mb_scored}, {"scored": dg_scored}):
+        return mc.code_twins(album, [mc.score_candidate(album, c, cfg, text) for c in cands], cfg, text)
+    mb_scored, dg_scored = again(mb_res), again(dg_res)
+    marked = sole_code_marks(http, album, {"scored": mb_scored}, {"scored": dg_scored})
+    if not marked:
         return mb_res, dg_res, final
-    mb_res = dict(mc.classify(mb_scored, cfg), scored=mb_scored, source="mb") if mb_scored else mb_res
-    dg_res = dict(mc.classify(dg_scored, cfg), scored=dg_scored, source="discogs") if dg_scored else dg_res
-    return mb_res, dg_res, _combine(mb_res, dg_res, album=album)
+    mb_new = dict(mc.classify(mb_scored, cfg), scored=mb_scored, source="mb") if mb_scored else mb_res
+    dg_new = dict(mc.classify(dg_scored, cfg), scored=dg_scored, source="discogs") if dg_scored else dg_res
+    if not any((r or {}).get("best") and mc._key(r["best"]) in marked for r in (mb_new, dg_new)):
+        return mb_res, dg_res, final                  # (marked, never promoted: nothing changes)
+    countries = full_cfg.get("preferred_countries")
+    return mb_new, dg_new, (_combine(mb_new, dg_new, countries, mc.release_preferences(full_cfg), album=album)
+                            if countries else _combine(mb_new, dg_new, album=album))
 
 
 def run_source(name, finder, album, cfg, ocr_txt=""):
@@ -11147,6 +11156,10 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
     if full_cfg.get("preferred_countries"):
         final = _combine(mb_res, dg_res, full_cfg.get("preferred_countries"), mc.release_preferences(full_cfg), album=album)
 
+    # REL-2 (decision 47): your code on one pressing alone, from the final candidates of both
+    # databases - before the rules are asked of the pick
+    mb_res, dg_res, final = sole_code_final(http, album, cfg, mb_res, dg_res, final, ocr_txt, full_cfg=full_cfg)
+
     # The rules again, with what identification found (a release titled "[no vox]")
     if final.get("best") and not anyway:
         c = final["best"]["cand"]
@@ -11162,8 +11175,6 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
 
     # (decide.settle: the sure pick set aside when album known is not possible; R9 - an unofficial
     # pick your copy proves is yours, an official one keeps winning)
-    # REL-2 (decision 47): your code on one pressing alone, from the final candidates of both
-    mb_res, dg_res, final = sole_code_final(http, album, cfg, mb_res, dg_res, final, ocr_txt)
     final = decide.settle(final, album, cfg, (mb_res, dg_res), ocr_txt, tie=tie_source(album, final))
     ai = getattr(args, "ai", None)
     if ai is not None and final["status"] != "auto":

@@ -336,6 +336,21 @@ class BAR19_LiveShape(BAR19_Base):
         self.assertEqual(ch.get("tagmender"), ["Resolved"], a["identification"])
         self.assertNotIn("catalogue", ch.get("tagmender_pressing") or [], ch)
 
+    def test_REL2_a_rule_ignoring_the_promoted_box_still_ignores_the_album(self):
+        # (review of 2fc37ac: the release rules are asked of the pressing REL-2 switches to)
+        import exclusions as ex
+        ex._write(ex.rules_file(), {"rules": [{"id": "hb", "name": "no boxes", "action": "ignore", "target": "album",
+                                               "when": {"all": [{"field": "genre", "op": "contains",
+                                                                 "value": "Boxcore"}]}}]})
+        d = self.folder(f"Alpha [7CD LTD Edn 2007 Box Set #{BOX_EAN}]")
+        http = self.http()
+        http.dg[9001]["genres"] = ["Boxcore"]          # (the rules see album, artist, genres: the box alone)
+        a = self.engine(http).plan(d)["albums"][0]
+        ident = a["identification"]
+        self.assertNotEqual(ident.get("status"), "identified", ident)
+        self.assertIn("Ignored by rule 'no boxes'", " ".join(ident.get("why") or []), ident)
+        self.assertFalse([fe for fe in a["files"] if fe.get("changes")], "nothing written")
+
 
 def scored(i, src="mb", clue=None, code="", box=None, carriers=3, links=(), **kw):
     """A scored entry; CARRIERS: how many MusicBrainz releases carry your exact disc ID (distinct
@@ -572,6 +587,38 @@ class TAG6_DiscogsReleaseJudgedByItsMusicBrainzRelease(unittest.TestCase):
         ma.tagged_discid_less(h, alb, t6.res(t6.carrier("mb-a"), twin))
         self.assertTrue(twin.get("discid_less"), h.urls)
         self.assertIn("mb-twin?inc=discids", " ".join(h.urls))
+
+
+class REL2_FinalStepKeepsTheCountryPick(unittest.TestCase):
+    """Review of 2fc37ac: a pressing marked but not promoted (outside the tie) changes nothing - the
+    country step's pick and status stand."""
+
+    def test_REL2_a_mark_outside_the_tie_leaves_the_final_as_it_is(self):
+        from unittest import mock
+        import match_albums as ma
+        import test_match as tm
+        full = dict(tm.CFG_PREF, preferred_countries=["DE", "BR"])
+        cfg = dict(full, preferred_countries=[], evidence_pass=True)
+        a = tm.album(barcodes={BOX_EAN}, folder_barcodes=[BOX_EAN], toc_discogs={"d1", "d2"},
+                     exact_toc_releases={"m1", "m2"})
+        cands = [tm.cand(id="d1", source="discogs", country="DE", year=2003),
+                 tm.cand(id="d2", source="discogs", country="BR", year=2001),
+                 tm.cand(id="bx", source="discogs", country="UK", year=2007, barcodes={BOX_EAN},
+                         tracks=[{"disc": 1, "title": f"T{i}", "secs": s} for i, s in enumerate((230, 335, 440))])]
+        scored = [mc.score_candidate(a, c, cfg) for c in cands]
+        dg = dict(mc.classify(scored, full), scored=scored, source="discogs")
+        final = ma._combine(None, dg, full["preferred_countries"], mc.release_preferences(full), album=a)
+        before = (final["status"], final["best"]["cand"]["id"])
+
+        def marks(http, album, mb_res, dg_res, at_most=3):
+            for s in (dg_res or {}).get("scored") or ():
+                if s["cand"]["id"] == "bx":
+                    s["sole_code"] = True
+            return {"discogs:bx"}
+        with mock.patch.object(ma, "sole_code_marks", marks):
+            _mb, _dg, after = ma.sole_code_final(None, a, cfg, None, dg, final, full_cfg=full)
+        self.assertEqual((after["status"], after["best"]["cand"]["id"]), before)
+        self.assertIs(after, final)
 
 
 class REL2_FourthReview(unittest.TestCase):

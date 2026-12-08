@@ -133,6 +133,42 @@ class SET0NamedBoxWithADriftedDisc(bs.Base):
         with mock.patch.object(pl, "_proven", lambda p: True):    # (a proven album is what it is)
             self.assertEqual(pl.set_ties(prop), set())
 
+    def test_SET0_named_box_a_proven_album_sorting_first_never_takes_the_drifted_discs_place(self):
+        # (review 2, 2026-12-08: first come - "1989 - Live", proven, took the missing disc from Delta)
+        top = self.tree("The Collection")
+        self.box_disc(top, "1989 - Live", 4, shift=FAR, tracks=ALL4)
+        self.index("The Collection")
+        got = {k.name for k in engine.index_named_ties(top, lambda f: f.name != "1989 - Live")}
+        self.assertIn("1995 - Delta", got)
+        self.assertNotIn("1989 - Live", got)
+        # (an unrelated album no proof files sorting first: one of the two at most, as before)
+        self.assertEqual(len({"1989 - Live", "1995 - Delta"} & set(self.held(top))), 1)
+
+    def test_SET0_named_box_two_drifted_discs_out_of_name_order_are_both_held(self):
+        # (missing discs of 10 and 12 tracks; "Alpha X" of 11 could be either, "Beta X" of 10 only the
+        # first: a matching holds both, first come one)
+        top = self.lib / "x" / "The Collection"
+        for k in range(3):
+            self.box_disc(top, f"CD{k + 1}", k)
+        for name, n in (("Alpha X", 11), ("Beta X", 10)):
+            for i in range(n):
+                flac(top / name, f"{i + 1:02d}.flac", 300 + 11 * i, freq=500 + 9 * i, title=f"{name} {i}",
+                     track=str(i + 1), album=name, albumartist=s.ARTIST, artist=s.ARTIST)
+        ten, twelve = tuple(200 + 5 * i for i in range(10)), tuple(260 + 5 * i for i in range(12))
+        self.build([("The Collection", [s.BOX[0], s.BOX[1], s.BOX[2], ten, twelve])])
+        got = self.held(top)
+        self.assertTrue({"Alpha X", "Beta X"} <= set(got), got)
+
+    def test_SET0_named_box_the_watcher_planning_a_proven_box_folder_brings_the_drifted_disc(self):
+        # (review 2: set_ties of a proven own folder must plan the drifted disc with it, as the
+        # plan-wide check holds it - watcher and GUI agree)
+        top = self.tree("The Collection")
+        self.index("The Collection")
+        d = top / "1990 - Alpha"
+        prop = pw.prop(d, sorted(d.glob("*.flac")), rid="mb-box", album="The Collection")
+        with mock.patch.object(pl, "_proven", lambda p: True):
+            self.assertIn("1995 - Delta", {x.name for x in pl.set_ties(prop)})
+
     def test_SET0_named_box_a_drifted_disc_is_never_filed_out_alone(self):
         # (review (c); c0707: the box's other discs matched, kept where they are; the drifted one filed alone)
         top = self.tree("The Collection")
@@ -175,7 +211,7 @@ class SET0NamedBoxPlanWide(unittest.TestCase):
         return top, props, entries, named
 
     def split(self, top, props, entries, named):
-        with mock.patch.object(engine, "index_named_ties", lambda parent: named if Path(parent) == top else {}):
+        with mock.patch.object(engine, "index_named_ties", lambda parent, allowed=None: named if Path(parent) == top else {}):
             return pl._sets_split(entries, props)
 
     def test_SET0_named_box_an_unproven_album_that_fits_stays(self):

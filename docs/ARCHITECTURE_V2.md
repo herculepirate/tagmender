@@ -733,6 +733,14 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    ("Bob Marley - Live" and a "Live!" credited "Bob Marley & The Wailers"). The watcher's one-album
    plan ties a drifted disc to the box's folders as the plan-wide check does (plan.set_ties).
    `engine.index_named_set` became `engine.index_named_ties`.
+   Corrected after a second review (2026-12-08; mine, open to the owner): the missing discs were
+   handed out first come, in folder-name order - a proven album, or an unrelated one, sorting before the
+   drifted disc took its place, and of two drifted discs out of name order one was lost. The engine now
+   only lists which missing discs each folder can be (`engine.index_named_sets`); the plan leaves out the
+   proven and matches the rest to the missing discs (a maximum matching, `engine.named_ties`). The
+   watcher plans a proven box folder with every folder that may be its missing disc (before, only an
+   unproven album was tied, and the watcher filed the box and left the drifted disc), so it holds what
+   the plan-wide check holds.
 40. **The benchmark judges every piece of an unknown album; a claim inside it is counted apart (mine,
    2026-12-08, open to the owner):** the scorer read a false identification from the piece holding most
    of an unknown unit's files only - nine Discogs-only boxes split in pieces had a claim on a smaller

@@ -659,3 +659,14 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    files name replaces that release's IDs (TAG-3). Gates unchanged (mix 93.0 %, 5, 0, 0, 99.5 %;
    boxes 87.1 %, 4, 0, 0, 97.7 %). Two box tests' fixture now gives the other pressing another disc
    ID (where it listed none, the disc ID proves nothing - decision 32).
+35. **Local Discogs data installed (mine, 2026-12-07; DGL-LOC, decision 33's conditions met):** the
+   review's findings fixed - barcode searches ignore leading zeros as Discogs does and also index
+   12-13 digit runs of matrix and other identifiers (168 of 170 answered recorded searches give
+   Discogs' exact set; the 2 others miss a release with another barcode Discogs matches by prefix);
+   the album says "answered locally" also when the Discogs search ran on its parallel thread; a
+   change made only of live-only tags (dates added/changed, weight, sale flags, community, page
+   address) on an album already carrying that Discogs release is no reason to write; the page
+   address is live-only; the build strips illegal XML characters, names any release it cannot read
+   (never skips), and is fsynced and marked complete. Rebuilt in 14 minutes (19,658,112 releases,
+   19.7 GB, layout 2); release look-ups agree on 1,775 of 1,811 recorded (the rest data changed
+   since). Installed beside the release index; removing the file turns it off.

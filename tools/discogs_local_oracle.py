@@ -61,7 +61,7 @@ def compare(local, recorded, path: str = "") -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     if isinstance(local, dict) and isinstance(recorded, dict):
         for k in recorded.keys() | local.keys():
-            if k in IGNORED:
+            if k in IGNORED or (k == "uri" and not path):    # (a release's own page address is live-only: L4)
                 continue
             p = f"{path}.{k}" if path else k
             if k not in local:

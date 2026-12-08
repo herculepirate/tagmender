@@ -9953,6 +9953,41 @@ def tagged_discid_less(http, album, res, at_most=2):
     return res
 
 
+def mb_audio_media(http, rid):
+    """A MusicBrainz release's audio media with the disc IDs each lists ("discs": [] none), one
+    inc=discids look-up (cached); None when it failed or answered nothing."""
+    try:
+        det = http.get_json(f"https://musicbrainz.org/ws/2/release/{rid}?inc=discids&fmt=json", "mb")
+    except ProviderUnavailable:
+        return None
+    media = [m for m in (det or {}).get("media") or () if str(m.get("format") or "").lower() not in _MB_VIDEO_FORMATS]
+    return media or None
+
+
+def sole_code_lookup(http, album, mb_res, dg_res, cfg, at_most=3):
+    """REL-2 (decision 47): your barcode or catalogue number on one pressing alone, your disc ID on
+    several others - mc.mark_sole_codes over both databases, the MusicBrainz release of that pressing
+    looked up (inc=discids, at most AT_MOST) for whether it lists a disc ID on your files' medium. The
+    marks are kept in album["sole_code"] and both results scored again (classify then lets such a
+    pressing lead the tie). (mb_res, dg_res)."""
+    if len(album.get("exact_toc_releases") or ()) < 2 or not (mb_res or dg_res):
+        return mb_res, dg_res
+    marked = mc.mark_sole_codes((mb_res or {}).get("scored"), (dg_res or {}).get("scored"),
+                                lambda rid: mb_audio_media(http, rid), at_most=at_most)
+    if not marked or marked == set(album.get("sole_code") or ()):
+        return mb_res, dg_res
+    album["sole_code"] = marked
+
+    def again(res, name):
+        if not res or not res.get("scored"):
+            return res
+        cands = [_whole(s) for s in res["scored"]]
+        mc.settle_title_numbers(album, cands)
+        scored = mc.code_twins(album, [mc.score_candidate(album, c, cfg) for c in cands], cfg)
+        return dict(mc.classify(scored, cfg), scored=scored, source=res.get("source") or name)
+    return again(mb_res, "mb"), again(dg_res, "discogs")
+
+
 def run_source(name, finder, album, cfg, ocr_txt=""):
     cands = finder()
     mc.note_titles(album, cands)                       # (FLD-1: one decision for every pressing)
@@ -10748,6 +10783,7 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
                                 "result is MusicBrainz-only")
             if provider_errors is not None:
                 provider_errors["discogs"] = getattr(exc, "kind", "outage")
+    mb_res, dg_res = sole_code_lookup(http, album, mb_res, dg_res, cfg)      # REL-2 (decision 47)
     final = _combine(mb_res, dg_res, album=album)
 
     ocr_txt = ""

@@ -5560,6 +5560,8 @@ def score_candidate(album, cand, cfg, ocr_text=""):
         "discid_less": str(cand.get("id")) in (album.get("discid_less") or ()),
         # (REL-2's sole_code: the distinct MusicBrainz releases your exact disc ID is attached to)
         "toc_carriers": len(album.get("exact_toc_releases") or ()),
+        # (REL-2: marked by mark_sole_codes, match_albums.sole_code_lookup)
+        "sole_code": f"{cand.get('source')}:{cand.get('id')}" in (album.get("sole_code") or ()),
         "folder_catno_agrees": bool(inside) or catnos_agree(album.get("catnos_from_folder"), cand.get("catnos")),
         "folder_catno_absent": bool(album.get("catnos_from_folder") and cand.get("catnos") and not inside
                                     and not catnos_agree(set(album.get("catnos_from_folder") or ())
@@ -8882,36 +8884,91 @@ def only_unopposed(tied: list):
     return None
 
 
-def sole_code(x, pool) -> bool:
-    """REL-2 (owner, ARCHITECTURE_V2 1b item 4a; decision 47, narrowed after review 2026-12-08): X is
-    proven by your barcode (or catalogue number) though your disc ID - a stronger code - is on other
-    pressings, when (1) that code is your copy's own and on X, and no other pressing scored carries it
-    or any code of yours as strong once the disc ID is set aside (a barcode on three releases proves
-    none, whatever else they carry); (2) your disc ID is unknown on X, never different: X a Discogs
-    entry (Discogs lists no disc IDs), or a MusicBrainz release known to list none there
-    ("discid_less"); (3) your disc ID is on several distinct pressings ("toc_carriers": the
-    MusicBrainz releases carrying it - Discogs entries linked to one of them are that one pressing),
-    so it proves none of them. Nothing of your copy against X (Radiohead - I Might Be Wrong: your
-    title's barcode on the 2007 box alone, your disc ID on three standalone CDs)."""
+def _sole_base(x) -> bool:
+    """sole_code's own conditions on X: your barcode or catalogue number on it, not your disc ID,
+    nothing of your copy against it, and your disc ID on two or more distinct MusicBrainz releases
+    ("toc_carriers")."""
     if not x or x.get("conflict") or x.get("code_against") or x.get("clues_against"):
         return False
-    clues = x.get("clues") or {}
-    if "disc TOC" in clues or not (barcode_proves(x) or _own_catno_on(x)):
+    if "disc TOC" in (x.get("clues") or {}) or not (barcode_proves(x) or _own_catno_on(x)):
         return False
-    if (x.get("cand") or {}).get("source") != "discogs" and not x.get("discid_less"):
-        return False
-    if int(x.get("toc_carriers") or 0) < 2:
-        return False
-    rank = copy_proves(x)
-    key = (str((x.get("cand") or {}).get("source")), str((x.get("cand") or {}).get("id")))
-    for y in pool or ():
-        if y is x or (str((y.get("cand") or {}).get("source")), str((y.get("cand") or {}).get("id"))) == key \
-                or not y.get("tracks_ok"):
-            continue
-        bare = dict(y, clues={k: v for k, v in (y.get("clues") or {}).items() if k != "disc TOC"})
-        if copy_proves(bare) >= rank:
+    return int(x.get("toc_carriers") or 0) >= 2
+
+
+def _bare_rank(y) -> int:
+    """copy_proves of Y with your disc ID set aside."""
+    return copy_proves(dict(y, clues={k: v for k, v in (y.get("clues") or {}).items() if k != "disc TOC"}))
+
+
+def _key(s) -> str:
+    c = s.get("cand") or {}
+    return f"{c.get('source')}:{c.get('id')}"
+
+
+def mark_sole_codes(mb_scored, dg_scored, media_of, at_most=3) -> set:
+    """REL-2 (decision 47, after the reviews of 2026-12-08): marks "sole_code" on each scored entry X
+    of either database your barcode (or catalogue number) proves over your disc ID - _sole_base, and
+    (1) no other pressing of BOTH databases (X's own twins aside: the MusicBrainz release linking a
+    Discogs entry, the Discogs entries a MusicBrainz release links) carries that code or any code of
+    yours as strong, the disc ID set aside; (2) your disc ID unknown on X's pressing, never different:
+    every MusicBrainz release of it (X itself, or the scored ones linking the Discogs entry X) lists no
+    disc ID on the medium your files are (MEDIA_OF(mbid): its audio media, each {"position", "discs"};
+    None when the look-up failed - no proof; at most AT_MOST look-ups); a Discogs entry no scored
+    MusicBrainz release links is unknown (Discogs lists no disc IDs). Returns the keys marked."""
+    mb, dg = list(mb_scored or ()), list(dg_scored or ())
+    everyone = mb + dg
+    for x in everyone:
+        x.pop("sole_code", None)
+    answers = {}
+
+    def unknown_on(rel, box):
+        rid = str((rel.get("cand") or {}).get("id"))
+        if rid not in answers:
+            if len(answers) >= at_most:
+                return False
+            answers[rid] = media_of(rid)
+        media = answers[rid]
+        if not media:
             return False
-    return True
+        if box:
+            media = [m for m in media if int(m.get("position") or 0) == int(box)]
+        return bool(media) and all("discs" in m for m in media) and not any(m["discs"] for m in media)
+    marked = set()
+    for x in everyone:
+        if not _sole_base(x):
+            continue
+        c = x.get("cand") or {}
+        if c.get("source") == "discogs":
+            twins = [y for y in mb if str(c.get("id")) in linked_discogs(y.get("cand") or {})]
+            releases = twins
+        else:
+            links = linked_discogs(c)
+            twins = [y for y in dg if str((y.get("cand") or {}).get("id")) in links]
+            releases = [x]
+        own = {_key(x)} | {_key(t) for t in twins}
+        rank = copy_proves(x)
+        if any(_bare_rank(y) >= rank for y in everyone
+               if y is not x and _key(y) not in own and y.get("tracks_ok")):
+            continue
+        box = c.get("box_disc")
+        if not all(unknown_on(r, (r.get("cand") or {}).get("box_disc") or box) for r in releases):
+            continue
+        x["sole_code"] = True
+        marked.add(_key(x))
+    return marked
+
+
+def sole_code(x, pool) -> bool:
+    """REL-2 (owner, ARCHITECTURE_V2 1b item 4a; decision 47, narrowed after the reviews of
+    2026-12-08): X is proven by your barcode (or catalogue number) though your disc ID - a stronger
+    code - is on other pressings: X marked by mark_sole_codes (both databases looked at, your disc ID
+    looked up as unknown on it) and still nothing in POOL carrying your code as strongly (Radiohead -
+    I Might Be Wrong: your title's barcode on the 2007 box alone, its disc 6 listing no disc ID, your
+    disc ID on three standalone CDs)."""
+    if not _sole_base(x) or not x.get("sole_code"):
+        return False
+    return not any(_bare_rank(y) >= copy_proves(x) for y in pool or ()
+                   if y is not x and _key(y) != _key(x) and y.get("tracks_ok"))
 
 
 def pressing_proven(best, scored=(), twin=None) -> int:

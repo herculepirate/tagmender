@@ -4689,6 +4689,39 @@ def release_view(album, cand, cfg=None):
 # --- end of adapted code
 
 
+def disc_order_view(album, cand):
+    """TRK-8a: the release your files' own release ID names, its discs in another order than your
+    discs (Pavlov's Dog - Essential Recordings 1974-2018, Discogs 31787873: your disc 3 its disc 4,
+    your disc 4 its disc 3; the titles written otherwise, "Late November (Live 1990)"): each disc of
+    yours is the one disc of the release with its track count and every length within 3 s, in order.
+    The view as release_view's ("slots"). None unless every disc of yours finds exactly one such
+    disc, each a different one, every track of the release placed, and the order not the files' own."""
+    files, tracks = album.get("tracks") or [], cand.get("tracks") or []
+    if not tagged_release(album, cand) or len(files) < 2 or len(files) != len(tracks) \
+            or any(t.get("video") or not t.get("secs") for t in tracks) or any(not f.get("secs") for f in files):
+        return None
+    mine, theirs = {}, {}
+    for i, f in enumerate(files):
+        mine.setdefault(f.get("disc_tag") or f.get("disc") or 1, []).append(i)
+    for j, t in enumerate(tracks):
+        theirs.setdefault(t.get("disc") or 1, []).append(j)
+    if len(mine) < 2 or len(mine) != len(theirs):
+        return None
+    slots, used = [None] * len(files), set()
+    for d, idx in mine.items():
+        fit = [e for e, jdx in theirs.items() if len(jdx) == len(idx)
+               and all(abs(files[i]["secs"] - tracks[j]["secs"]) <= 3 for i, j in zip(idx, jdx))]
+        if len(fit) != 1 or fit[0] in used:
+            return None
+        used.add(fit[0])
+        for i, j in zip(idx, theirs[fit[0]]):
+            slots[i] = j
+    if slots == list(range(len(files))):
+        return None
+    return dict(cand, tracks=[tracks[j] for j in slots], slots=slots, missing={}, full_tracks=len(tracks),
+                reordered=True, disc_order=True)
+
+
 # DSC-21: two discs' files in one folder without disc tags, numbered each from 1 (Musica Nuda 2,
 # "001.Ct.flac" Come Together on CD1, "001.WJw.flac" Why Judy Why on CD2): each file is the
 # release's track of its own number whose title is the file's - its title tag, else its file
@@ -4777,6 +4810,9 @@ def disc_view(album, cand):
                 reordered=True, disc_view=True)
 
 
+_BRACKET_TAIL = re.compile(r"\s*[(\[][^()\[\]]*[)\]]\s*$")
+
+
 def _slots_why_not(album, s):
     """Why the files cannot be tagged as their own tracks of this release with the rest
     missing, or "": the release must be proven by more than its name (a disc ID or TOC,
@@ -4785,7 +4821,12 @@ def _slots_why_not(album, s):
     clues = s.get("clues") or {}
     proof = ("disc TOC" in clues or barcode_proves(s)
              or (s["code"].startswith("catalogue number") and s["code"] not in WEAK_BARCODES
-                 and "matrix" in clues))
+                 and "matrix" in clues)
+             # TRK-8a (2026-12-08, open to the owner): the release your files' own release ID names
+             # (any tagger's: a lead, TAG-2) - never trusted on that alone: every file's length must
+             # still fit its own track, below (Pavlov's Dog - Essential Recordings 1974-2018, Discogs
+             # 31787873: its discs 3 and 4 the other way round in your folders)
+             or tagged_release(album, s["cand"]))
     if not proof:
         return "nothing but its name says it is this release"
     if s.get("conflict"):
@@ -4797,7 +4838,10 @@ def _slots_why_not(album, s):
     # An Excibition for Group: Promenade" for "Promenade"), may still be the track's
     pairs = [(f["title"], c.get("title") or "") for f, c in zip(album["tracks"], s["cand"]["tracks"])
              if f.get("title")]
-    agree = sum(1 for a, b in pairs if track_titles_agree(a, b) or track_titles_agree(a.rsplit(": ", 1)[-1], b))
+    agree = sum(1 for a, b in pairs if track_titles_agree(a, b) or track_titles_agree(a.rsplit(": ", 1)[-1], b)
+                # (TRK-8a: discs placed by every length, a version's words aside - "Late November (Live
+                # 1990)" for "Late November")
+                or (s["cand"].get("disc_order") and track_titles_agree(_BRACKET_TAIL.sub("", a), _BRACKET_TAIL.sub("", b))))
     if pairs and agree < 0.9 * len(pairs):
         return "the files' titles do not fit their own tracks"
     return "" if n else "no files"
@@ -5564,7 +5608,7 @@ def score_candidate(album, cand, cfg, ocr_text=""):
         # for a release proven by more than its name (a disc ID or TOC, a barcode, a catalogue number
         # with the matrix: _slots_why_not) - the view never raises a release nothing else proves
         view = None if album.get("tracks") and len({t.get("disc") or 1 for t in cand["tracks"]}) < 2 \
-            else release_view(album, cand, cfg)
+            else (release_view(album, cand, cfg) or disc_order_view(album, cand))     # (TRK-8a)
         if view:
             s = score_candidate(album, view, cfg, ocr_text)
             if ((s.get("dur_frac") or 0) >= (dur_frac or 0) and (s.get("titles_agree") or 0) >= (titles_agree or 0)) \

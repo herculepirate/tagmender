@@ -685,3 +685,11 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    answer demanded listed lengths agreeing, and Place Pigalle's releases list none (its album sure by
    its catalogue number on the scans and 70 of 70 titles). The album-only answer now accepts what
    classify accepts for any release without lengths; the bootleg is still never exact without proof.
+38. **The files' own Discogs release is a checked candidate, its discs in any order (TRK-8a; mine,
+   2026-12-08, open to the owner):** the real test's Pavlov's Dog - Essential Recordings 1974-2018
+   (files naming Discogs 31787873, a Discogs-only 5CD box) went unresolved with another album as the
+   closest. The release the files name was fetched and scored (live, and from the local Discogs data),
+   but the owner's discs 3 and 4 are the release's 4 and 3, and TRK-8's re-ordering needed proof the
+   copy lacks. The release the files name may now be re-ordered disc by disc when every length fits
+   (verified by the layout, never trusted on the ID). Replayed offline: the box is the pick, 68 of 68
+   lengths; its pressing stays unproven (24-bit files are no rip of its CDs: Album only).

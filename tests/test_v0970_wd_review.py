@@ -9,6 +9,9 @@ W2 (DUP-1): two disc-looking folders side by side were never copies - "CD1 (copy
 duplicate rip (the same disc twice, both tagged disc 1) became two discs, matched as exact to a
 lookalike two-disc edition. Now only two whole disc names giving different discs, and not when every
 file of both carries one disc tag (match_albums._two_disc_dirs).
+W3 (SET-0): the whole-tree tie held an artist's own folder of originals that a twofer or an "Original
+Album Collection" also holds - never filed. No whole-tree tie in a folder plainly the artist's own
+(engine._plain_artist_folder); "Republika/Republika" and "<Artist> – The Collection" stay tied.
 Synthetic albums, mocked providers, a FakeDump index."""
 import os
 import sys
@@ -160,6 +163,36 @@ class W2DuplicateDiscFolders(bs.Base):
 
     def test_DUP1_W2_the_same_disc_twice_by_its_tags_is_no_second_disc(self):
         self.check("CD2")
+
+
+class W3ArtistFolderOfOriginals(bs.Base):
+    def moved(self, n, box_n, top):
+        for k in range(n):
+            self.box_disc(top, f"{1990 + k} - {s.WORDS[k]}", k)
+        box, *alone = self.build([("Original Album Collection", s.BOX[:box_n])] +
+                                 [(s.WORDS[k], [s.BOX[k]]) for k in range(n)])
+        dest = self.tmp / "filed"
+        dest.mkdir()
+        eng = self.engine(t10.DiscHttp(mb=[album_release(g, k) for k, g in enumerate(alone)]
+                                       + [s.box_release(box, "Original Album Collection", s.BOX[:box_n])]),
+                          operation="move", destination=str(dest))
+        plan = eng.plan(self.lib)
+        return sum(1 for a in plan["albums"] for fe in a.get("files") or ()
+                   if fe.get("op") == "move" and fe["src"].endswith(".flac"))
+
+    def test_SET0_W3_an_artist_folder_exactly_a_twofer_is_filed(self):
+        self.assertEqual(self.moved(2, 2, self.lib / INDEX_ARTIST), 8)
+
+    def test_SET0_W3_an_artist_folder_exactly_a_three_album_collection_is_filed(self):
+        self.assertEqual(self.moved(3, 3, self.lib / INDEX_ARTIST), 12)
+
+    def test_SET0_W3_a_self_titled_box_in_its_artist_folder_stays_tied(self):
+        # (c0471: the folder above is the artist's too - a box, not the artist's folder)
+        top = self.lib / INDEX_ARTIST / INDEX_ARTIST
+        for k in range(2):
+            self.box_disc(top, f"2002 - {s.WORDS[k]}", k)
+        self.build([(INDEX_ARTIST, s.BOX[:2])] + [(s.WORDS[k], [s.BOX[k]]) for k in range(2)])
+        self.assertEqual(len(engine.index_families(top)), 2)
 
 
 if __name__ == "__main__":

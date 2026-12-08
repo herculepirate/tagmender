@@ -1343,6 +1343,35 @@ def _whole_tree_exactly(parent, h) -> bool:
     return bool(every) and set(h.get("discs") or ()) == set(every) and len(set(h["discs"].values())) == len(every)
 
 
+def _plain_artist_folder(parent, h) -> bool:
+    """SET-0 (wave D review W3): PARENT is plainly an artist's own folder - its whole name (words in
+    brackets aside) is the artist, the release's (hypothesis H's) or its files' album artist, and the
+    folder above it is not that artist's too ("Republika/Republika" is a box in its artist's folder).
+    Its albums that a twofer or an "Original Album Collection" also holds are the albums they are:
+    no whole-tree tie (_whole_tree_exactly) there."""
+    def fold(t):
+        t = re.sub(r"[\(\[\{][^\)\]\}]*[\)\]\}]", " ", str(t or ""))
+        t = _title_fold(unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode())
+        return t[4:] if t.startswith("the ") else t
+    name = fold(parent.name)
+    if not name:
+        return False
+    who = {fold(h.get("artist"))}
+    for k in list(h.get("kids") or ())[:2]:
+        for _d, fs in (_kid_discs(Path(k)) or [])[:1]:
+            for f in fs[:1]:
+                try:
+                    m = ex.read_meta(f)
+                except Exception:                        # noqa: BLE001 - unreadable: no artist
+                    continue
+                who |= {fold(x) for x in (m.get("albumartist") or m.get("artist") or ())}
+    who.discard("")
+    if name not in who:
+        return False
+    up = parent.parent
+    return up == parent or not any(_artist_folder(up, a) for a in [h.get("artist")] + sorted(who) if a)
+
+
 def index_ties(parent, least=3, whole=False, loose=None) -> dict:
     """SET-0 (content): which music folders of PARENT one release of the local index holds together
     - {kid folder: {the other kid folders that release holds with it}} - from every disc's track
@@ -1371,7 +1400,8 @@ def index_ties(parent, least=3, whole=False, loose=None) -> dict:
             continue
         artist_folder = bool(h.get("artist")) and _artist_folder(parent, str(h["artist"]))
         if (artist_folder or not (named_set or _names_release(parent.name, str(h.get("title") or "")))) and \
-                not (whole and _whole_tree_exactly(parent, h)) and _kids_standalone(conn, h):
+                not (whole and _whole_tree_exactly(parent, h) and not _plain_artist_folder(parent, h)) and \
+                _kids_standalone(conn, h):
             # (albums each a release of its own - an "Original Album Series" holds them too - in an
             # artist's folder or a folder not named as that set, an inbox: the albums they are. A
             # box's discs that are no release of their own stay tied wherever they are)

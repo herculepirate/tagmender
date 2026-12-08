@@ -75,6 +75,9 @@ class DGL1_Linked(unittest.TestCase):
         out = run(mbr, mbr, res(d1, d2, status="review", source="discogs"))
         self.assertEqual(out["status"], "auto", out["why"])
         self.assertEqual(written(out), ("", []))
+        # (only one of the two scored: MusicBrainz still links two - which is yours is not known)
+        out = run(mbr, mbr, res(d1, status="review", source="discogs"))
+        self.assertEqual(written(out), ("", []))
 
     def test_DGL1_a_linked_release_your_copy_is_against_writes_none(self):
         mb = mb_by_barcode(links=["11"])

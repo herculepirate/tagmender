@@ -499,6 +499,19 @@ def catalogue_pick(out, final, ao, scored_all=()) -> bool:
     return True
 
 
+def discogs_beside(out, final, dg_res, rank, catalogue=False) -> None:
+    """DGL-1: a MusicBrainz pick written at REL-2's proven or catalogue tier (RANK, CATALOGUE: a
+    pick among a code's carriers) takes only the Discogs release mc.discogs_beside allows - its one
+    link scored clean, or one your copy's code proves as strongly - as "discogs_id" (and the only
+    one engine._discogs_twin may try, "discogs_ids"); none otherwise, whatever combine paired it
+    with (dg_twin) or MusicBrainz links. A Discogs pick is left as it is."""
+    best, summary = final.get("best"), out.get("best")
+    if not best or not summary or best["cand"].get("source") != "mb":
+        return
+    dgid = mc.discogs_beside(best, (dg_res or {}).get("scored") or (), rank, catalogue=catalogue)
+    summary["discogs_id"], summary["discogs_ids"] = dgid, [dgid] if dgid else []
+
+
 def pressing_proof(final, mb_res, dg_res) -> tuple:
     """PRF-1: (mc.pressing_proven's rank for FINAL's pick - its twin on the other database
     counting -, every candidate of both databases)."""
@@ -807,6 +820,7 @@ def decide(album, mb_res, dg_res, cfg, ocr_txt="", *, facts) -> dict:
             out["proof"] = rank
             if rank:
                 out["proof_facts"] = mc.pressing_facts(final["best"])     # (REL-2: the notes of a catalogue pick)
+                discogs_beside(out, final, dg_res, rank)
             if not rank:
                 ao = mc.unproven_album_only(final, scored_all, cfg, tie)
                 if ao:
@@ -816,6 +830,7 @@ def decide(album, mb_res, dg_res, cfg, ocr_txt="", *, facts) -> dict:
                     if twin and out.get("best") and not out["best"].get("mb_id"):
                         out["best"]["mb_id"] = twin["mb_id"]
                     if catalogue_pick(out, final, ao, scored_all):
+                        discogs_beside(out, final, dg_res, 1, catalogue=True)
                         ao = None
         if ao and ao.get("unproven"):
             # (PRF-1: the album is as sure as before - "auto" for the matcher's lists -, only its

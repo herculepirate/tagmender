@@ -589,3 +589,13 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    missing the whole-disc bound; c0864's layers split by TagMender's own tags on a second run.
    All five are being fixed with the watcher path driven in the tests; decision 26 counts as done
    only after that.
+28. **Wave D closed (mine, 2026-12-07, open to the owner):** the review's five findings fixed - the
+   watcher plans the folders one release ties together in one plan, and an album tied to a folder
+   outside its plan is tagged in place (never filed apart, from the watcher, the app or the CLI);
+   a copy folder or a disc ripped twice is never a second disc; an artist's own folder of the
+   originals a box also holds is filed again; a disc placed by name keeps the whole-disc bound; an
+   album's own layer tags read again keep it one album (c0864). Gates (--real, seed 11): boxes
+   (n=500) wrong moves 0, false identifications 4, wrong joins 0, right album 78.3 %; mix (n=1000)
+   right album 93.0 %, false identifications 5, wrong joins 0, wrong moves 0, idempotent 99.5 %.
+   Accepted limits: an inbox holding exactly a twofer's albums is kept in place; an album whose
+   tied sibling is not due waits in place until it is.

@@ -615,3 +615,14 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    folders of one box joined only on a second run, and that among alike holders it ignored the
    copy's disc IDs (a pseudo-release written while the official release carries them - against 1b
    item 4a). Fixes in progress; decision 29 counts only after them.
+31. **SET-2 done (mine, 2026-12-07, open to the owner; closes decision 30):** some discs of a box are
+   each mapped from their own folder to the disc the index found and must be written at that place
+   track for track, or nothing is written (owner's disc tags alone in one folder give nothing); a
+   box's untagged sibling disc folders are numbered from the index and joined on the first run;
+   among releases holding the discs alike, the one carrying the copy's disc IDs (rebuilt from
+   lossless rips, looked up in the index) is proven when it is the ONLY carrier, else an Official
+   release over a Pseudo-Release, else the closest as a guess (1b item 4a). Gates (--real, seed 11):
+   boxes (n=500) right album 87.1 % (from 78.3 at decision 26), idempotent 97.7 %, false
+   identifications 4, wrong joins 0, wrong moves 0; mix identical (93.0 %, 5, 0, 0, 99.5 %). Open:
+   SET-1's second run saw one disc's files twice (deduplicated, cause not found); the disc-ID proof
+   is new release-certainty logic - reviewed with DGL-1.

@@ -82,7 +82,7 @@ class DglocCase(unittest.TestCase):
 RELEASE_101 = {
     "id": 101, "status": "Accepted", "year": 1999,
     "resource_url": API + "releases/101",
-    "uri": "https://www.discogs.com/release/101-Ann-Bo-Cé-2-Songs-One",
+    "uri": "https://www.discogs.com/release/101-Ann-Bo-Ce-Songs-One",           # (as credited: the ANV)
     "artists": [
         {"name": "Ann & Bo", "anv": "", "join": "=", "role": "", "tracks": "", "id": 11,
          "resource_url": API + "artists/11"},
@@ -125,7 +125,8 @@ RELEASE_101 = {
     "extraartists": [
         {"name": "Dee", "anv": "", "join": "", "role": "Producer", "tracks": "A1 to A2", "id": 13,
          "resource_url": API + "artists/13"},
-        {"name": "Nobody", "anv": "", "join": "", "role": "Liner Notes", "tracks": ""}],
+        {"name": "Nobody", "anv": "", "join": "", "role": "Liner Notes", "tracks": "", "id": 0,
+         "resource_url": ""}],
 }
 
 
@@ -169,16 +170,28 @@ class DglocSearchTest(DglocCase):
         self.assertEqual(got["pagination"], {"page": 1, "pages": 1, "per_page": 15, "items": 1, "urls": {}})
         self.assertEqual(got["results"], [{
             "country": "UK", "format": ["Vinyl", "LP", "Album", "CD", "Album"],
-            "label": ["Lab", "Lab Two", "Pressing Co", "Pub"], "type": "release", "genre": ["Jazz"],
+            "label": ["Lab", "Lab Two", "Ser", "Pressing Co", "Pub"], "type": "release", "genre": ["Jazz"],
             "style": ["Modal"], "id": 101, "barcode": ["0 12345 67890 5", "LAB-001-A1", "999"],
-            "master_id": 500, "master_url": API + "masters/500", "uri": "/release/101-Ann-Bo-Cé-2-Songs-One",
-            "catno": "LAB-001", "title": "Ann & Bo = Cé (2) - Songs <One>", "resource_url": API + "releases/101",
+            "master_id": 500, "master_url": API + "masters/500", "uri": "/release/101-Ann-Bo-Ce-Songs-One",
+            "catno": "LAB-001", "title": "Ann & Bo = Ce* - Songs <One>", "resource_url": API + "releases/101",
             "format_quantity": 3, "formats": RELEASE_101["formats"], "year": "1999"}])
         # (the same digits spaced; another length of them is another barcode: Discogs' own search)
         self.assertEqual([r["id"] for r in self.get(SEARCH + "barcode=0%2012345%2067890%205")["results"]], [101])
         self.assertIsNone(dl.answer(SEARCH + "barcode=0012345678905"))
         # (a matrix or "Other" identifier is no barcode)
         self.assertIsNone(dl.answer(SEARCH + "barcode=999"))
+
+    def setUp(self):
+        dl.SEARCH_CATNO = True                 # (the catalogue-number searches below: switched on)
+
+    def tearDown(self):
+        dl.SEARCH_CATNO = False
+
+    def test_dgloc_search_catno_off_by_default(self):
+        # (the oracle: Discogs' catalogue number search matches a number's words anywhere)
+        dl.SEARCH_CATNO = False
+        self.assertIsNone(dl.answer(SEARCH + "catno=LAB1"))
+        self.assertEqual([r["id"] for r in self.get(SEARCH + "barcode=012345678905")["results"]], [101])
 
     def test_dgloc_search_catno_normalised(self):
         # (LAB-001, "LAB 1": one number as match_core.norm_code reads it - both releases)
@@ -348,6 +361,53 @@ class DglocSwitchTest(DglocCase):
 
 
 class DglocFormatTest(unittest.TestCase):
+    """The shapes the oracle against recorded Discogs answers settled (2026-12-07)."""
+
+    def test_dgloc_slug_as_discogs(self):
+        for text, want in (("Miles Sketches Of Spain", "Miles-Sketches-Of-Spain"),
+                           ("Blood, Sweat & Tears 3", "Blood-Sweat-Tears-3"),
+                           ("Joy Division 1977 - 1980", "Joy-Division-1977-1980"),
+                           ("Ravel Ma Mère l'Oye", "Ravel-Ma-Mère-lOye"),
+                           ("Billy Joel ビリー・ジョエル", "Billy-Joel-ビリージョエル"),
+                           ("Rétrospective !", "Rétrospective-"),
+                           ("Food Food²", "Food-Food²")):
+            with self.subTest(text=text):
+                self.assertEqual(dl.slug(text), want)
+        long = dl.slug("x" * 95 + " 雅典卫城")                     # (100 bytes of UTF-8, whole letters)
+        self.assertEqual(long, "x" * 95 + "-雅")
+        self.assertEqual(len(long.encode()), 99)
+
+    def test_dgloc_credit_names_and_sort(self):
+        artists = [{"name": "Musica Nuda", "join": "="}, {"name": "Petra Magoni", "join": "& "},
+                   {"name": "The Ferruccio Spinetti (2)", "anv": "Ferruccio"}]
+        self.assertEqual(dl._credit_names(artists), "Musica Nuda = Petra Magoni &  The Ferruccio Spinetti (2)")
+        self.assertEqual(dl._credit_names(artists, sort=True),
+                         "Musica Nuda = Petra Magoni &  Ferruccio Spinetti (2), The")
+        self.assertEqual(dl._credit_names(artists, shown=True), "Musica Nuda = Petra Magoni &  Ferruccio")
+        self.assertEqual(dl._credit_names([{"name": "A", "join": ","}, {"name": "B"}]), "A, B")
+
+    def test_dgloc_durations_and_headings(self):
+        for raw, want in (("3:5", "3:05"), ("09:53", "9:53"), ("4:03:1", "243:01"), ("315", ""), ("", ""),
+                          ("12:00", "12:00")):
+            with self.subTest(raw=raw):
+                self.assertEqual(dl.duration(raw), want)
+        # (a row without a position is a heading, also when it lists a length; sub-tracks carry no credits)
+        self.assertEqual(dl._api_track({"title": "Live At", "duration": "29:15"})["type_"], "heading")
+        sub = dl._api_track({"title": "Suite", "sub_tracks": [{"position": "1a", "title": "I",
+                                                               "extraartists": [{"name": "X", "id": 1}]}]})
+        self.assertEqual(sub["sub_tracks"], [{"position": "1a", "type_": "track", "title": "I", "duration": ""}])
+
+    def test_dgloc_search_item_names(self):
+        rec = {"id": 5, "title": "T", "artists": [{"name": "Dio (2)", "id": 1}], "labels": [{"name": "Anthem (5)",
+               "catno": "X1 "}], "formats": [{"name": "CD", "qty": "2", "descriptions": []},
+                                            {"name": "Box Set", "qty": "1", "descriptions": ["Limited"]}]}
+        got = dl.search_item(rec)
+        self.assertEqual((got["uri"], got["title"], got["label"], got["catno"], got["country"]),
+                         ("/release/5-Dio-T", "Dio (2) - T", ["Anthem"], "X1", "Unknown"))
+        self.assertEqual((got["format_quantity"], got["formats"][0]), (2, {"name": "CD", "qty": "2"}))
+        self.assertNotIn("year", got)
+        self.assertIsNone(dl.api_release(rec)["country"])
+
     def test_dgloc_released_formatted(self):
         for raw, want in (("1999", "1999"), ("1999-03-00", "Mar 1999"), ("1999-03-15", "15 Mar 1999"),
                           ("1999-00-00", "1999"), ("", ""), ("unknown", "unknown")):

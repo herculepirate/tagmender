@@ -13,10 +13,10 @@ shape, for the fields the engine reads - or None, and then the network is asked:
 * ``masters/<id>/versions?per_page=N``               only when every version fits on the one
   page (the order: by release date, then id - Discogs orders a year's versions by popularity,
   which the dump does not give)
-* ``database/search?type=release&per_page=N&barcode=X`` or ``...&catno=X`` - that parameter
-  alone (no artist, label or title: those are Discogs' free-text search) - only when the dump
-  has between 1 and N releases carrying that barcode (digits) or catalogue number
-  (match_core.norm_code)
+* ``database/search?type=release&per_page=N&barcode=X`` - that parameter alone (no artist,
+  label or title: those are Discogs' free-text search) - only when the dump has between 1 and
+  N releases carrying that barcode (its digits, exactly); a catalogue number search only with
+  SEARCH_CATNO (off: Discogs matches a number's words anywhere)
 
 Anything else - masters/<id> (the dump's masters have no tracklist), artists, a free-text
 search, another parameter, a page past the first, an id or code not in the data - is None. A
@@ -53,6 +53,11 @@ MAX_PER_PAGE = 100
 
 # kinds of the code table
 K_BARCODE, K_CATNO = 0, 1
+#: Answer ``database/search?...&catno=X`` from the catalogue numbers. Off: Discogs' catalogue
+#: number search matches the number's words anywhere ("MAS 70": 498 releases), so the dump's
+#: exact numbers are not its answer (tools/discogs_local_oracle.py, 2026-12-07: 76 of 132
+#: answers listed other releases). The numbers stay indexed.
+SEARCH_CATNO = False
 
 DDL = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
@@ -579,7 +584,7 @@ def _search(conn, params):
         if not re.fullmatch(r"[\d\s-]+", value or ""):
             return None
         kind, key = K_BARCODE, barcode_key(value)
-    elif name == "catno":
+    elif name == "catno" and SEARCH_CATNO:
         kind, key = K_CATNO, catno_key(value)
     else:
         return None
@@ -623,34 +628,39 @@ def released_formatted(released) -> str:
 
 
 def slug(text: str) -> str:
-    """The words of a Discogs page address ("Miles Davis - Sketches Of Spain" ->
-    "Miles-Davis-Sketches-Of-Spain")."""
-    return "-".join(re.findall(r"\w+", str(text or "")))
+    """The words of a Discogs page address, as Discogs makes them: letters and digits kept,
+    other signs dropped, each run of spaces and dashes one "-", at most 100 bytes of UTF-8 ("Miles
+    - Sketches Of Spain" -> "Miles-Sketches-Of-Spain", "Ma Mère l'Oye" -> "Ma-Mère-lOye")."""
+    s = re.sub(r"[\s-]+", "-", re.sub(r"[^\w\s-]|_", "", str(text or "")))
+    return s.encode()[:100].decode(errors="ignore")
 
 
-def _credit_names(artists) -> str:
-    """A release's artists as Discogs writes them in its search titles and artists_sort: each
-    name, its join word between ("Musica Nuda = Petra Magoni & Ferruccio Spinetti")."""
+def _credit_names(artists, sort=False, shown=False) -> str:
+    """A release's artists with their join words between, as Discogs writes them ("Musica Nuda
+    = Petra Magoni &  Ferruccio Spinetti": a join word's own spaces kept). SORT: each name with a
+    leading "The" put last ("Dave Brubeck Quartet, The": Discogs' artists_sort). SHOWN: each as
+    credited (its ANV: the words of a page address)."""
     out = ""
     for i, a in enumerate(artists or ()):
-        out += a.get("name", "")
+        name = (a.get("anv") or a.get("name", "")) if shown else a.get("name", "")
+        if sort and name.startswith("The "):
+            name = name[4:] + ", The"
+        out += name
         j = a.get("join", "")
         if i < len(artists) - 1:
-            out += (" " + j + " ") if j and j != "," else (", " if j == "," else " ")
-    return re.sub(r"\s+", " ", out).strip()
+            out += ", " if j.strip() == "," else (" " + j + " ") if j else " "
+    return out.strip()
 
 
 def _api_artist(a):
-    out = {"name": a.get("name", ""), "anv": a.get("anv", ""), "join": a.get("join", ""),
-           "role": a.get("role", ""), "tracks": a.get("tracks", "")}
-    if "id" in a:
-        out["id"] = a["id"]
-        out["resource_url"] = f"{API}artists/{a['id']}"
-    return out
+    i = a.get("id") or 0
+    return {"name": a.get("name", ""), "anv": a.get("anv", ""), "join": a.get("join", ""),
+            "role": a.get("role", ""), "tracks": a.get("tracks", ""), "id": i,
+            "resource_url": f"{API}artists/{i}" if i else ""}
 
 
 def _entity(x, etype, ename):
-    out = {"name": x.get("name", ""), "catno": x.get("catno", ""), "entity_type": etype,
+    out = {"name": x.get("name", ""), "catno": str(x.get("catno") or "").strip(), "entity_type": etype,
            "entity_type_name": ename}
     if "id" in x:
         out["id"] = x["id"]
@@ -658,18 +668,38 @@ def _entity(x, etype, ename):
     return out
 
 
+def duration(raw) -> str:
+    """A track length as Discogs' API gives it: minutes and seconds ("09:53" -> "9:53",
+    "4:03:1" -> "243:01"); "" for what is no length ("315")."""
+    m = re.fullmatch(r"\s*(\d+)(?::(\d+))(?::(\d+))?\s*", str(raw or ""))
+    if not m:
+        return ""
+    parts = [int(x) for x in m.groups() if x is not None]
+    secs = 0
+    for x in parts:
+        secs = secs * 60 + x
+    return f"{secs // 60}:{secs % 60:02d}"
+
+
 def _api_track(t, sub=False):
+    """One row of a tracklist: a row without a position is a heading (an index when it has
+    sub-tracks); a sub-track carries no credits in the API."""
     out = {"position": t.get("position", ""),
            "type_": "index" if t.get("sub_tracks") else
-           "heading" if not sub and not t.get("position") and not t.get("duration") else "track",
+           "heading" if not sub and not t.get("position") else "track",
            "title": t.get("title", "")}
-    for k in ("artists", "extraartists"):
-        if t.get(k):
-            out[k] = [_api_artist(a) for a in t[k]]
-    out["duration"] = t.get("duration", "")
+    if not sub:
+        for k in ("artists", "extraartists"):
+            if t.get(k):
+                out[k] = [_api_artist(a) for a in t[k]]
+    out["duration"] = duration(t.get("duration"))
     if t.get("sub_tracks"):
         out["sub_tracks"] = [_api_track(s, True) for s in t["sub_tracks"]]
     return out
+
+
+def _identifier(i):
+    return dict(i)
 
 
 def api_release(rec) -> dict:
@@ -680,9 +710,9 @@ def api_release(rec) -> dict:
         "id": rid, "status": rec.get("status") or "Accepted",
         "year": _year(rec.get("released")),
         "resource_url": f"{API}releases/{rid}",
-        "uri": f"{SITE}release/{rid}-{slug(_credit_names(artists) + ' ' + rec.get('title', ''))}",
+        "uri": f"{SITE}release/{rid}-{slug(_credit_names(artists, shown=True) + ' ' + rec.get('title', ''))}",
         "artists": [_api_artist(a) for a in artists],
-        "artists_sort": _credit_names(artists),
+        "artists_sort": _credit_names(artists, sort=True),
         "labels": [_entity(x, "1", "Label") for x in rec.get("labels") or ()],
         "series": [_entity(x, "2", "Series") for x in rec.get("series") or ()],
         "companies": [_entity(x, x.get("entity_type", ""), x.get("entity_type_name", ""))
@@ -691,8 +721,7 @@ def api_release(rec) -> dict:
         "data_quality": rec.get("data_quality", ""),
         "format_quantity": sum(_int(f.get("qty")) or 0 for f in rec.get("formats") or ()),
         "title": rec.get("title", ""),
-        "country": rec.get("country", ""),
-        "identifiers": [dict(i) for i in rec.get("identifiers") or ()],
+        "identifiers": [_identifier(i) for i in rec.get("identifiers") or ()],
         "genres": list(rec.get("genres") or ()),
         "styles": list(rec.get("styles") or ()),
         "tracklist": [_api_track(t) for t in rec.get("tracklist") or ()],
@@ -703,6 +732,7 @@ def api_release(rec) -> dict:
     if rec.get("released"):
         out["released"] = rec["released"]
         out["released_formatted"] = released_formatted(rec["released"])
+    out["country"] = rec.get("country") or None          # (null when the release names none)
     if rec.get("notes"):
         out["notes"] = rec["notes"]
     if rec.get("extraartists"):
@@ -735,15 +765,23 @@ def version_item(rec) -> dict:
     }
 
 
+def _unnumbered(name: str) -> str:
+    """A name without the number Discogs gives one of several of that name ("Anthem (5)")."""
+    return re.sub(r"\s+\(\d+\)$", "", name or "")
+
+
 def search_item(rec) -> dict:
     """One result of GET /database/search?type=release for a record."""
     rid = rec["id"]
-    title = f"{_credit_names(rec.get('artists'))} - {rec.get('title', '')}"
+    shown = _credit_names([dict(a, name=a["anv"] + "*") if a.get("anv") else a for a in rec.get("artists") or ()])
+    title = f"{shown} - {rec.get('title', '')}"
     labels = rec.get("labels") or []
+    fmts = rec.get("formats") or ()
     out = {
-        "country": rec.get("country", ""),
+        "country": rec.get("country") or "Unknown",
         "format": _format_words(rec),
-        "label": [x.get("name", "") for x in labels] + [x.get("name", "") for x in rec.get("companies") or ()],
+        "label": [_unnumbered(x.get("name", ""))
+                  for x in [*labels, *(rec.get("series") or ()), *(rec.get("companies") or ())]],
         "type": "release",
         "genre": list(rec.get("genres") or ()),
         "style": list(rec.get("styles") or ()),
@@ -751,12 +789,16 @@ def search_item(rec) -> dict:
         "barcode": [i.get("value", "") for i in rec.get("identifiers") or ()],
         "master_id": rec.get("master_id") or 0,
         "master_url": f"{API}masters/{rec['master_id']}" if rec.get("master_id") else None,
-        "uri": f"/release/{rid}-{slug(title)}",
-        "catno": labels[0].get("catno", "") if labels else "",
+        "uri": f"/release/{rid}-" + urllib.parse.quote(
+            slug(_credit_names([dict(a, name=_unnumbered(a.get("name", ""))) for a in rec.get("artists") or ()],
+                               shown=True) + " " + rec.get("title", "")), safe="-"),
+        "catno": str(labels[0].get("catno") or "").strip() if labels else "",
         "title": title,
         "resource_url": f"{API}releases/{rid}",
-        "format_quantity": sum(_int(f.get("qty")) or 0 for f in rec.get("formats") or ()),
-        "formats": [dict(f) for f in rec.get("formats") or ()],
+        # (a "Box Set" or "All Media" entry not counted, unlike the release's format_quantity)
+        "format_quantity": sum(_int(f.get("qty")) or 0 for f in fmts
+                               if f.get("name") not in ("Box Set", "All Media")),
+        "formats": [{k: v for k, v in f.items() if k != "descriptions" or v} for f in fmts],
     }
     if _year(rec.get("released")):
         out["year"] = str(_year(rec.get("released")))

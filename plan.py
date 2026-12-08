@@ -161,6 +161,9 @@ class Proposal:
     # VIN-10: "vinyl" when the copy's own evidence says it is a vinyl rip (match_albums
     # _media_hint: its folder name, rip notes, source tag, sides), whatever release is written
     copy_media: str = ""
+    # BAR-14 / BAR-19: the barcodes your folder name and album title give, as the matcher read them
+    # (the title before TagMender's job, the folder's first name: REP-1) - for DSC-12a
+    own_barcodes: list = field(default_factory=list)
     # TAG-3: the release ID fields your files hold for another release, which your copy proves
     # this one over (engine._one_release): the plan writes the release at the replace threshold
     release_proven_over: list = field(default_factory=list)

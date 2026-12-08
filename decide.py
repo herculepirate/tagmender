@@ -827,6 +827,7 @@ def decide(album, mb_res, dg_res, cfg, ocr_txt="", *, facts) -> dict:
     # VIN-10 / ED-5: what the copy itself is made from, by its own evidence (a vinyl rip: named so
     # and never "[HD]", its pressing proven or not)
     out["copy_media"] = "vinyl" if mc.record_copy(album) == "vinyl" else ""      # (never a CD rip of a "CD + LP" set)
+    out["own_barcodes"] = sorted(album.get("folder_barcodes") or ())             # (BAR-14 / BAR-19: DSC-12a's)
     note_barcode_sources(out, album)
     note_gnudb(out, album, final)
     # (reporting only: what the scans showed about the pick, and how it was found)

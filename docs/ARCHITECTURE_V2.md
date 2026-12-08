@@ -825,6 +825,29 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    is below organize_min_confidence is tagged where it is, the move offered, not filed unasked. More of
    them are to be filed by better evidence (codes from folder names and scans, Discogs-only releases in
    the content index), not by lowering the rule. Decisions 37-43 stay mine, open to the owner.
+
+45. **A barcode in your files' album title is your copy's barcode (BAR-19) (mine, 2026-12-08, open to the
+   owner):** the owner's real test, case 20 (Radiohead - I Might Be Wrong, disc 6 of the 2007 7CD box, its
+   release IDs removed): every file's album tag reads "I Might Be Wrong. Live Recordings [7CD LTD Edn 2007
+   Box Set #5099951722920]", the box's barcode (Discogs 1216703, MusicBrainz 5fdd4427); TagMender read
+   barcodes from barcode tags and the folder name only (BAR-14), so it never searched it and wrote a
+   standalone CD by a disc ID on five pressings (catalogue tier). Now a 12- or 13-digit number standing
+   alone in every file's album title, its check digit valid, is read as BAR-14's folder-name barcode (the
+   owner's own words, never another tagger's), searched, and proves the release carrying it alone when that
+   release's disc fits the files (BOX-3: track count, titles in order, listed lengths). DSC-12a ("a disc ID
+   proves the disc, not the box") counts such a barcode - and BAR-14's folder-name one - as the files'
+   code of the box. On several pressings it stays REL-2's catalogue tier; one failing its check digit is
+   no barcode. Note: the files' own Discogs ID 2412294 (the real test's ground truth) is the box on a
+   memory stick (WAV), not the CD box the barcode names; with the IDs kept, the barcode now names 1216703.
+   *Amended (mine, 2026-12-08, open to the owner), after two reviews:* (a) the title's barcode is
+   compared without leading zeros, as the tags' codes are (a 0-leading EAN-13 or its UPC-A form). (b) A
+   title barcode equal to the barcode in the tags, when another tagger wrote the tags, is that tagger's
+   word (its script's "%album% [%barcode%]"; TAG-2, decision 36), never your copy's; one your folder name
+   names too stays yours (BAR-14). Case 20's files carry no barcode tag, so their title barcode still
+   proves. (c) DSC-12a reads your folder-name and title barcodes as the matcher read them (the title as
+   before TagMender's job, the folder's first name: REP-1), so an album an earlier job tagged is repaired
+   as a fresh copy would be; and they promote TagMender's own earlier guess of that release (TIR-1 keeps
+   only the codes that job wrote from counting).
 46. **The box's barcode over the release the files name (owner, 2026-12-08):** for the real test's
    Radiohead folder (disc of a 7CD box; files tagged with Discogs 2412294, the Memory Stick edition; the
    album titles and the parent folder carry the CD box's barcode 5099951722920, Discogs 1216703 / MB

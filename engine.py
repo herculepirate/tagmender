@@ -4151,6 +4151,7 @@ class Engine:
             scans_of(prop, self._last_out)     # (reporting only)
             # VIN-10: the copy is a vinyl rip by its own evidence (the plan names it so, never "[HD]")
             prop.copy_media = str((self._last_out or {}).get("copy_media") or "")
+            prop.own_barcodes = list((self._last_out or {}).get("own_barcodes") or ())   # (DSC-12a)
         else:
             # (VIN-10: a release you chose, a split's version, an album in parts - each read alone)
             for p in [prop] + list(getattr(prop, "parts", None) or []):
@@ -5934,14 +5935,18 @@ class Engine:
         metas = [ex.read_meta(f) for f in g.files]
         codes = {mc.norm_code(x) for m in metas for k in ("barcode", "catalognumber", "musicbrainz_albumid")
                  for x in (m.get(k) or ()) if x}
-        mine = {mc.norm_code(x) for t in ts for k in ("barcode", "catalognumber", "musicbrainz_albumid")
+        # (BAR-14 / BAR-19: the barcodes your folder name and album title give, as the matcher read
+        # them - the title before TagMender's job, the folder's first name (REP-1); never what that job
+        # wrote, so a guess of it they name is no guess: TIR-1 below holds the tags' codes only)
+        own = {mc.norm_code(x) for x in getattr(prop, "own_barcodes", None) or ()} - {""}
+        mine ={mc.norm_code(x) for t in ts for k in ("barcode", "catalognumber", "musicbrainz_albumid")
                 for x in (t.get(k) or ()) if x} | {mc.norm_code(rid)}
         # (TIR-1: the box's IDs, codes and title TagMender's own earlier job wrote as this guess are no
         # evidence on a later run - the disc stays the guess it was)
         guess = next((m for m in map(_own_guess, metas) if m), None)
         # (the release compared exactly: "discogs:908+<mbid>" names 908 and that MBID, never 90)
         own_guess = bool(guess and rid and rid in {x.split(":", 1)[-1] for x in guess.group(1).split("+")})
-        if codes & mine and not own_guess:
+        if (codes & mine and not own_guess) or own & mine:
             return prop                                  # (the files say the box)
         # DSC-12a: a disc your copy does not prove - no rip log whose exact disc ID is on that disc of
         # the release, nor its barcode, catalogue number or release ID in the files - is matched to

@@ -100,6 +100,57 @@ class SET2PartialBox(SET2Base):
                          [(p.source_dir, p.status, p.release_id) for p in props])
 
 
+
+class SET2A1TaggedAsAnotherAlbum(SET2Base):
+    """A1 (2026-12-08, decision 41; c0639: five discs of AC/DC's "Bonfire", every file tagged so, taken
+    by their lengths as discs 8 and 21-24 of a 27-disc "The Complete Collection")."""
+
+    def tagged(self, ks, album, disc_titles=None):
+        top = self.lib / "Stuff" / "rip"
+        for k in ks:
+            folder = top / f"CD {k + 1}"
+            for i, s in enumerate(BOX8[k]):
+                flac(folder, f"{i + 1:02d}.flac", s, freq=300 + 40 * k + 9 * i, title=f"T{k}{i}", track=str(i + 1),
+                     album=album if album is not None else (disc_titles or {})[k],
+                     albumartist="Miles Davis", artist="Miles Davis")
+        from test_release_index import FakeDump, _quiet
+        import release_index as ri
+        d = FakeDump(seed=11)
+        gid = d.add_release("Gathered", [{"lengths": [x * 1000 for x in m], "title": WORDS[n]}
+                                         for n, m in enumerate(BOX8)])[1]
+        dump = self.tmp / "dump.tar.bz2"
+        d.write(dump)
+        ri.build_index(dump, ri.default_index_path(), progress=_quiet, decompressor="python")
+        eng = self.engine(t10.DiscHttp(mb=[box_release(gid)]))
+        return gid, eng.proposals(self.lib)
+
+    def taken(self, gid, props):
+        return any(p.status == "identified" and p.release_id == gid for p in props)
+
+    def test_SET2_A1_discs_tagged_as_another_album_take_nothing(self):
+        gid, props = self.tagged([1, 3], "Bonfire")
+        self.assertFalse(self.taken(gid, props), [(p.source_dir, p.status, p.release_id) for p in props])
+
+    def test_SET2_A1_discs_tagged_as_the_box_are_its_discs(self):
+        gid, props = self.tagged([1, 3], "Gathered")
+        self.assertTrue(self.taken(gid, props), [(p.source_dir, p.status, p.release_id, p.reason) for p in props])
+
+    def test_SET2_A1_a_disc_tagged_as_its_own_discs_title_is_the_boxs(self):
+        import release_index as ri
+        gid, _props = self.tagged([3], None, {3: "Delta"})
+        conn = engine._index_conn()
+        files = sorted((self.lib / "Stuff" / "rip" / "CD 4").glob("*.flac"))
+        h = {"title": "Gathered", "release": ri.release_id_for_gid(conn, gid), "mapping": {0: 4}}
+        self.assertFalse(engine._part_tags_other_album(conn, h, [(None, files)]))
+        self.assertTrue(engine._part_tags_other_album(conn, dict(h, mapping={0: 3}), [(None, files)]))
+        # (gate 2026-12-08, c0224: a release holding the discs alike titled as the tags - the album's
+        # entry in another wording - is no other album)
+        h3 = dict(h, mapping={0: 3})
+        alike = {"title": "Delta", "mapping": {0: 1}}
+        self.assertFalse(engine._part_tags_other_album(conn, h3, [(None, files)], [h3, alike]))
+        self.assertTrue(engine._part_tags_other_album(conn, h3, [(None, files)], [h3, dict(alike, mapping={1: 1})]))
+
+
 class SET2WrittenDisc(SET2Base):
     """Review of SET-2 (S1, 2026-12-07): the disc the index proved is the disc written, wherever the
     files sit and whatever disc numbers the owner's own tags carry - or nothing is written."""
@@ -266,6 +317,130 @@ class SET2PickAmongPressings(SET2Base):
         self.assertEqual(pl.pressing_tier_of(p), "proven")
         self.assertTrue(any("disc ID" in n for n in p.notes), p.notes)
 
+    def _tag(self, tops, **tags):
+        import mutagen.flac
+        for t in tops:
+            for f in t.glob("*.flac"):
+                m = mutagen.flac.FLAC(f)
+                for k, v in tags.items():
+                    m[k] = v
+                m.save()
+
+    def test_SET2_C_disc_ids_with_files_tagged_as_a_bigger_set_prove_no_pressing(self):
+        # (decision 43, c0503: the disc IDs prove the CDs, not a product of fewer discs than your files say)
+        import plan as pl
+        tops = [self.cd_disc(self.lib / "Stuff" / f"GatheredDisc{k + 1}", k) for k in (0, 1)]
+        g1, g2 = self.two_pressings({k: self.disc_id(t) for k, t in enumerate(tops)}, media=BOX8[:4])
+        self._tag(tops, totaldiscs="10")
+        engine._INDEX_CONN.__dict__.clear()
+        eng = self.engine(t10.DiscHttp(mb=[box_release(g, media=BOX8[:4]) for g in (g1, g2)]))
+        props = [p for p in eng.proposals(self.lib) if p.files and p.status == "identified"]
+        self.assertTrue(props)
+        self.assertFalse([p for p in props if pl.pressing_tier_of(p) == "proven"],
+                         [(p.release_id, pl.pressing_tier_of(p), p.notes) for p in props])
+
+    def test_SET2_C_tags_say_other_product(self):
+        from types import SimpleNamespace
+        top = self.cd_disc(self.lib / "Stuff" / "D1", 0)
+        parts = [SimpleNamespace(files=sorted(top.glob("*.flac")))]
+        info = {"audio": 4, "title": "Gathered"}
+        self.assertFalse(engine._tags_say_other_product(parts, info, None, "g"))
+        self._tag([top], totaldiscs="4", album="Gathered (Remastered)")
+        self.assertFalse(engine._tags_say_other_product(parts, info, None, "g"))
+        self._tag([top], totaldiscs="10")
+        self.assertTrue(engine._tags_say_other_product(parts, info, None, "g"))
+        self._tag([top], totaldiscs="4", album="1980–1981")
+        self.assertTrue(engine._tags_say_other_product(parts, info, None, "g"))
+
+
+
+class SET2CSecondReview(SET2PickAmongPressings):
+    """Second review of decisions 41 and 43 (2026-12-08): C compares your tags with the carrier of your
+    disc IDs - its own title (a Pseudo-Release of the same discs too), every medium of it as a tagger
+    counts them -, not with the index's top holder; one holder alone is never a pressing proven by
+    lengths (1b 4a); A1 covers sibling folders joined as some discs of a box (SET-1)."""
+
+    def index(self, releases):
+        """[(title, media dicts, status id)] -> gids (status 4: Pseudo-Release)."""
+        import release_index as ri
+        from test_release_index import FakeDump, _quiet
+        d = FakeDump(seed=11)
+        d.add("release_status", id=4, name="Pseudo-Release")
+        gids = []
+        for title, media, status in releases:
+            _r, g = d.add_release(title, media)
+            d.rows["release"][-1][ri._COLS["release"]["status"]] = status
+            gids.append(g)
+        dump = self.tmp / "dump.tar.bz2"
+        d.write(dump)
+        ri.default_index_path().unlink(missing_ok=True)
+        ri.build_index(dump, ri.default_index_path(), progress=_quiet, decompressor="python")
+        engine._INDEX_CONN.__dict__.clear()
+        return gids
+
+    def files(self, **tags):
+        from types import SimpleNamespace
+        top = self.lib / "Stuff" / "D1"
+        if not top.exists():
+            self.untagged_disc(top, 0)
+        self._tag([top], **tags)
+        return [SimpleNamespace(files=sorted(top.glob("*.flac")))]
+
+    def test_SET2_C_compares_with_the_carriers_title_not_the_top_holders(self):
+        cd = [{"lengths": [x * 1000 for x in BOX8[0]]}]
+        x, y, pseudo = self.index([("Xanadu Nights", cd, 1), ("Yellow Morning", cd, 1), ("Yellow Morning (EN)", cd, 4)])
+        conn = engine._index_conn()
+        info = {"audio": 1, "title": "Xanadu Nights"}          # (the index's top holder: X; the carrier: Y)
+        self.assertTrue(engine._tags_say_other_product(self.files(album="Xanadu Nights"), info, conn, y, [x, y]))
+        self.assertFalse(engine._tags_say_other_product(self.files(album="Yellow Morning"), info, conn, y, [x, y]))
+        # (a Pseudo-Release holding the same discs: the same product under a translated title)
+        self.assertFalse(engine._tags_say_other_product(self.files(album="Yellow Morning (EN)"), info, conn, y,
+                                                        [y, pseudo]))
+
+    def test_SET2_C_a_total_counting_a_dvd_is_no_bigger_set(self):
+        cd = {"lengths": [x * 1000 for x in BOX8[0]]}
+        (g,) = self.index([("Gathered", [cd, dict(cd, lengths=[x * 1000 for x in BOX8[1]]),
+                                         {"lengths": [600_000], "fmt": 3}], 1)])
+        conn = engine._index_conn()
+        info = {"audio": 2, "title": "Gathered"}
+        self.assertFalse(engine._tags_say_other_product(self.files(totaldiscs="3"), info, conn, g, [g]))
+        self.assertTrue(engine._tags_say_other_product(self.files(totaldiscs="4"), info, conn, g, [g]))
+
+    def test_SET2_one_holder_found_by_lengths_alone_is_no_proven_pressing(self):
+        import plan as pl
+        top = self.lib / "Stuff"
+        for k in (0, 1):
+            self.untagged_disc(top / f"GatheredDisc{k + 1}", k)
+        (gid,) = self.index([("Gathered", [{"lengths": [x * 1000 for x in m]} for m in BOX8[:4]], 1)])
+        eng = self.engine(t10.DiscHttp(mb=[box_release(gid, media=BOX8[:4])]))
+        props = [p for p in eng.proposals(self.lib) if p.files]
+        self.assertEqual([(p.status, p.release_id) for p in props], [("identified", gid)],
+                         [(p.source_dir, p.status, p.release_id, p.reason) for p in props])
+        self.assertEqual(pl.pressing_tier_of(props[0]), "inferred", props[0].notes)
+        self.assertTrue(props[0].guessed_pick)
+
+    def test_SET2_one_holder_carrying_the_disc_ids_is_proven(self):
+        import plan as pl
+        tops = [self.cd_disc(self.lib / "Stuff" / f"GatheredDisc{k + 1}", k) for k in (0, 1)]
+        ids = [self.disc_id(t) for t in tops]
+        (gid,) = self.index([("Gathered", [dict(lengths=[x * 1000 for x in m], discid=ids[n] if n < 2 else None)
+                                           for n, m in enumerate(BOX8[:4])], 1)])
+        eng = self.engine(t10.DiscHttp(mb=[box_release(gid, media=BOX8[:4])]))
+        props = [p for p in eng.proposals(self.lib) if p.files and p.status == "identified"]
+        self.assertEqual([pl.pressing_tier_of(p) for p in props], ["proven"], [p.notes for p in props])
+
+    def test_SET1_A1_sibling_folders_tagged_as_another_album_are_not_joined(self):
+        top = self.lib / "Stuff"
+        for k in (1, 3):
+            folder = top / f"Bonfire CD{k + 1}"
+            for i, sec in enumerate(BOX8[k]):
+                flac(folder, f"{i + 1:02d}.flac", sec, freq=300 + 40 * k + 9 * i, title=f"T{k}{i}",
+                     track=str(i + 1), album="Bonfire", albumartist="Miles Davis", artist="Miles Davis")
+        (gid,) = self.index([("Gathered", [{"lengths": [x * 1000 for x in m]} for m in BOX8], 1)])
+        eng = self.engine(t10.DiscHttp(mb=[box_release(gid)]))
+        props = eng.proposals(self.lib)
+        self.assertFalse([p for p in props if p.status == "identified" and p.release_id == gid],
+                         [(p.source_dir, p.status, p.release_id) for p in props])
 
 if __name__ == "__main__":
     unittest.main()

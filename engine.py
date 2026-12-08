@@ -1443,6 +1443,104 @@ def index_loose_ties(parent) -> dict:
     return loose
 
 
+def index_named_sets(parent) -> list:
+    """SET-0 (decision 39): the releases of the index that hold two or more of PARENT's folders (all or
+    most of their discs there: _tying) when PARENT's name names the release's title - the folder is
+    that release's, a box - each {"own": its folders, "fits": {another folder of PARENT: the missing
+    audio disc positions it can be}}. A folder can be a missing disc when it is one disc whose track
+    count is that disc's, one either way (a disc whose lengths drifted beyond the index's). A release
+    with no disc missing fits nothing. No position is taken here: which folder holds which is
+    named_ties' (a maximum matching, over the folders the caller allows). Never an artist's own folder
+    ("Band J", "Band J - Live") by the release's credit or its folders' own album artists, unless its
+    whole name is the release's title and not an artist's name ("Atheist – The Collection" holding
+    three of that box's four discs). [] without an index."""
+    parent = Path(parent)
+    conn = _index_conn()
+    out = []
+    hyps = index_kid_sets(parent)
+    if not hyps or conn is None:
+        return out
+    try:
+        every = sorted((Path(e.path) for e in os.scandir(parent) if e.is_dir(follow_symlinks=False)
+                        and not e.name.startswith(".")), key=lambda d: ma._natural_key(d.name))
+    except OSError:
+        return out
+    import release_index
+    for h in hyps:
+        title = str(h.get("title") or "")
+        if not _tying(h, 2) or not _names_release(parent.name, title):
+            continue
+        who = {str(h.get("artist") or "")}
+        for k in list(h["kids"])[:3]:
+            for _d, fs in (_kid_discs(Path(k)) or [])[:1]:
+                for f in fs[:1]:
+                    try:
+                        m = ex.read_meta(f)
+                    except Exception:                    # noqa: BLE001 - unreadable: no artist
+                        continue
+                    who |= {str(x) for x in (m.get("albumartist") or m.get("artist") or ()) if str(x).strip()}
+        who.discard("")
+        if any(_artist_folder(parent, a) for a in who) and \
+                (_title_fold(parent.name) != _title_fold(title) or
+                 any(_title_fold(title) == _title_fold(a) for a in who)):
+            continue
+        own = {Path(k) for k in h["kids"]}
+        fits = {}
+        missing = set(h.get("missing") or ())
+        if missing:
+            try:
+                media = (release_index.release_info(conn, h["release"]) or {}).get("media") or ()
+            except Exception:                            # noqa: BLE001 - a broken index: its folders only
+                media = ()
+            free = {m["position"]: int(m.get("track_count") or len(m.get("lengths_ms") or ()))
+                    for m in media if m.get("is_audio") and m["position"] in missing}
+            for k in every:
+                if k in own:
+                    continue
+                discs = _kid_discs(k) or []
+                if len(discs) != 1:
+                    continue
+                ps = {q for q, n in free.items() if abs(n - len(discs[0][1])) <= 1}
+                if ps:
+                    fits[k] = ps
+        out.append({"own": own, "fits": fits})
+    return out
+
+
+def named_ties(sets, allowed=None) -> dict:
+    """SET-0 (decision 39): {folder: (the folders it is held with, whether it is one of the release's
+    own folders)} from index_named_sets' SETS: each release's own folders, and the folders that can be
+    its missing discs ALLOWED(folder) admits (the plan: those no proof files), each on a different
+    missing disc - a maximum matching (augmenting paths, folders in name order), never first come: a
+    folder sorting earlier never takes the disc another one alone could be."""
+    ties = {}
+    for st in sets:
+        cands = sorted((f for f in st["fits"] if allowed is None or allowed(f)), key=lambda d: ma._natural_key(d.name))
+        owner = {}                                       # (position -> folder)
+
+        def place(f, seen):
+            for q in sorted(st["fits"][f]):
+                if q in seen:
+                    continue
+                seen.add(q)
+                if q not in owner or place(owner[q], seen):
+                    owner[q] = f
+                    return True
+            return False
+        for f in cands:
+            place(f, set())
+        held = set(st["own"]) | set(owner.values())
+        for k in held:
+            got = ties.setdefault(k, (set(), False))
+            ties[k] = (got[0] | (held - {k}), got[1] or k in st["own"])
+    return ties
+
+
+def index_named_ties(parent, allowed=None) -> dict:
+    """named_ties of PARENT's index_named_sets."""
+    return named_ties(index_named_sets(parent), allowed)
+
+
 def release_holds_folder(gid, folder) -> bool:
     """SET-0 (plan._sets_split): every disc of FOLDER (its own tracks, its disc folders) is a disc
     of release GID by its track lengths - track for track or aligned (a file too many, a track
@@ -1665,6 +1763,93 @@ def _placed_by_name(conn, h, dirs, lengths, owner, least=1):
     missing = [p for p in h["audio_positions"] if p in free]
     return dict(h, missing=missing, covers=not missing, whole=not missing and h["matched"] == len(dirs),
                 named=sorted(placed))
+
+
+def _tags_say_other_product(parts, info, conn, gid, holders=()) -> bool:
+    """SET-2 C (2026-12-08, decision 43; c0503: six discs whose disc IDs are on "DOUBLE HEADS" alone,
+    every file tagged "1980–1981", 10 discs): a disc ID proves the CDs, not the product holding them -
+    the members' own tags agreeing on more discs than the carrier GID has - every medium of it, a DVD
+    or data disc too, as a tagger counts them -, or on one album title unlike its title (under 0.6, not
+    within it) and unlike any Pseudo-Release among HOLDERS (the same discs under a translated title),
+    make the carrier of your disc IDs no proof of the pressing. Without an index: INFO's title and
+    audio disc count."""
+    totals, albums = set(), set()
+    for q in parts:
+        for f in list(q.files)[:1]:
+            try:
+                m = ex.read_meta(f)
+            except Exception:                            # noqa: BLE001 - unreadable: no evidence
+                continue
+            for k in ("totaldiscs", "disctotal"):
+                v = str((m.get(k) or [""])[0]).strip()
+                if v.isdigit():
+                    totals.add(int(v))
+            v = str((m.get("album") or [""])[0]).strip()
+            if v:
+                albums.add(v)
+    n, titles = int(info.get("audio") or 0), [str(info.get("title") or "")]
+    if conn is not None:
+        try:
+            row = conn.execute("SELECT title, medium_count FROM release WHERE gid = ?", (str(gid),)).fetchone()
+            if row:
+                titles, n = [str(row[0] or "")], max(int(row[1] or 0), n)
+            for g in holders:
+                r2 = conn.execute("SELECT title, status FROM release WHERE gid = ?", (str(g),)).fetchone()
+                if r2 and str(r2[1] or "") == "Pseudo-Release":
+                    titles.append(str(r2[0] or ""))
+        except Exception:                                # noqa: BLE001 - a broken index: INFO's
+            pass
+    if len(totals) == 1 and n and next(iter(totals)) > n:
+        return True
+    titles = [t for t in titles if t]
+    if len(albums) == 1 and titles:
+        one = next(iter(albums))
+        if not any(mc.title_sim(one, t) >= 0.6 or _title_fold(t) in _title_fold(one) or
+                   _title_fold(one) in _title_fold(t) for t in titles):
+            return True
+    return False
+
+
+def _part_tags_other_album(conn, h, discs, hyps=()) -> bool:
+    """SET-2 (A1, 2026-12-08, c0639: five discs of AC/DC's "Bonfire", every file tagged so, taken as
+    discs 8 and 21-24 of a 27-disc "The Complete Collection"): some discs of a box, by their lengths,
+    whose files' own album tags - tags only, never a folder's name - give one title unlike the box's
+    (title_sim under 0.6, not within it) are another album's: not taken, whatever the artist. Unless
+    each disc's tag is its matched disc's own title (a box's discs tagged as their original albums), or
+    a release holding the discs alike (HYPS: the same discs matched) is titled as the tags say - the
+    album's entry in another language or wording (gate 2026-12-08: c0224, c0645)."""
+    tags = []
+    for _d, fs in discs:
+        got = set()
+        for f in fs[:3]:
+            try:
+                got |= {str(x).strip() for x in (ex.read_meta(f).get("album") or ()) if str(x).strip()}
+            except Exception:                            # noqa: BLE001 - unreadable: no tag
+                continue
+        tags.append(got)
+    if not all(tags) or any(len(t) != 1 for t in tags):
+        return False
+    album = {_title_fold(next(iter(t))) for t in tags}
+    if len(album) != 1:
+        return False
+    one = next(iter(tags[0]))
+    title = str(h.get("title") or "")
+    if not title:
+        return False
+    for t in [title] + [str(x.get("title") or "") for x in hyps if x is not h and
+                        set(x.get("mapping") or ()) == set(h.get("mapping") or ())]:
+        if t and (mc.title_sim(one, t) >= 0.6 or _title_fold(t) in _title_fold(one) or _title_fold(one) in _title_fold(t)):
+            return False
+    import release_index
+    try:
+        media = {m["position"]: str(m.get("title") or "")
+                 for m in (release_index.release_info(conn, h["release"]) or {}).get("media") or ()}
+    except Exception:                                    # noqa: BLE001 - a broken index: no exception
+        media = {}
+    if media and all(_title_fold(media.get(h["mapping"].get(i), "")) == _title_fold(next(iter(t)))
+                     for i, t in enumerate(tags)):
+        return False                                     # (each disc tagged as its own disc's title)
+    return True
 
 
 def _box_part(conn, h, hyps, lengths) -> bool:
@@ -1914,12 +2099,25 @@ def _index_set_groups(eng, groups, found, path) -> list:
             n = len(h["audio_positions"])
             whole_albums = all(i in h["mapping"] for i, (_d, _fs, gi) in enumerate(discs) if gi in mine)
             near = n >= 3 and len(h["missing"]) <= max(1, n // INDEX_SET_MISSING)
-            if whole_albums and not (h["covers"] or near) and n >= 3:
+            partial = whole_albums and not (h["covers"] or near) and n >= 3
+            if partial:
                 # (a partial box - discs 2 and 4 of 5: the box's, however many are missing, when no
                 # disc of them is an album of its own; the owner's requirement, 2026-12-06)
                 near = not any(_disc_standalone(conn, lengths[i]) for i in h["mapping"])
             if not whole_albums or not (h["covers"] or near):
                 continue
+            if partial:
+                # (A1 here too - second review, 2026-12-08: some discs of a box in folders of their own
+                # whose files are tagged as another album are not that box's)
+                idx = sorted(h["mapping"])
+                sub = dict(h, mapping={j: h["mapping"][i] for j, i in enumerate(idx)})
+                alike = [dict(x, mapping={j: x["mapping"][i] for j, i in enumerate(idx)}) for x in hyps
+                         if x is not h and set(x["mapping"]) == set(idx)]
+                if _part_tags_other_album(conn, sub, [(discs[i][0], discs[i][1]) for i in idx], [sub] + alike):
+                    eng.log.info("%s: %d of its folders' discs are discs of '%s' (%s) but their files are tagged "
+                                 "as another album: not joined (SET-1, A1)", parent, len(idx), h.get("title"),
+                                 h["gid"])
+                    continue
             in_artist = artist_dir or bool(h.get("artist") and _artist_folder(parent, h["artist"]))
             # (a self-titled release names its artist's folder too: the artist's folder holds the albums)
             named = strong_box_name(parent.name) or bool(_ALBUM_FOLDER_NAME.match(parent.name)) or \
@@ -4021,6 +4219,10 @@ class Engine:
             part = _box_part(conn, h, hyps, lengths)
             if not part:
                 return None
+            if _part_tags_other_album(conn, h, discs, hyps):
+                self.log.info("%s: its lengths are discs of '%s' (%s) but its files are tagged as another "
+                              "album: not taken (SET-2, A1)", g.folder, h.get("title"), h["gid"])
+                return None
         alike_h = [x for x in hyps[1:] if part or (x["covers"] == h["covers"] and len(x["missing"]) == len(h["missing"]))]
         alike = [x["gid"] for x in alike_h]
         alts = alike[:5]
@@ -4774,13 +4976,25 @@ class Engine:
         # pressing, proven; else an Official release over a Pseudo-Release; else the closest - as IDX-1)
         holders = info.get("holders") or {}
         guess, proven, carriers = info["gid"], False, set()
-        conn = _index_conn() if len(gids) > 1 and holders else None
+        conn = _index_conn() if holders else None
         if conn is not None:
             order = sorted(mapping, key=lambda d: mapping[d])
             mine = {str(f): f for q in parts for f in q.files}
             discs = [(d, sorted((f for f in mine.values() if Path(f).parent == d), key=_track_order)) for d in order]
-            guess, proven, carriers = _holders_ranked(conn, discs, [(x, {i: (holders.get(x) or {}).get(d, -1)
-                                                                          for i, d in enumerate(order)}) for x in gids])
+            ranked = [(x, {i: (holders.get(x) or {}).get(d, -1) for i, d in enumerate(order)}) for x in gids]
+            if len(gids) > 1:
+                guess, proven, carriers = _holders_ranked(conn, discs, ranked)
+            else:
+                # (one holder: proven only when its media carry the copy's disc ID of every disc there -
+                # never by the lengths that found it, 1b 4a; second review, 2026-12-08)
+                media = _disc_id_media(conn, discs)
+                proven = bool(discs) and all((str(gids[0]), int(ranked[0][1].get(i, -1))) in media[i]
+                                             for i in range(len(discs)))
+                carriers = {gids[0]} if proven else set()
+            if proven and _tags_say_other_product(parts, info, conn, guess, gids):
+                proven = False                           # (C: your disc IDs prove the CDs, not that product)
+                self.log.info("%s: your disc IDs are on MusicBrainz release %s, but your files' tags say a bigger "
+                              "set or another album: not proven (SET-2 C)", folder, guess)
         # (not proven: a holder your files name is never overridden by a guess - review P5)
         pick = guess if proven else next((x for x in gids if x in named), None)
         if pick is None and guess != info["gid"]:
@@ -4801,7 +5015,7 @@ class Engine:
                                 missing_discs=info.get("missing") or (), numbered=info.get("numbered") or None,
                                 # (DGL-1: the closest of those alike is a guess - no Discogs pressing
                                 # beside it; as guessed_pick is set below)
-                                guessed=bool(not proven and info.get("alts") and (pick is None or pick == guess or pick not in named)))
+                                guessed=bool(not proven and (pick is None or pick == guess or pick not in named)))
         except Exception as exc:                         # noqa: BLE001 - as before, each alone
             self.log.info("%s: the release the index found could not be read: %s", folder, exc)
             return None
@@ -4822,13 +5036,18 @@ class Engine:
                 f"{len(info['alts']) + 1} pressings hold these discs alike: your copy's disc IDs are on MusicBrainz "
                 f"release {info['gid']}'s discs - that pressing; the others: {', '.join(info['alts'])}"]
             _proven_over_named(prop, [f for q in parts for f in q.files[:1]], named, info["gid"])
-        elif info.get("alts") and (pick is None or pick == guess or pick not in named):
+        elif pick is None or pick == guess or pick not in named:
             # (several pressings hold these discs alike and nothing of your copy names one: written as
             # the closest - the index's best by lengths - without a tick (ARCHITECTURE_V2 1b), the
-            # others named in its notes; never filed on it unasked: a guess is no proven pressing)
-            prop.notes = list(prop.notes or []) + [
+            # others named in its notes; never filed on it unasked: a guess is no proven pressing. One
+            # release alone holding them, nothing of your copy proving it: the same - lengths never
+            # prove a pressing, 1b 4a)
+            prop.notes = list(prop.notes or []) + ([
                 f"{len(info['alts']) + 1} pressings hold these discs alike and {_unproven_words(carriers)}: "
                 f"written as the closest, MusicBrainz release {info['gid']}; the others: {', '.join(info['alts'])}"]
+                if info.get("alts") else [
+                f"nothing of your copy proves the pressing (its disc ID, barcode or catalogue number): written as "
+                f"the only release its discs' lengths fit, MusicBrainz release {info['gid']}, not proven"])
             prop.guessed_pick = True
             floor = planmod._threshold(self.profile, "organize_min_confidence")
             prop.confidence = min(float(prop.confidence or 0), max(0.0, float(floor) - 0.1))

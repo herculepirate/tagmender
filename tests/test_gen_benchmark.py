@@ -1259,5 +1259,87 @@ class GenBench7(unittest.TestCase):
         self.assertIn("box shape", r.stdout)
 
 
+class ScoreEveryPieceAndTwins(unittest.TestCase):
+    """2026-12-08 (ARCHITECTURE_V2 6 decision 40): an unknown unit is judged on every piece of it,
+    not only the piece holding most of its files; a claim whose every disc is a disc of the hidden
+    release is CONTAINED, counted apart; a not_in_db / discogs_only release hides its album's other
+    database entries (same title, artist credit and disc layout) too."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp(prefix="tm-score-pieces-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def case(self):
+        u = {"name": "release", "role": "release", "gid": "BOX", "group": "RGBOX", "accept_gids": [],
+             "accept_groups": [], "containing_gids": [], "keep_together": True, "must_join": True,
+             "check_discs": False, "expect_unknown": True,
+             "files": {"Music/Box/CD1/a.flac": 1, "Music/Box/CD1/b.flac": 1, "Music/Box/CD2/c.flac": 2}}
+        return {"units": [u]}
+
+    def plan(self, small):
+        d = self.d
+
+        def fe(rel):
+            return {"src": str(d / rel), "op": "stay", "dst": str(d / rel), "changes": {}}
+        return {"albums": [
+            {"identification": {"status": "unresolved"}, "files": [fe("Music/Box/CD1/a.flac"), fe("Music/Box/CD1/b.flac")]},
+            {"identification": small, "files": [fe("Music/Box/CD2/c.flac")]}]}
+
+    def test_every_piece_of_an_unknown_unit_is_judged(self):
+        import run_gen_benchmark as rgb
+        u = rgb.score_case(self.case(), self.d, self.plan({"status": "identified", "release_id": "G9"}),
+                           {"G9": "RG9"}.get)["units"][0]
+        self.assertTrue(u["false_id"])                   # (before: only the unresolved main piece was read)
+        self.assertEqual(u["outcome"], "false_id")
+        u = rgb.score_case(self.case(), self.d, self.plan({"status": "unresolved"}), {}.get)["units"][0]
+        self.assertFalse(u["false_id"])
+
+    def test_a_claim_inside_the_hidden_release_is_contained_apart(self):
+        import run_gen_benchmark as rgb
+        inside = lambda rid, rg, u: rid == "G2"          # noqa: E731
+        p = self.plan({"status": "identified", "release_id": "G2"})
+        u = rgb.score_case(self.case(), self.d, p, {"G2": "RG2"}.get, None, inside)["units"][0]
+        self.assertEqual((u["false_id"], u["contained_id"], u["outcome"]), (False, True, "contained_id"))
+        p = self.plan({"status": "identified", "release_id": "G3"})
+        u = rgb.score_case(self.case(), self.d, p, {"G3": "RG3"}.get, None, inside)["units"][0]
+        self.assertEqual((u["false_id"], u["contained_id"]), (True, False))
+        b = rgb._bucket()
+        rgb._add(b, {"case_ok": False, "wrong_joins": 0, "wrong_moves": 0, "seconds": 0,
+                     "units": [dict(u, contained_id=True, false_id=False)]})
+        self.assertEqual((b["contained_id"], b["false_id"], b["unknown_ok"]), (1, 0, 0))
+
+    def test_discs_within(self):
+        import run_gen_benchmark as rgb
+        box = [[100000, 200000], [150000, 150000, 90000], [60000]]
+        self.assertTrue(rgb.discs_within([[60500], [101000, 199000]], box))
+        self.assertFalse(rgb.discs_within([[60000], [60000]], box))          # (one disc twice: no)
+        self.assertFalse(rgb.discs_within([[100000, 210000]], box))          # (a length 10 s off)
+        self.assertFalse(rgb.discs_within([[0, 200000]], box))               # (a length unknown: no proof)
+        self.assertFalse(rgb.discs_within(box + [[1000]], box))              # (a superset)
+
+    def test_twins_of_an_unknown_release_are_found(self):
+        conn = sqlite3.connect(":memory:")
+        conn.executescript("""
+            CREATE TABLE release (id INTEGER PRIMARY KEY, gid TEXT, title TEXT, artist_credit_name TEXT);
+            CREATE TABLE medium (release INTEGER, position INTEGER, track_count INTEGER, is_audio INTEGER);""")
+        side = sqlite3.connect(":memory:")
+        side.execute("CREATE VIRTUAL TABLE fts USING fts5(title, artist, tokenize='unicode61 remove_diacritics 2')")
+        rows = [(1, "BOX", "The CD Singles", "Band Q", (3, 4)), (2, "TWIN", "The CD Singles", "Band Q", (3, 4)),
+                (3, "OTHER LAYOUT", "The CD Singles", "Band Q", (3, 5)),
+                (4, "OTHER ARTIST", "The CD Singles", "Band R", (3, 4)),
+                (5, "LONGER TITLE", "The CD Singles Vol. 2", "Band Q", (3, 4))]
+        for i, gid, t, a, tcs in rows:
+            conn.execute("INSERT INTO release VALUES (?, ?, ?, ?)", (i, gid, t, a))
+            side.execute("INSERT INTO fts (rowid, title, artist) VALUES (?, ?, ?)", (i, t, a))
+            for pos, tc in enumerate(tcs, 1):
+                conn.execute("INSERT INTO medium VALUES (?, ?, ?, 1)", (i, pos, tc))
+        info = {"gid": "BOX", "title": "The CD Singles", "artist": "Band Q",
+                "media": [{"position": 1, "track_count": 3, "is_audio": True},
+                          {"position": 2, "track_count": 4, "is_audio": True}]}
+        self.assertEqual(gb.twins(conn, side, info), ["TWIN"])
+
+
 if __name__ == "__main__":
     unittest.main()

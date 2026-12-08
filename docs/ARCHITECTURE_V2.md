@@ -709,3 +709,97 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    Gates after the review's fixes (431b2dd, same settings): mix 93.0 %, 5, 0, 0, idempotent 99.5 %;
    boxes 85.6 %, false identifications 9 and wrong moves 107 (the same cases as 9a56e8a), wrong joins
    0, idempotent 99.0 %; c0507 still better, none worse.
+39. **A folder named as a release that holds some of its folders keeps the rest (SET-0; mine, 2026-12-08,
+   open to the owner):** the box benchmark (--real, seed 11, n=1000) counted 107 wrong moves in five
+   boxes. Three (c0707, c0636, c0469) were one cause: a disc's lengths drifted beyond the index's
+   tolerance, the index matched the box's other discs and kept them, and the drifted disc - matched
+   alone as its original album, unproven - was filed out of the box. A folder whose name names a
+   release of the index that holds two or more of its folders (most of its discs there) is now that
+   release's folder: its albums no proof files are filed together with them or all stay. Not an
+   artist's own folder unless its whole name is the release's title (and not the artist's name).
+   The other two (c0553: twenty discs in the artist's folder, seven with unknown lengths; c0715: a
+   Discogs-only box of fifty albums in "Stuff") carry no evidence of the box in content or names and
+   are left: the albums they may be are filed as such.
+   Gates (d9cae15, --real, seed 11, n=1000): boxes 85.6 %, false identifications 9, wrong joins 0,
+   wrong moves 69 (107 on 7473c0a: c0469, c0636, c0707 now kept whole in place, no case worse),
+   idempotent 99.0 %; mix 93.0 %, 5, 0, 0, idempotent 99.5 % (unchanged).
+   Narrowed after review (2026-12-08; mine, open to the owner): holding every unproven album of such a
+   folder held unrelated albums too ("Greatest Hits" holding a whole two-disc "Greatest Hits" beside
+   other artists' albums; a whole proven box beside a bonus album). Now only a folder that can be a
+   missing disc of the release - each of its discs fitting a different missing audio disc by track
+   count, one either way - is held with the release's own folders; a release with no disc missing
+   holds nothing beside them; a proven album is held only as one of the release's own folders. An
+   artist's folder is judged by the files' own album artists too, not only the index's credit
+   ("Bob Marley - Live" and a "Live!" credited "Bob Marley & The Wailers"). The watcher's one-album
+   plan ties a drifted disc to the box's folders as the plan-wide check does (plan.set_ties).
+   `engine.index_named_set` became `engine.index_named_ties`.
+   Corrected after a second review (2026-12-08; mine, open to the owner): the missing discs were
+   handed out first come, in folder-name order - a proven album, or an unrelated one, sorting before the
+   drifted disc took its place, and of two drifted discs out of name order one was lost. The engine now
+   only lists which missing discs each folder can be (`engine.index_named_sets`); the plan leaves out the
+   proven and matches the rest to the missing discs (a maximum matching, `engine.named_ties`). The
+   watcher plans a proven box folder with every folder that may be its missing disc (before, only an
+   unproven album was tied, and the watcher filed the box and left the drifted disc), so it holds what
+   the plan-wide check holds.
+40. **The benchmark judges every piece of an unknown album; a claim inside it is counted apart (mine,
+   2026-12-08, open to the owner):** the scorer read a false identification from the piece holding most
+   of an unknown unit's files only - nine Discogs-only boxes split in pieces had a claim on a smaller
+   piece scored right, and fixing a main piece only moved the claim. Every piece is judged now. A claim
+   whose every disc is a disc of the hidden release (by the index's lengths, each disc a different one)
+   is CONTAINED - the files really are that release's discs, and nothing in 1b 4a tells it from a box
+   the database lacks - and is reported in a column of its own ("contain"), neither right nor a false
+   identification; a claim on a release with discs the copy lacks, or an unrelated one, is a false
+   identification. The generator now also hides, with a not_in_db or Discogs-only release, the
+   album's other database entries - the same title, artist credit and audio disc layout in another
+   release group (c0518: the box's twin was found and written at album level, rightly). Figures before
+   and after this change are not comparable: the gates were run again on the same engine (b6f3649).
+41. **Some discs of a box tagged as another album are not that box's (SET-2 A1; mine, 2026-12-08, open
+   to the owner):** c0639 of the box benchmark - five discs of AC/DC's "Bonfire", every file tagged
+   "Bonfire" - were taken by their lengths as discs 8 and 21-24 of a 27-disc "The Complete
+   Collection" and written exact. IDX-1's names check refused another album only when the artist
+   differed too. A SET-2 part hit is now refused when the files' own album tags give one title unlike
+   the release's, whatever the artist, unless each disc's tag is its matched disc's own title (a box's
+   discs tagged as their original albums). From an Opus advice report on the nine Discogs-only false
+   identifications. Gate (0c6becf, new scorer, against 31877ab): boxes false identifications 11 -> 9
+   (c0639, c0685), album 85.6 % -> 85.3 % (c0224, c0645, c0799 lost), wrong joins 0, wrong moves 69;
+   mix unchanged (93.0 %, 11, 0, 0). Narrowed after the gate: a release holding the discs alike titled
+   as the tags (the album's entry in another wording) is no other album - c0224 back; c0645 and c0799
+   are bad_tags cases whose files are tagged as another album: lost by design.
+   After a second review (2026-12-08): A1 now also guards SET-1's partial box of sibling folders
+   ("Bonfire CD2", "Bonfire CD4" joined as discs of another box) - it held only within one folder.
+42. ~~**A release with discs missing is a set only with what can be its missing discs (SET-1 A2; mine,
+   2026-12-08, open to the owner):** c0690 and c0718 joined folders as a release missing some discs
+   (a 40-disc "The Masterworks" missing six discs of 21, 22, 15, 15, 17 and 18 tracks) while the folders
+   it left out beside them (27, 22, 21, 26, 19 and 18 tracks) could not be those discs. The pick is now
+   refused unless the music discs left out (six tracks or more) are no more than the missing discs,
+   each of a different missing disc's track count, one either way - the drifted disc of decision 39
+   still joins; with more than a few discs missing (a partial box), any such disc refuses it.~~
+   **Dropped (mine, 2026-12-08):** gated (a360375, new scorer, against 0c6becf) it changed no false
+   identification - c0690 and c0718 stay claimed by their per-folder SET-2 pieces, as the advice
+   foresaw - and made c0690 no longer idempotent (boxes idempotent 99.0 % -> 98.9 %); reverted.
+
+43. **A disc ID proves the CDs, not the product the files say (SET-2 C; mine, 2026-12-08, open to the
+   owner):** c0503's six discs carry disc IDs found on "DOUBLE HEADS" alone and were written as that
+   pressing, proven, while every file says "1980–1981", 10 discs. The disc-ID carrier among a set's
+   holders is now a guess (written without a tick, the carriers in the notes) when the members' own
+   tags agree on more discs than the release has or on one album title unlike its title (the spirit of
+   decision 36). It stays a claim; only its tier changes.
+   Gate (fd99ece, new scorer): no case changed on either run - c0503's carrier was already written
+   as a guess there (another holder lists no disc ID: TOC-3); kept for the case the test describes.
+   Corrected after a second review (2026-12-08; mine, open to the owner): C compared the tags with the
+   index's top holder's title and its audio discs; it now compares them with the carrier of the disc IDs -
+   its own title, or a Pseudo-Release of the same discs (a translated title), and every medium of it as a
+   tagger counts them (a CD+DVD set tagged "of 3" is no bigger set). And one release alone holding a
+   set's discs by their lengths was written as a proven pressing (nothing ranked it, nothing marked it a
+   guess): it is now proven only when its media carry the copy's disc ID of every disc there (then C
+   applies), else written as the only release the lengths fit, not proven - inferred, no tick, never
+   filed unasked - as several alike already were (1b 4a: no pressing from lengths alone).
+   Gates for 39 (narrowed), 40, 41 and 43 together (3f38f4a, --real, seed 11, n=1000, new scorer,
+   against 31877ab): boxes 85.4 % (85.6), false identifications 9 (11; c0639, c0685), contained 6,
+   wrong joins 0, wrong moves 69, idempotent 99.0 %; mix 93.0 %, 11, contained 3, 0, 0, idempotent
+   99.5 % (unchanged). Lost: c0645 and c0799, bad_tags cases tagged as another album (41, by design).
+   On the old scorer, 39 narrowed (b6f3649): boxes 85.6 %, 9, 0, 69; mix 93.0 %, 5, 0, 0.
+   Gates after the second review (6e102d9, same settings, new scorer): boxes 85.4 %, false
+   identifications 9, contained 6, wrong joins 0, wrong moves 69, idempotent 99.0 %; mix 93.0 %, 11, 3,
+   0, 0, 99.5 % - no case's outcome changed against 3f38f4a. Tagged in place, not filed: boxes 601 ->
+   795, mix 793 -> 840 units - the sets one release alone holds by lengths, now inferred, not proven.

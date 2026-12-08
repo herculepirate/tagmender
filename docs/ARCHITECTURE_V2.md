@@ -700,7 +700,8 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    but the owner's discs 3 and 4 are the release's 4 and 3, and TRK-8's re-ordering needed proof the
    copy lacks. The release the files name may now be re-ordered disc by disc when every length fits
    (verified by the layout, never trusted on the ID). Replayed offline: the box is the pick, 68 of 68
-   lengths; its pressing stays unproven (24-bit files are no rip of its CDs: Album only).
+   lengths; its pressing stays unproven (24-bit files are no rip of its CDs: Album only). After review
+   (2026-12-08) the files' release ID opens only the disc-order view, never the missing-tracks one.
    Gates for 36-38 (5f3f94e, --real, seed 11, n=1000): mix 93.0 %, false identifications 5, wrong joins
    0, wrong moves 0, idempotent 99.5 % (unchanged); boxes 85.6 % against 85.5 % on 9a56e8a at the same
    settings, false identifications 9 and wrong moves 107 on both (the same cases), wrong joins 0,

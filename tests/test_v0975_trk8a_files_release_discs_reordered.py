@@ -56,6 +56,16 @@ class TRK8a_FilesReleaseDiscsReordered(unittest.TestCase):
         s = mc.score_candidate(dict(a, tag_release_discogs=set()), box(), CFG)
         self.assertFalse(s["cand"].get("slots"), "not named by your files: never rearranged")
 
+    def test_TRK8a_the_files_release_id_never_tags_missing_tracks(self):
+        # (review 2026-12-08: the files' release ID opens the disc-order view only, never the
+        # missing-tracks one - a partial rip another tagger named stays as before)
+        sys.path.insert(0, str(HERE))
+        import test_missing_tracks as tm
+        r = tm.decide(tm.album([1, 3, 5], tag_release_mb={"x1"}),
+                      [tm.cand(barcodes=set(), catnos=set()), tm.cand(id="x2", barcodes=set(), catnos=set())])
+        self.assertNotEqual(r["status"], "auto", r["why"])
+        self.assertNotIn("missing", r["best"])
+
     def test_TRK8a_a_length_off_its_track_gives_no_view(self):
         s = mc.score_candidate(album(), box(off=40.0), CFG)
         self.assertFalse(s["cand"].get("slots"), s["notes"])

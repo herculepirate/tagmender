@@ -4834,10 +4834,11 @@ def _slots_why_not(album, s):
              or (s["code"].startswith("catalogue number") and s["code"] not in WEAK_BARCODES
                  and "matrix" in clues)
              # TRK-8a (2026-12-08, open to the owner): the release your files' own release ID names
-             # (any tagger's: a lead, TAG-2) - never trusted on that alone: every file's length must
-             # still fit its own track, below (Pavlov's Dog - Essential Recordings 1974-2018, Discogs
+             # (any tagger's: a lead, TAG-2), seen in its discs' order (disc_order_view: each disc by its
+             # count and every length) - never trusted on that alone, never for missing tracks
+             # (_with_missing_tracks: review 2026-12-08); every file's length must still fit, below (Pavlov's Dog - Essential Recordings 1974-2018, Discogs
              # 31787873: its discs 3 and 4 the other way round in your folders)
-             or tagged_release(album, s["cand"]))
+             or (s["cand"].get("disc_order") and tagged_release(album, s["cand"])))
     if not proof:
         return "nothing but its name says it is this release"
     if s.get("conflict"):
@@ -5618,9 +5619,12 @@ def score_candidate(album, cand, cfg, ocr_text=""):
         # labelled as another): only where TRK-2 does not decide, only when it fits better, and only
         # for a release proven by more than its name (a disc ID or TOC, a barcode, a catalogue number
         # with the matrix: _slots_why_not) - the view never raises a release nothing else proves
-        view = None if album.get("tracks") and len({t.get("disc") or 1 for t in cand["tracks"]}) < 2 \
-            else (release_view(album, cand, cfg) or disc_order_view(album, cand))     # (TRK-8a)
-        if view:
+        many = not album.get("tracks") or len({t.get("disc") or 1 for t in cand["tracks"]}) >= 2
+        # (TRK-8a: the disc-order view of the release your files name is tried too when TRK-8's own
+        # placement is not taken: review 2026-12-08)
+        for view in ((release_view(album, cand, cfg), disc_order_view(album, cand)) if many else ()):
+            if not view:
+                continue
             s = score_candidate(album, view, cfg, ocr_text)
             if ((s.get("dur_frac") or 0) >= (dur_frac or 0) and (s.get("titles_agree") or 0) >= (titles_agree or 0)) \
                     and ((s.get("dur_frac") or 0) > (dur_frac or 0) or (s.get("titles_agree") or 0) > (titles_agree or 0)) \

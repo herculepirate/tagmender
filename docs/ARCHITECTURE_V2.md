@@ -709,3 +709,14 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    Gates after the review's fixes (431b2dd, same settings): mix 93.0 %, 5, 0, 0, idempotent 99.5 %;
    boxes 85.6 %, false identifications 9 and wrong moves 107 (the same cases as 9a56e8a), wrong joins
    0, idempotent 99.0 %; c0507 still better, none worse.
+39. **A folder named as a release that holds some of its folders keeps the rest (SET-0; mine, 2026-12-08,
+   open to the owner):** the box benchmark (--real, seed 11, n=1000) counted 107 wrong moves in five
+   boxes. Three (c0707, c0636, c0469) were one cause: a disc's lengths drifted beyond the index's
+   tolerance, the index matched the box's other discs and kept them, and the drifted disc - matched
+   alone as its original album, unproven - was filed out of the box. A folder whose name names a
+   release of the index that holds two or more of its folders (most of its discs there) is now that
+   release's folder: its albums no proof files are filed together with them or all stay. Not an
+   artist's own folder unless its whole name is the release's title (and not the artist's name).
+   The other two (c0553: twenty discs in the artist's folder, seven with unknown lengths; c0715: a
+   Discogs-only box of fifty albums in "Stuff") carry no evidence of the box in content or names and
+   are left: the albums they may be are filed as such.

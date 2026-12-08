@@ -1443,6 +1443,27 @@ def index_loose_ties(parent) -> dict:
     return loose
 
 
+def index_named_set(parent) -> set:
+    """SET-0 (plan._sets_split; decision 39): PARENT's music folders one release of the index holds
+    (two discs or more, all or most of its discs there: _tying) when PARENT's name names that
+    release's title - the folder is that release's, a box - else an empty set. Never an artist's own
+    folder ("Band J", "Band J - Discography"), unless its whole name is the release's title
+    ("Atheist – The Collection" holding three of that box's four discs): the plan files none of
+    its other albums alone on less than proof (one may be a disc whose lengths drifted)."""
+    parent = Path(parent)
+    out = set()
+    for h in index_kid_sets(parent):
+        title = str(h.get("title") or "")
+        if not _tying(h, 2) or not _names_release(parent.name, title):
+            continue
+        artist = str(h.get("artist") or "")
+        if artist and _artist_folder(parent, artist) and \
+                (_title_fold(parent.name) != _title_fold(title) or _title_fold(title) == _title_fold(artist)):
+            continue
+        out |= set(h["kids"])
+    return out
+
+
 def release_holds_folder(gid, folder) -> bool:
     """SET-0 (plan._sets_split): every disc of FOLDER (its own tracks, its disc folders) is a disc
     of release GID by its track lengths - track for track or aligned (a file too many, a track

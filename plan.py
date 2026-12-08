@@ -2389,6 +2389,18 @@ def _sets_split(albums, proposals) -> dict:
             for o in others:
                 if k in kids and o in kids:
                     loose_pairs.append((kids[k][0], kids[o][0]))
+        # (decision 39: a folder named as a release of the index that holds some of its folders is that
+        # release's - a box: an album of it no proof files is held with them, a disc whose lengths
+        # drifted beyond the index's perhaps - c0707, c0636, c0469)
+        try:
+            named = _engine.index_named_set(parent)
+        except Exception:                                # noqa: BLE001 - no index: names only
+            named = set()
+        anchor = next((kids[k][0] for k in sorted(kids) if k in named), None)
+        if anchor is not None:
+            for k, ids in kids.items():
+                if not _proven(proposals[ids[0]]):
+                    join(anchor, ids[0])
         stems = {}
         for k, ids in kids.items():                     # ("Album (Disc 1)", "Album (Disc 2)": one set's)
             got = _engine.sibling_disc(k)

@@ -1586,7 +1586,8 @@ def _named_disc_agrees(mine, ref) -> bool:
     tolerance but for a record's run-in and run-out - VINYL_EDGE_S longer - on the disc's first and
     last track and on one side's edge inside it (two tracks side by side: side A's last, side B's
     first), and, on a disc of four tracks or more, one track a tenth of itself off at most (a timing
-    from another source, as release_index._compare allows); the running time within NAMED_DISC_TOTAL.
+    from another source, as release_index._compare allows); the sum of the tracks' differences within
+_compare's own bound (a run-in forgiven on the edges); the running time within NAMED_DISC_TOTAL.
     Never the running time alone: another recording of as many tracks, its lengths permuted, has
     the same total."""
     import release_index
@@ -1609,6 +1610,19 @@ def _named_disc_agrees(mine, ref) -> bool:
     for k in pair or ():
         rest.pop(k)
     if len(rest) > 1 or (rest and (n < 4 or any(abs(q - r) > r // 10 for q, r, _e in rest.values()))):
+        return False
+    # (wave D review W4: the whole disc within release_index._compare's own bound - the sum of every
+    # track's difference, a record's run-in forgiven on its edges up to VINYL_EDGE_S: a disc a tenth
+    # off on one track and a little off on the others is another recording, not this disc)
+    forgiven = set(off) - set(rest)
+    for k, q, r in known:
+        tol = release_index._track_tol(release_index.DEFAULT_TOL_MS, r, max(n, 4))
+        if k in (0, last) and -tol <= q - r <= VINYL_EDGE_S * 1000 + tol:
+            forgiven.add(k)
+    spent = sum((max(0, q - r - VINYL_EDGE_S * 1000) if q >= r else r - q) if k in forgiven else abs(q - r)
+                for k, q, r in known)
+    if spent > max(release_index.TOTAL_REL_TOL * sum(r for _k, _q, r in known),
+                   release_index.DEFAULT_TOL_MS * len(known)):
         return False
     return abs(sum(q for _k, q, _r in known) - sum(r for _k, _q, r in known)) <= \
         NAMED_DISC_TOTAL * sum(r for _k, _q, r in known)

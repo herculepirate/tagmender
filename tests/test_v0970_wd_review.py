@@ -12,6 +12,9 @@ file of both carries one disc tag (match_albums._two_disc_dirs).
 W3 (SET-0): the whole-tree tie held an artist's own folder of originals that a twofer or an "Original
 Album Collection" also holds - never filed. No whole-tree tie in a folder plainly the artist's own
 (engine._plain_artist_folder); "Republika/Republika" and "<Artist> – The Collection" stay tied.
+W4 (SET-1, F4): a disc placed by its folder's name let one track a tenth off and every other near its
+per-track limit through on a signed 5 % total - joined at tier exact. Now the whole disc within
+release_index._compare's own bound too (sum of differences, a run-in forgiven on the edges).
 Synthetic albums, mocked providers, a FakeDump index."""
 import os
 import sys
@@ -25,6 +28,7 @@ import test_engine as te  # noqa: E402,F401  (isolates XDG dirs first)
 import test_v0868_dsc10_set_trial as t10  # noqa: E402
 import test_v0966_set_engine as s  # noqa: E402
 import test_watch_folders as twf  # noqa: E402
+from test_v0821_engine_rules import flac  # noqa: E402
 import test_v0969_box_safety as bs  # noqa: E402
 import engine  # noqa: E402
 import match_albums as ma  # noqa: E402
@@ -193,6 +197,37 @@ class W3ArtistFolderOfOriginals(bs.Base):
             self.box_disc(top, f"2002 - {s.WORDS[k]}", k)
         self.build([(INDEX_ARTIST, s.BOX[:2])] + [(s.WORDS[k], [s.BOX[k]]) for k in range(2)])
         self.assertEqual(len(engine.index_families(top)), 2)
+
+
+# (disc 4 of BOX, 76 / 107 / 138 / 169 s: its second track a tenth short, every other track just inside
+# its own 5 s - the signed total within 5 %, the differences' sum three times the index's bound)
+NEAR = (80.9, 96.5, 142.9, 173.9)
+
+
+class W4NamedDiscWholeBound(s.F1Base):
+    def test_SET1_W4_unit_whole_disc_bound(self):
+        ref = [76_000, 107_000, 138_000, 169_000]
+        self.assertFalse(engine._named_disc_agrees([int(x * 1000) for x in NEAR], ref))
+        # (kept: one track a tenth off alone; a record side's run-in and run-out; a slow record)
+        self.assertTrue(engine._named_disc_agrees([76_000, 99_000, 138_000, 169_000], ref))
+        self.assertTrue(engine._named_disc_agrees([81_000, 107_000, 138_000, 174_000], ref))
+        self.assertTrue(engine._named_disc_agrees([631_394, 815_503, 1_541_815], [632_000, 809_000, 1_554_000]))
+
+    def test_SET1_W4_a_disc_off_on_every_track_is_never_joined(self):
+        top = self.lib / "Stuff" / "1999 - Gathered"
+        self.box_disc(top, "Alpha", 0)
+        for k, (part, name) in enumerate([("Beta", "Disc 2"), ("Beta", "Disc 3"), ("Gamma", "Disc 4"),
+                                          ("Gamma", "Disc 5")], 1):
+            if k == 3:
+                for i, sec in enumerate(NEAR):
+                    flac(top / part / name, f"{i + 1:02d}.flac", sec, freq=1200 + 37 * i, title=f"Other {i}",
+                         track=str(i + 1), album=part, albumartist=s.ARTIST, artist=s.ARTIST)
+            else:
+                self.box_disc(top / part, name, k, album=part)
+        (gid,) = self.build([("Gathered", s.BOX)])
+        props = self.engine(t10.DiscHttp(mb=[s.box_release(gid, "Gathered")])).proposals(self.lib)
+        self.assertFalse(any(p.status == "identified" and p.release_id == gid and len(p.files) == 20 for p in props),
+                         [(Path(p.source_dir).name, p.status, p.tier, p.release_id, len(p.files)) for p in props])
 
 
 if __name__ == "__main__":

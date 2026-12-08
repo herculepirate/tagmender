@@ -706,3 +706,6 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    0, wrong moves 0, idempotent 99.5 % (unchanged); boxes 85.6 % against 85.5 % on 9a56e8a at the same
    settings, false identifications 9 and wrong moves 107 on both (the same cases), wrong joins 0,
    idempotent 99.1 % (99.0); one box case better (c0507), none worse.
+   Gates after the review's fixes (431b2dd, same settings): mix 93.0 %, 5, 0, 0, idempotent 99.5 %;
+   boxes 85.6 %, false identifications 9 and wrong moves 107 (the same cases as 9a56e8a), wrong joins
+   0, idempotent 99.0 %; c0507 still better, none worse.

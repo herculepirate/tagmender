@@ -51,6 +51,19 @@ SITE = "https://www.discogs.com/"
 #: Discogs' own page size limit.
 MAX_PER_PAGE = 100
 
+#: The key TagMender's Http adds to a release it answered locally (answer(mark=True); never one of
+#: Discogs'): {"dump": "YYYY-MM-DD"}. Such an answer has no LIVE_ONLY key: its cover is asked of
+#: Discogs (match_albums.discogs_images), and a tag only those keys give is never removed or
+#: changed by it - it is simply not in the answer (decision 33).
+LOCAL_KEY = "_tagmender_local"
+#: What a live releases/<id> answer has and the dump does not: pictures, marketplace and community
+#: figures, the dates the release was added and changed, its estimated weight, the sale flags,
+#: videos (tools/discogs_local_oracle.py IGNORED; the Discogs plugin writes discogs_date_added,
+#: discogs_date_changed, discogs_estimated_weight, discogs_blocked_from_sale, discogs_is_offensive,
+#: discogs_num_for_sale, discogs_lowest_price and discogs_community_* from them).
+LIVE_ONLY = ("images", "thumb", "community", "date_added", "date_changed", "num_for_sale", "lowest_price",
+             "estimated_weight", "blocked_from_sale", "is_offensive", "videos")
+
 # kinds of the code table
 K_BARCODE, K_CATNO = 0, 1
 #: Answer ``database/search?...&catno=X`` from the catalogue numbers. Off: Discogs' catalogue
@@ -488,10 +501,11 @@ def thread_fallbacks() -> int:
 # URL -> answer
 # --------------------------------------------------------------------------
 
-def answer(url: str, fallback=False) -> str | None:
+def answer(url: str, fallback=False, mark=False) -> str | None:
     """The JSON text Discogs gives for URL, from the local data; None when the data cannot
     answer it as Discogs would (then the network is asked). FALLBACK: asked because Discogs did
-    not answer and the dump is older than the refresh window (thread_fallbacks)."""
+    not answer and the dump is older than the refresh window (thread_fallbacks). MARK: a
+    release carries LOCAL_KEY (TagMender's Http; the oracle compares the unmarked shape)."""
     conn = _conn()
     if conn is None:
         return None
@@ -501,6 +515,9 @@ def answer(url: str, fallback=False) -> str | None:
         return None
     if data is None:
         return None
+    if mark and "tracklist" in data:
+        info = dump_info()
+        data[LOCAL_KEY] = {"dump": info[1] if info else ""}
     _TL.answers = thread_answers() + 1
     if fallback:
         _TL.fallbacks = thread_fallbacks() + 1

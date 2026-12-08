@@ -5310,8 +5310,9 @@ class Http:
         kept = [p for p in query.split("&") if p.split("=", 1)[0] not in names]
         return base + ("?" + "&".join(kept) if kept else "")
 
-    def get_json(self, url, host, attempts=None):
-        body = self.get_text(url, host, attempts=attempts)
+    def get_json(self, url, host, attempts=None, live=False):
+        """The JSON answer to a GET (get_text). LIVE: never from the local data (DGL-LOC / LOC-1)."""
+        body = self.get_text(url, host, attempts=attempts, **({"live": True} if live else {}))
         if body is None:
             return None
         try:
@@ -5464,16 +5465,20 @@ class Http:
             elif st:
                 st[1] = False
 
-    def get_text(self, url, host, key=None, headers=None, attempts=None):
+    def get_text(self, url, host, key=None, headers=None, attempts=None, live=False):
         """The answer to a GET, cached under `key` (default: the URL; a key lets what must not
         be stored, such as gnudb's registered address, stay out of the cache). `headers` are
         sent as well (an API key), never part of the cache key. attempts: at most this many
-        tries (a single-try re-ask) instead of the host's own number."""
+        tries (a single-try re-ask) instead of the host's own number. LIVE: the host's own
+        answer (saved or asked), never the local data's (a local Discogs release has no
+        pictures: discogs_images)."""
         key = key or self.cache_key(url, host)
         self._check_stop(host)
         row = self.db.execute("SELECT body, ts FROM http_cache WHERE url=?", (key,)).fetchone()
         if row and not (self.max_age and time.time() - float(row[1] or 0) > self.max_age):
-            if host == "mb":                             # (LOC-1: a saved answer older than the dump)
+            if live:
+                pass
+            elif host == "mb":                           # (LOC-1: a saved answer older than the dump)
                 local = self._mb_local(url, float(row[1] or 0))
                 if local is not None:
                     return local
@@ -5484,11 +5489,11 @@ class Http:
             return row[0]
         if host == "mb" and self._missing(key):
             return None                                  # (SPD-10: MusicBrainz said none, today)
-        if host == "mb" and not row:                     # (LOC-1; a saved answer too old: asked live)
+        if host == "mb" and not row and not live:        # (LOC-1; a saved answer too old: asked live)
             local = self._mb_local(url, None)
             if local is not None:
                 return local
-        if host == "discogs" and not row:                # (DGL-LOC, as LOC-1)
+        if host == "discogs" and not row and not live:   # (DGL-LOC, as LOC-1)
             local = self._discogs_local(url, None)
             if local is not None:
                 return local
@@ -5502,11 +5507,11 @@ class Http:
         except ProviderUnavailable as exc:
             # (LOC-1: MusicBrainz busy or down - no verdict, ARCHITECTURE_V2 1b item 6: a dump
             # older than the refresh window, or than nothing saved newer, still answers)
-            if host == "mb" and exc.kind in self.MB_LOCAL_FALLBACK:
+            if host == "mb" and exc.kind in self.MB_LOCAL_FALLBACK and not live:
                 local = self._mb_local(url, float(row[1] or 0) if row else None, fallback=True)
                 if local is not None:
                     return local
-            if host == "discogs" and exc.kind in self.MB_LOCAL_FALLBACK:      # (DGL-LOC, as LOC-1)
+            if host == "discogs" and exc.kind in self.MB_LOCAL_FALLBACK and not live:   # (DGL-LOC)
                 local = self._discogs_local(url, float(row[1] or 0) if row else None, fallback=True)
                 if local is not None:
                     return local
@@ -5578,7 +5583,7 @@ class Http:
                     or (saved_ts is not None and saved_ts >= info[0]):
                 return None
             fallback = fallback and stale
-            text = discogs_local.answer(url, fallback=fallback)
+            text = discogs_local.answer(url, fallback=fallback, mark=True)
         except Exception:                   # noqa: BLE001 - the data unreadable: the network
             return None
         if text is not None:
@@ -10402,6 +10407,20 @@ def process(row, http, cfg, dm, args):
         if said not in (out.get("reading_notes") or ()):
             out["reading_notes"] = list(out.get("reading_notes") or []) + [said]
     return out
+
+
+def discogs_images(http, det, url) -> list:
+    """DGL-LOC (decision 33): the pictures of DET, Discogs' answer to URL (releases/<id>). A
+    release answered from the local data has none (the dump has no pictures): then Discogs
+    itself is asked for it - one request through the same Http, its cache, pacing and busy rules
+    (ProviderUnavailable when Discogs does not answer: no Discogs cover this run)."""
+    det = det if isinstance(det, dict) else {}
+    imgs = det.get("images") or []
+    import discogs_local
+    if imgs or not isinstance(det.get(discogs_local.LOCAL_KEY), dict):
+        return imgs
+    live = http.get_json(url, "discogs", live=True)
+    return (live.get("images") or []) if isinstance(live, dict) else []
 
 
 def _discogs_local_answers(fallbacks=False) -> int:

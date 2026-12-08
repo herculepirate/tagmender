@@ -1439,8 +1439,10 @@ class DiscogsImage:
         kind, rid = ("releases", rid) if rid else ("masters", ids.get("discogs_master_id"))
         if not rid or self.http is None or not self.token:
             return None
-        det = self.http.get_json(f"https://api.discogs.com/{kind}/{rid}", "discogs") or {}
-        imgs = det.get("images") or []
+        url = f"https://api.discogs.com/{kind}/{rid}"
+        det = self.http.get_json(url, "discogs") or {}
+        import match_albums
+        imgs = match_albums.discogs_images(self.http, det, url)    # (DGL-LOC: a local answer has none)
         img = next((i for i in imgs if i.get("type") == "primary"), imgs[0] if imgs else None)
         if not img or not img.get("uri"):
             return None

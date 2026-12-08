@@ -729,14 +729,19 @@ def discogs_matched(http, release_id):
     """The Discogs release the matcher already proved, as a source to tag from
     (MusicBrainz has no release for it, so Picard cannot tag it)."""
     dm = _plugin()
-    det = http.get_json(f"https://api.discogs.com/releases/{release_id}", "discogs")
+    url = f"https://api.discogs.com/releases/{release_id}"
+    det = http.get_json(url, "discogs")
     if not det or dm is None:
         return []
+    try:
+        images = ma.discogs_images(http, det, url)    # (DGL-LOC: a local answer's asked of Discogs)
+    except ma.ProviderUnavailable:
+        images = []                                   # (Discogs busy: no cover this run)
     c = ma.discogs_candidate(det, dm)
     c.update(url=det.get("uri") or f"https://www.discogs.com/release/{release_id}",
              date=str(det.get("released") or det.get("year") or ""),
              genre=genre_list((det.get("styles") or []) + (det.get("genres") or [])),
-             cover=((det.get("images") or [{}])[0] or {}).get("uri", ""), discogs_release=str(release_id),
+             cover=((images or [{}])[0] or {}).get("uri", ""), discogs_release=str(release_id),
              media=discogs_media(det), catno_text="; ".join(dict.fromkeys(
                  str(lb.get("catno") or "").strip() for lb in det.get("labels") or []
                  if str(lb.get("catno") or "").strip().lower() not in ("", "none"))))

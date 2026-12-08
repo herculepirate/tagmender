@@ -78,6 +78,9 @@ DEFAULTS = {
         # LOC-1: MusicBrainz answered from local data built from its dump (mb_data.sqlite, when
         # built) before the network; TAGMENDER_NO_MB_LOCAL=1 switches it off too
         "musicbrainz_local": True,
+        # DGL-LOC: Discogs answered from local data built from its monthly dump
+        # (discogs_data.sqlite, when built) before the network; TAGMENDER_NO_DISCOGS_LOCAL=1 too
+        "discogs_local": True,
     },
     "ocr": {"languages": [], "effort": "standard"},   # [] = English plus your language; quick|standard|thorough
     # Advanced
@@ -334,7 +337,8 @@ def validate(data: dict, libraries=None) -> list[str]:
         v = _value(d, name)
         if isinstance(v, bool) or v not in allowed:
             p.append(f"{name} must be one of {', '.join(map(str, allowed))}")
-    for name in ("backups.auto_clean", "network.offline", "network.musicbrainz_local", "logs.detailed",
+    for name in ("backups.auto_clean", "network.offline", "network.musicbrainz_local",
+                 "network.discogs_local", "logs.detailed",
                  "diagnostics.hide_names",
                  "notifications.finished", "notifications.watch"):
         if not isinstance(_value(d, name), bool):

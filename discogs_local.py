@@ -1,0 +1,763 @@
+"""discogs_local.py - Discogs API answers from its monthly data dump (DGL-LOC, ARCHITECTURE_V2 3.3b).
+
+``discogs_data.sqlite`` (next to ``release_index.sqlite``; built from the releases file of a
+Discogs data dump, ``discogs_YYYYMMDD_releases.xml.gz``, by :func:`build` /
+``tools/build_discogs_data.py``) holds every release as the dump gives it, its barcodes and
+catalogue numbers indexed for exact look-up, and its master.
+
+:func:`answer` turns one Discogs API GET URL into the JSON text Discogs gives for it, in its
+shape, for the fields the engine reads - or None, and then the network is asked:
+
+* ``releases/<id>``                                   (no images, no marketplace or community
+  figures, no dates added or changed: the dump has none of them)
+* ``masters/<id>/versions?per_page=N``               only when every version fits on the one
+  page (the order: by release date, then id - Discogs orders a year's versions by popularity,
+  which the dump does not give)
+* ``database/search?type=release&per_page=N&barcode=X`` or ``...&catno=X`` - that parameter
+  alone (no artist, label or title: those are Discogs' free-text search) - only when the dump
+  has between 1 and N releases carrying that barcode (digits) or catalogue number
+  (match_core.norm_code)
+
+Anything else - masters/<id> (the dump's masters have no tracklist), artists, a free-text
+search, another parameter, a page past the first, an id or code not in the data - is None. A
+local miss is never "Discogs has none": the data is a dump of one day.
+
+Read-only; one connection per thread. Switched off by TAGMENDER_NO_DISCOGS_LOCAL=1 or the
+setting ``network.discogs_local`` (app_settings) set to false.
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import gzip
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import threading
+import time
+import urllib.parse
+import zlib
+from pathlib import Path
+
+#: Version of the data file's layout. :func:`open_data` refuses versions not in READABLE_VERSIONS.
+DATA_SCHEMA_VERSION = 1
+READABLE_VERSIONS = frozenset({"1"})
+FILE_NAME = "discogs_data.sqlite"
+API = "https://api.discogs.com/"
+SITE = "https://www.discogs.com/"
+#: Discogs' own page size limit.
+MAX_PER_PAGE = 100
+
+# kinds of the code table
+K_BARCODE, K_CATNO = 0, 1
+
+DDL = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
+CREATE TABLE release (id INTEGER PRIMARY KEY, master INTEGER, data BLOB);
+CREATE TABLE code (kind INTEGER, key TEXT, release INTEGER);
+"""
+
+INDEXES = """
+CREATE INDEX release_master ON release (master) WHERE master IS NOT NULL;
+CREATE INDEX code_key ON code (kind, key, release);
+"""
+
+
+def default_data_path() -> Path:
+    """``$XDG_DATA_HOME/tagmender/discogs_data.sqlite``."""
+    base = os.environ.get("XDG_DATA_HOME") or "~/.local/share"
+    return Path(base).expanduser() / "tagmender" / FILE_NAME
+
+
+def barcode_key(value) -> str:
+    """A barcode as the index keeps it: its digits ("0 094637 50 59 22" -> "0094637505922")."""
+    return re.sub(r"\D", "", str(value or ""))
+
+
+def catno_key(value) -> str:
+    """A catalogue number as the index keeps it (match_core.norm_code)."""
+    import match_core
+    return match_core.norm_code(value)
+
+
+# --------------------------------------------------------------------------
+# The dump: one <release> element -> the record kept (the dump's fields, as the API names them)
+# --------------------------------------------------------------------------
+
+def _text(el, tag):
+    c = el.find(tag)
+    return None if c is None or c.text is None else c.text
+
+
+def _int(v):
+    try:
+        return int(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _artists(el):
+    out = []
+    for a in el.findall("artist"):
+        d = {}
+        for k in ("name", "anv", "join", "role", "tracks"):
+            v = _text(a, k)
+            if v:
+                d[k] = v
+        i = _int(_text(a, "id"))
+        if i is not None:
+            d["id"] = i
+        out.append(d)
+    return out
+
+
+def _track(el):
+    t = {}
+    for k in ("position", "title", "duration"):
+        v = _text(el, k)
+        if v:
+            t[k] = v
+    for k in ("artists", "extraartists"):
+        c = el.find(k)
+        if c is not None and len(c):
+            t[k] = _artists(c)
+    subs = el.find("sub_tracks")
+    if subs is not None and len(subs):
+        t["sub_tracks"] = [_track(s) for s in subs.findall("track")]
+    return t
+
+
+def release_record(el) -> dict:
+    """The record kept for one dump <release> element: what the dump gives, keyed as the API."""
+    r = {"id": int(el.get("id"))}
+    if el.get("status"):
+        r["status"] = el.get("status")
+    for k in ("title", "country", "released", "notes", "data_quality"):
+        v = _text(el, k)
+        if v is not None:
+            r[k] = v
+    for k in ("artists", "extraartists"):
+        c = el.find(k)
+        if c is not None and len(c):
+            r[k] = _artists(c)
+    for k, item in (("genres", "genre"), ("styles", "style")):
+        c = el.find(k)
+        if c is not None:
+            r[k] = [x.text for x in c.findall(item) if x.text]
+    for k, item in (("labels", "label"), ("series", "series")):
+        c = el.find(k)
+        if c is not None:
+            r[k] = [{"name": x.get("name") or "", "catno": x.get("catno") or "",
+                     **({"id": _int(x.get("id"))} if _int(x.get("id")) is not None else {})}
+                    for x in c.findall(item)]
+    c = el.find("companies")
+    if c is not None:
+        r["companies"] = []
+        for x in c.findall("company"):
+            d = {k: _text(x, k) or "" for k in ("name", "catno", "entity_type", "entity_type_name")}
+            if _int(_text(x, "id")) is not None:
+                d["id"] = _int(_text(x, "id"))
+            r["companies"].append(d)
+    c = el.find("formats")
+    if c is not None:
+        r["formats"] = []
+        for f in c.findall("format"):
+            d = {"name": f.get("name") or "", "qty": f.get("qty") or ""}
+            if f.get("text"):
+                d["text"] = f.get("text")
+            ds = f.find("descriptions")
+            d["descriptions"] = [x.text for x in ds.findall("description") if x.text] if ds is not None else []
+            r["formats"].append(d)
+    c = el.find("identifiers")
+    if c is not None:
+        r["identifiers"] = [{"type": x.get("type") or "", "value": x.get("value") or "",
+                             **({"description": x.get("description")} if x.get("description") else {})}
+                            for x in c.findall("identifier")]
+    m = el.find("master_id")
+    if m is not None and _int(m.text):
+        r["master_id"] = _int(m.text)
+        r["is_main_release"] = m.get("is_main_release") == "true"
+    c = el.find("tracklist")
+    if c is not None:
+        r["tracklist"] = [_track(t) for t in c.findall("track")]
+    return r
+
+
+def record_codes(rec) -> list[tuple[int, str]]:
+    """[(kind, key)] the record is found by: its barcodes (digits) and catalogue numbers."""
+    out = set()
+    for i in rec.get("identifiers") or ():
+        if i.get("type") == "Barcode":
+            k = barcode_key(i.get("value"))
+            if k:
+                out.add((K_BARCODE, k))
+    for lb in rec.get("labels") or ():
+        c = str(lb.get("catno") or "").strip()
+        if c and c.casefold() != "none":
+            k = catno_key(c)
+            if k:
+                out.add((K_CATNO, k))
+    return sorted(out)
+
+
+def pack(rec) -> bytes:
+    return zlib.compress(json.dumps(rec, ensure_ascii=False, separators=(",", ":")).encode(), 6)
+
+
+def unpack(blob) -> dict:
+    return json.loads(zlib.decompress(bytes(blob)).decode())
+
+
+# --------------------------------------------------------------------------
+# Build
+# --------------------------------------------------------------------------
+
+def dump_date(path) -> str:
+    """The date a dump file's name gives ("discogs_20261201_releases.xml.gz" -> "2026-12-01"), or ""."""
+    m = re.search(r"discogs_(\d{4})(\d{2})(\d{2})_", Path(path).name)
+    return f"{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else ""
+
+
+def check_checksum(dump: Path) -> str | None:
+    """None when CHECKSUM.txt beside DUMP lists its SHA-256 and it matches (or lists none);
+    else what is wrong."""
+    sums = dump.parent / "CHECKSUM.txt"
+    if not sums.is_file():
+        return None
+    want = None
+    for line in sums.read_text(errors="replace").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1].lstrip("*") == dump.name:
+            want = parts[0].lower()
+    if want is None:
+        return None
+    h = hashlib.sha256()
+    with open(dump, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 22), b""):
+            h.update(chunk)
+    return None if h.hexdigest() == want else f"{dump.name}: its SHA-256 is not the one CHECKSUM.txt lists"
+
+
+def _open_stream(dump: Path, decompressor="auto"):
+    """(a binary stream of the dump's XML, the gzip process or None)."""
+    if str(dump).endswith(".gz"):
+        prog = shutil.which("gzip") if decompressor == "auto" else (None if decompressor == "python" else decompressor)
+        if prog:
+            proc = subprocess.Popen([prog, "-dc", "--", str(dump)], stdout=subprocess.PIPE)
+            return proc.stdout, proc
+        return gzip.open(dump, "rb"), None
+    return open(dump, "rb"), None
+
+
+def _chunks(stream, size=8 << 20):
+    """The dump's XML in pieces of whole <release> elements (cut before "<release ": a "<" in
+    text or an attribute is always escaped in XML), the <releases> wrapper left out."""
+    buf, started = b"", False
+    while True:
+        block = stream.read(size)
+        if not block:
+            break
+        buf += block
+        if not started:
+            i = buf.find(b"<release ")
+            if i < 0:
+                continue
+            buf, started = buf[i:], True
+        cut = buf.rfind(b"<release ", 1)
+        if cut > 0:
+            yield buf[:cut]
+            buf = buf[cut:]
+    end = buf.rfind(b"</releases>")
+    if end >= 0:
+        buf = buf[:end]
+    if started and buf.strip():
+        yield buf
+
+
+def parse_chunk(chunk: bytes):
+    """([(id, master, packed record)], [(kind, key, id)]) of one piece of the dump."""
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(b"<releases>" + chunk + b"</releases>")
+    rows, codes = [], []
+    for el in root.iter("release"):
+        rec = release_record(el)
+        rows.append((rec["id"], rec.get("master_id"), pack(rec)))
+        codes.extend((k, key, rec["id"]) for k, key in record_codes(rec))
+    return rows, codes
+
+
+def _parsed(chunks, workers):
+    """parse_chunk of each piece, in order; WORKERS processes (1: this one), at most twice as
+    many pieces in flight (bounded memory)."""
+    if workers <= 1:
+        for c in chunks:
+            yield parse_chunk(c)
+        return
+    from collections import deque
+    from concurrent.futures import ProcessPoolExecutor
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        pending = deque()
+        for c in chunks:
+            pending.append(pool.submit(parse_chunk, c))
+            if len(pending) >= 2 * workers:
+                yield pending.popleft().result()
+        while pending:
+            yield pending.popleft().result()
+
+
+def build(dump, out=None, progress=print, decompressor="auto", date=None, workers=None,
+          chunk_size=8 << 20) -> dict:
+    """Write the data file from a Discogs releases dump (``discogs_YYYYMMDD_releases.xml.gz``):
+    to ``<out>.building``, renamed over OUT (default: :func:`default_data_path`) only when
+    complete - an interrupted or failed build leaves the old file. DATE: the dump's date
+    ("YYYY-MM-DD"; default: from the file name). WORKERS: processes parsing the XML (default:
+    up to 8). Returns {"releases", "seconds", "bytes"}."""
+    dump = Path(dump).expanduser()
+    out = Path(out).expanduser() if out else default_data_path()
+    date = date or dump_date(dump)
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date or ""):
+        raise ValueError("the dump's date is unknown: name the file discogs_YYYYMMDD_releases.xml.gz or give it")
+    workers = max(1, int(workers if workers is not None else min(8, os.cpu_count() or 1)))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".building")
+    tmp.unlink(missing_ok=True)
+    t0 = time.time()
+    db = sqlite3.connect(tmp)
+    stream = proc = None
+    n = 0
+    try:
+        db.execute("PRAGMA journal_mode=OFF")
+        db.execute("PRAGMA synchronous=OFF")
+        db.executescript(DDL)
+        stream, proc = _open_stream(dump, decompressor)
+        step = 500000
+        for rows, codes in _parsed(_chunks(stream, chunk_size), workers):
+            db.executemany("INSERT INTO release (id, master, data) VALUES (?,?,?)", rows)
+            db.executemany("INSERT INTO code (kind, key, release) VALUES (?,?,?)", codes)
+            db.commit()
+            if (n + len(rows)) // step > n // step:
+                progress(f"  {n + len(rows):,} releases ({time.time() - t0:.0f} s)")
+            n += len(rows)
+        stream.close()
+        if proc is not None:
+            if proc.wait() != 0:
+                raise OSError(f"{dump.name}: the decompressor failed (exit {proc.returncode})")
+            proc = None
+        if not n:
+            raise ValueError(f"{dump.name}: no release in it")
+        progress("indexing")
+        db.executescript(INDEXES)
+        meta = {"data_schema_version": str(DATA_SCHEMA_VERSION), "dump_date": date,
+                "dump_timestamp": f"{date} 00:00:00", "dump_file": dump.name, "releases": str(n),
+                "built": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")}
+        db.executemany("INSERT INTO meta (key, value) VALUES (?,?)", sorted(meta.items()))
+        db.commit()
+        db.execute("ANALYZE")
+        db.commit()
+        db.close()
+        db = None
+        os.replace(tmp, out)
+    except BaseException:
+        if db is not None:
+            db.close()
+        if proc is not None:
+            proc.kill()
+            proc.wait()
+        tmp.unlink(missing_ok=True)
+        raise
+    return {"releases": n, "seconds": time.time() - t0, "bytes": out.stat().st_size}
+
+
+# --------------------------------------------------------------------------
+# The connection (per thread), the switch and the dump's date
+# --------------------------------------------------------------------------
+
+_TL = threading.local()
+_SETTING = {"at": 0.0, "on": True}
+#: Another data file than the default (tools/discogs_local_oracle.py --data); None: the default.
+DATA_PATH = None
+
+
+def open_data(path=None) -> sqlite3.Connection | None:
+    """The data file read-only; None when absent, unreadable or of another layout."""
+    p = Path(path).expanduser() if path else default_data_path()
+    if not p.is_file():
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True, check_same_thread=False)
+        conn.execute("PRAGMA query_only=1")
+        row = conn.execute("SELECT value FROM meta WHERE key='data_schema_version'").fetchone()
+    except sqlite3.Error:
+        return None
+    if not row or row[0] not in READABLE_VERSIONS:
+        conn.close()
+        return None
+    return conn
+
+
+def enabled() -> bool:
+    """Off with TAGMENDER_NO_DISCOGS_LOCAL=1 or network.discogs_local false (read once a minute)."""
+    if os.environ.get("TAGMENDER_NO_DISCOGS_LOCAL"):
+        return False
+    now = time.time()
+    if now - _SETTING["at"] > 60:
+        _SETTING["at"] = now
+        try:
+            import app_settings
+            _SETTING["on"] = app_settings.stored("network.discogs_local", True) is not False
+        except Exception:                                # noqa: BLE001 - unreadable: the default
+            _SETTING["on"] = True
+    return _SETTING["on"]
+
+
+def _conn():
+    """This thread's connection (and the file's meta), or None. The file is looked for again
+    after a minute when absent, and reopened when a new build replaced it."""
+    if not enabled():
+        return None
+    p = Path(DATA_PATH) if DATA_PATH else default_data_path()
+    now = time.time()
+    st = getattr(_TL, "state", None)
+    if st and st["path"] == p and now - st["at"] < 60:
+        return st["conn"]
+    try:
+        s = p.stat()
+        ident = (s.st_ino, s.st_mtime_ns, s.st_size)
+    except OSError:
+        ident = None
+    if st and st["path"] == p and st["ident"] == ident:
+        st["at"] = now
+        return st["conn"]
+    if st and st["conn"] is not None:
+        try:
+            st["conn"].close()
+        except sqlite3.Error:
+            pass
+    conn = open_data(p) if ident else None
+    meta = {}
+    if conn is not None:
+        try:
+            meta = dict(conn.execute("SELECT key, value FROM meta"))
+        except sqlite3.Error:
+            conn = None
+    _TL.state = {"path": p, "at": now, "ident": ident, "conn": conn, "meta": meta}
+    return conn
+
+
+def dump_info() -> tuple[float, str] | None:
+    """(the dump's time as epoch seconds, "YYYY-MM-DD") of the data in use, or None (none, or
+    switched off)."""
+    if _conn() is None:
+        return None
+    ts = str(_TL.state["meta"].get("dump_timestamp") or "")
+    m = re.match(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})", ts)
+    if not m:
+        return None
+    when = _dt.datetime.fromisoformat(f"{m.group(1)}T{m.group(2)}+00:00")
+    return when.timestamp(), m.group(1)
+
+
+def note(fallback=False) -> str:
+    """What an album's notes say when Discogs was answered locally for it (FALLBACK: from a dump
+    older than the refresh window, because Discogs did not answer)."""
+    info = dump_info()
+    said = f"Discogs answered locally (dump {info[1] if info else '?'})"
+    return said + (": Discogs did not answer and the dump is older than the refresh window"
+                   if fallback else "")
+
+
+def thread_answers() -> int:
+    """How many answers this thread was given locally (an album's look-up runs on one thread)."""
+    return getattr(_TL, "answers", 0)
+
+
+def thread_fallbacks() -> int:
+    """How many of them came from a too-old dump because Discogs did not answer."""
+    return getattr(_TL, "fallbacks", 0)
+
+
+# --------------------------------------------------------------------------
+# URL -> answer
+# --------------------------------------------------------------------------
+
+def answer(url: str, fallback=False) -> str | None:
+    """The JSON text Discogs gives for URL, from the local data; None when the data cannot
+    answer it as Discogs would (then the network is asked). FALLBACK: asked because Discogs did
+    not answer and the dump is older than the refresh window (thread_fallbacks)."""
+    conn = _conn()
+    if conn is None:
+        return None
+    try:
+        data = _dispatch(conn, url)
+    except (sqlite3.Error, ValueError, TypeError, KeyError, zlib.error):
+        return None
+    if data is None:
+        return None
+    _TL.answers = thread_answers() + 1
+    if fallback:
+        _TL.fallbacks = thread_fallbacks() + 1
+    return json.dumps(data, ensure_ascii=False)
+
+
+def _parse(url: str):
+    """(path segments after api.discogs.com/, {param: value}) or None (a repeated parameter,
+    another host)."""
+    if not url.startswith(API):
+        return None
+    parts = urllib.parse.urlsplit(url)
+    pairs = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    params = dict(pairs)
+    if len(params) != len(pairs):
+        return None
+    path = urllib.parse.unquote(parts.path[1:])
+    return path.split("/"), params
+
+
+def _id(seg) -> int | None:
+    return int(seg) if seg.isdigit() and 0 < int(seg) < 1 << 62 else None
+
+
+def _per_page(params) -> int:
+    """The page size asked for (Discogs' default 50), the first page only; ValueError for another."""
+    if params.pop("page", "1") != "1":
+        raise ValueError("page")
+    v = params.pop("per_page", "50")
+    if not v.isdigit() or not 1 <= int(v) <= MAX_PER_PAGE:
+        raise ValueError("per_page")
+    return int(v)
+
+
+def _dispatch(conn, url):
+    got = _parse(url)
+    if got is None:
+        return None
+    seg, params = got
+    if len(seg) == 2 and seg[0] == "releases" and not params:
+        rid = _id(seg[1])
+        rec = _record(conn, rid) if rid else None
+        return api_release(rec) if rec else None
+    if len(seg) == 3 and seg[0] == "masters" and seg[2] == "versions":
+        mid = _id(seg[1])
+        return _versions(conn, mid, params) if mid else None
+    if seg == ["database", "search"]:
+        return _search(conn, params)
+    return None
+
+
+def _record(conn, rid):
+    row = conn.execute("SELECT data FROM release WHERE id=?", (rid,)).fetchone()
+    return unpack(row[0]) if row else None
+
+
+def _page(per_page, items):
+    return {"page": 1, "pages": 1, "per_page": per_page, "items": items, "urls": {}}
+
+
+def _versions(conn, mid, params):
+    per_page = _per_page(params)
+    if params:
+        return None
+    n = conn.execute("SELECT count(*) FROM release WHERE master=?", (mid,)).fetchone()[0]
+    if not n or n > per_page:
+        return None                     # (none: not in the dump; more: Discogs' order of a page is not ours)
+    recs = [unpack(b) for (b,) in conn.execute("SELECT data FROM release WHERE master=?", (mid,))]
+    recs.sort(key=lambda r: (_released_key(r.get("released")), r["id"]))
+    return {"pagination": _page(per_page, n), "versions": [version_item(r) for r in recs]}
+
+
+def _search(conn, params):
+    if params.pop("type", None) != "release":
+        return None
+    per_page = _per_page(params)
+    if len(params) != 1:
+        return None
+    (name, value), = params.items()
+    if name == "barcode":
+        if not re.fullmatch(r"[\d\s-]+", value or ""):
+            return None
+        kind, key = K_BARCODE, barcode_key(value)
+    elif name == "catno":
+        kind, key = K_CATNO, catno_key(value)
+    else:
+        return None
+    if not key:
+        return None
+    ids = [r for (r,) in conn.execute("SELECT DISTINCT release FROM code WHERE kind=? AND key=? "
+                                      "ORDER BY release LIMIT ?", (kind, key, per_page + 1))]
+    if not ids or len(ids) > per_page:
+        return None
+    recs = [rec for rec in (_record(conn, r) for r in ids) if rec]
+    return {"pagination": _page(per_page, len(recs)), "results": [search_item(r) for r in recs]}
+
+
+# --------------------------------------------------------------------------
+# A record -> the API's shapes
+# --------------------------------------------------------------------------
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _released_key(released) -> str:
+    """A sortable form of a dump's release date ("" last)."""
+    s = str(released or "")
+    return s if re.match(r"\d{4}", s) else "9999"
+
+
+def _year(released) -> int:
+    s = str(released or "")
+    return int(s[:4]) if re.match(r"\d{4}", s) else 0
+
+
+def released_formatted(released) -> str:
+    """Discogs' display of a release date: "1999", "Mar 1999", "15 Mar 1999"."""
+    m = re.fullmatch(r"(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?", str(released or ""))
+    if not m:
+        return str(released or "")
+    y, mo, d = m.group(1), int(m.group(2) or 0), int(m.group(3) or 0)
+    if not 1 <= mo <= 12:
+        return y
+    return (f"{d:02d} " if d else "") + f"{_MONTHS[mo - 1]} {y}"
+
+
+def slug(text: str) -> str:
+    """The words of a Discogs page address ("Miles Davis - Sketches Of Spain" ->
+    "Miles-Davis-Sketches-Of-Spain")."""
+    return "-".join(re.findall(r"\w+", str(text or "")))
+
+
+def _credit_names(artists) -> str:
+    """A release's artists as Discogs writes them in its search titles and artists_sort: each
+    name, its join word between ("Musica Nuda = Petra Magoni & Ferruccio Spinetti")."""
+    out = ""
+    for i, a in enumerate(artists or ()):
+        out += a.get("name", "")
+        j = a.get("join", "")
+        if i < len(artists) - 1:
+            out += (" " + j + " ") if j and j != "," else (", " if j == "," else " ")
+    return re.sub(r"\s+", " ", out).strip()
+
+
+def _api_artist(a):
+    out = {"name": a.get("name", ""), "anv": a.get("anv", ""), "join": a.get("join", ""),
+           "role": a.get("role", ""), "tracks": a.get("tracks", "")}
+    if "id" in a:
+        out["id"] = a["id"]
+        out["resource_url"] = f"{API}artists/{a['id']}"
+    return out
+
+
+def _entity(x, etype, ename):
+    out = {"name": x.get("name", ""), "catno": x.get("catno", ""), "entity_type": etype,
+           "entity_type_name": ename}
+    if "id" in x:
+        out["id"] = x["id"]
+        out["resource_url"] = f"{API}labels/{x['id']}"
+    return out
+
+
+def _api_track(t, sub=False):
+    out = {"position": t.get("position", ""),
+           "type_": "index" if t.get("sub_tracks") else
+           "heading" if not sub and not t.get("position") and not t.get("duration") else "track",
+           "title": t.get("title", "")}
+    for k in ("artists", "extraartists"):
+        if t.get(k):
+            out[k] = [_api_artist(a) for a in t[k]]
+    out["duration"] = t.get("duration", "")
+    if t.get("sub_tracks"):
+        out["sub_tracks"] = [_api_track(s, True) for s in t["sub_tracks"]]
+    return out
+
+
+def api_release(rec) -> dict:
+    """GET /releases/<id> for a record, in Discogs' shape, for the fields the dump gives."""
+    rid = rec["id"]
+    artists = rec.get("artists") or []
+    out = {
+        "id": rid, "status": rec.get("status") or "Accepted",
+        "year": _year(rec.get("released")),
+        "resource_url": f"{API}releases/{rid}",
+        "uri": f"{SITE}release/{rid}-{slug(_credit_names(artists) + ' ' + rec.get('title', ''))}",
+        "artists": [_api_artist(a) for a in artists],
+        "artists_sort": _credit_names(artists),
+        "labels": [_entity(x, "1", "Label") for x in rec.get("labels") or ()],
+        "series": [_entity(x, "2", "Series") for x in rec.get("series") or ()],
+        "companies": [_entity(x, x.get("entity_type", ""), x.get("entity_type_name", ""))
+                      for x in rec.get("companies") or ()],
+        "formats": [dict(f) for f in rec.get("formats") or ()],
+        "data_quality": rec.get("data_quality", ""),
+        "format_quantity": sum(_int(f.get("qty")) or 0 for f in rec.get("formats") or ()),
+        "title": rec.get("title", ""),
+        "country": rec.get("country", ""),
+        "identifiers": [dict(i) for i in rec.get("identifiers") or ()],
+        "genres": list(rec.get("genres") or ()),
+        "styles": list(rec.get("styles") or ()),
+        "tracklist": [_api_track(t) for t in rec.get("tracklist") or ()],
+    }
+    if rec.get("master_id"):
+        out["master_id"] = rec["master_id"]
+        out["master_url"] = f"{API}masters/{rec['master_id']}"
+    if rec.get("released"):
+        out["released"] = rec["released"]
+        out["released_formatted"] = released_formatted(rec["released"])
+    if rec.get("notes"):
+        out["notes"] = rec["notes"]
+    if rec.get("extraartists"):
+        out["extraartists"] = [_api_artist(a) for a in rec["extraartists"]]
+    return out
+
+
+def _format_words(rec) -> list:
+    """The flat format list of a search result or version: each format's name, then its
+    descriptions."""
+    out = []
+    for f in rec.get("formats") or ():
+        out += [f.get("name", "")] + list(f.get("descriptions") or ())
+    return [x for x in out if x]
+
+
+def version_item(rec) -> dict:
+    """One entry of GET /masters/<id>/versions for a record."""
+    labels = rec.get("labels") or [{}]
+    fmts = rec.get("formats") or ()
+    return {
+        "id": rec["id"], "label": labels[0].get("name", ""), "country": rec.get("country", ""),
+        "title": rec.get("title", ""),
+        "major_formats": list(dict.fromkeys(f.get("name", "") for f in fmts if f.get("name"))),
+        "format": ", ".join(d for f in fmts for d in f.get("descriptions") or ()),
+        "catno": labels[0].get("catno", ""),
+        "released": str(_year(rec.get("released")) or "") if rec.get("released") else "",
+        "status": rec.get("status") or "Accepted",
+        "resource_url": f"{API}releases/{rec['id']}",
+    }
+
+
+def search_item(rec) -> dict:
+    """One result of GET /database/search?type=release for a record."""
+    rid = rec["id"]
+    title = f"{_credit_names(rec.get('artists'))} - {rec.get('title', '')}"
+    labels = rec.get("labels") or []
+    out = {
+        "country": rec.get("country", ""),
+        "format": _format_words(rec),
+        "label": [x.get("name", "") for x in labels] + [x.get("name", "") for x in rec.get("companies") or ()],
+        "type": "release",
+        "genre": list(rec.get("genres") or ()),
+        "style": list(rec.get("styles") or ()),
+        "id": rid,
+        "barcode": [i.get("value", "") for i in rec.get("identifiers") or ()],
+        "master_id": rec.get("master_id") or 0,
+        "master_url": f"{API}masters/{rec['master_id']}" if rec.get("master_id") else None,
+        "uri": f"/release/{rid}-{slug(title)}",
+        "catno": labels[0].get("catno", "") if labels else "",
+        "title": title,
+        "resource_url": f"{API}releases/{rid}",
+        "format_quantity": sum(_int(f.get("qty")) or 0 for f in rec.get("formats") or ()),
+        "formats": [dict(f) for f in rec.get("formats") or ()],
+    }
+    if _year(rec.get("released")):
+        out["year"] = str(_year(rec.get("released")))
+    return out

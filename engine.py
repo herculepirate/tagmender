@@ -1950,6 +1950,35 @@ INDEX_SET_OVER = ("discs", "numbered", "titled", "discids")
 INDEX_SET_MISSING = 5              # (SET-1: a release of N discs is joined with N // 5 missing, one at least)
 
 
+def _left_out_fit(conn, h, left, partial=False) -> bool:
+    """SET-1 (A2, 2026-12-08, decision 42; c0690, c0718: a 40-disc release missing six discs taken for
+    folders beside six others of 27, 22, 21, 26, 19 and 18 tracks): a release with discs missing is
+    their set only when the music discs it leaves out (LEFT: their lengths; CONTENT_MIN_TRACKS tracks
+    or more - a bonus folder's few tracks aside) can be its missing discs - no more of them than are
+    missing, each of a different missing disc's track count, one either way (a disc whose lengths
+    drifted: decision 39). PARTIAL (more than a few of its discs missing): any such disc refuses it."""
+    left = [x for x in left if len(x) >= CONTENT_MIN_TRACKS]
+    if not left:
+        return True
+    if partial:
+        return False
+    import release_index
+    try:
+        media = (release_index.release_info(conn, h["release"]) or {}).get("media") or ()
+    except Exception:                                    # noqa: BLE001 - a broken index: as before
+        return True
+    free = {m["position"]: int(m.get("track_count") or 0) for m in media
+            if m.get("is_audio") and m["position"] in set(h["missing"])}
+    if len(left) > len(free):
+        return False
+    for disc in left:
+        pos = next((q for q in sorted(free) if abs(free[q] - len(disc)) <= 1), None)
+        if pos is None:
+            return False
+        free.pop(pos)
+    return True
+
+
 def _index_set_groups(eng, groups, found, path) -> list:
     """SET-1: albums in sibling folders of one parent - whatever the folders' names, each album
     one disc or several ("TheCompleteColumbiaAlbumCollection": 52 albums, 18 of them on two
@@ -2024,6 +2053,7 @@ def _index_set_groups(eng, groups, found, path) -> list:
             n = len(h["audio_positions"])
             whole_albums = all(i in h["mapping"] for i, (_d, _fs, gi) in enumerate(discs) if gi in mine)
             near = n >= 3 and len(h["missing"]) <= max(1, n // INDEX_SET_MISSING)
+            partial = not (h["covers"] or near)
             if whole_albums and not (h["covers"] or near) and n >= 3:
                 # (a partial box - discs 2 and 4 of 5: the box's, however many are missing, when no
                 # disc of them is an album of its own; the owner's requirement, 2026-12-06)
@@ -2041,6 +2071,9 @@ def _index_set_groups(eng, groups, found, path) -> list:
                     break                                # (the artist's folder: its albums, which a set also holds)
                 if n <= 3 and all(alone):
                     break                                # (two or three albums of their own, side by side)
+            if h["missing"] and not _left_out_fit(conn, h, [lengths[i] for i, (_d, _fs, gi) in enumerate(discs)
+                                                            if gi not in mine], partial):
+                continue                                 # (A2: the music it leaves out is no disc of it)
             pick = (h, sorted(mine))
             break
         if pick is None:

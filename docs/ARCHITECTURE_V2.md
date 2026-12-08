@@ -753,3 +753,10 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    the release's, whatever the artist, unless each disc's tag is its matched disc's own title (a box's
    discs tagged as their original albums). From an Opus advice report on the nine Discogs-only false
    identifications.
+42. **A release with discs missing is a set only with what can be its missing discs (SET-1 A2; mine,
+   2026-12-08, open to the owner):** c0690 and c0718 joined folders as a release missing some discs
+   (a 40-disc "The Masterworks" missing six discs of 21, 22, 15, 15, 17 and 18 tracks) while the folders
+   it left out beside them (27, 22, 21, 26, 19 and 18 tracks) could not be those discs. The pick is now
+   refused unless the music discs left out (six tracks or more) are no more than the missing discs,
+   each of a different missing disc's track count, one either way - the drifted disc of decision 39
+   still joins; with more than a few discs missing (a partial box), any such disc refuses it.

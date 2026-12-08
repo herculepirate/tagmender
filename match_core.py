@@ -2876,14 +2876,22 @@ def unofficial_album_only(final, cfg, source="", results=()):
     # classify took as sure without them - your copy's catalogue number, disc ID or link pointing to
     # it, or every title agreeing in order (LEN-4) - is as sure an album here (The Rolling Stones -
     # Place Pigalle, a 4CD bootleg: 70 of 70 titles, its number on your scans, no lengths listed)
-    unlisted = best.get("dur_frac") is None and (best.get("lengths_excused") or best.get("titles_decided")
-                                                  or best.get("lengths_free"))
+    # As official album_only's no-lengths tie (_no_lengths_tie) asks: artist and title exactly yours,
+    # every one of at least three titles agreeing in order, no lengths listed at all, and no other
+    # album scored as close (a bootleg of another show of the tour: review 2026-12-08)
+    n = len(best["cand"].get("tracks") or ())
+    unlisted = (best.get("dur_frac") is None and best.get("dur_cov") == 0 and n >= 3
+                and best.get("titles_agree") == n and best.get("artist_sim", 0) >= 1.0
+                and best.get("title_sim", 0) >= 1.0
+                and (best.get("lengths_excused") or best.get("titles_decided") or best.get("lengths_free")))
     if best["confidence"] < cfg["auto_min_confidence"] or not best.get("tracks_ok") or best.get("conflict") \
             or ((best.get("dur_frac") or 0) < cfg["auto_min_duration_frac"] and not unlisted):
         return None
-    tied = [s for s in _unofficial_pool(final, results)
-            if _same_album(s, best) and best["confidence"] - s["confidence"] < cfg["auto_min_margin"]
-            and not s.get("unproven_media")]
+    close = [s for s in _unofficial_pool(final, results)
+             if best["confidence"] - s["confidence"] < cfg["auto_min_margin"] and not s.get("unproven_media")]
+    tied = [s for s in close if _same_album(s, best)]
+    if unlisted and (len(tied) != len(close) or any(s.get("dur_cov") != 0 for s in tied)):
+        return None                       # (another album as close, or lengths that could disagree)
     if not any(s is best or s["cand"] is best["cand"] for s in tied):
         tied = [best] + tied
     other_kind = False
@@ -6778,6 +6786,7 @@ def classify(scored, cfg):
         why.append(f"{best['numbers_repeat']} files share their track numbers on one disc: which disc "
                    "each is on is not known")
     best.pop("aru1_decided", None)
+    best.pop("lengths_excused", None)
     if proven and best["artist_sim"] < cfg["auto_min_artist"] and not split_credit:
         best["notes"] = best["notes"] + [f"artist differs from the folder's; {proof} proves the album, "
                                          f"so it is credited as the database does "
@@ -6868,7 +6877,8 @@ def classify(scored, cfg):
         if best["dur_frac"] is None or best["dur_frac"] < min_dur:
             if excuse:
                 lengths_excused = True
-                best["lengths_excused"] = True          # (R9a: unofficial_album_only, as sure as here)
+                if not excuse.startswith("vinyl rip"):
+                    best["lengths_excused"] = True      # (R9a: a number, disc ID or link - never the format alone)
                 best["notes"] = best["notes"] + [f"track lengths not compared: {excuse}"]
             elif titles_decide:
                 best["titles_decided"] = True       # (_yields_to_lengths: another's agreeing lengths rank first)

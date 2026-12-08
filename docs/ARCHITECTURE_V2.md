@@ -685,6 +685,8 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    answer demanded listed lengths agreeing, and Place Pigalle's releases list none (its album sure by
    its catalogue number on the scans and 70 of 70 titles). The album-only answer now accepts what
    classify accepts for any release without lengths; the bootleg is still never exact without proof.
+   Narrowed after review (2026-12-08): the guards official album_only applies to a no-lengths tie -
+   artist and title exactly yours, every title in order (at least three), no other album as close.
 38. **The files' own Discogs release is a checked candidate, its discs in any order (TRK-8a; mine,
    2026-12-08, open to the owner):** the real test's Pavlov's Dog - Essential Recordings 1974-2018
    (files naming Discogs 31787873, a Discogs-only 5CD box) went unresolved with another album as the

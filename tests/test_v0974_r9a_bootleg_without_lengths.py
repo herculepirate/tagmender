@@ -41,6 +41,30 @@ class R9a_NoLengthsListed(unittest.TestCase):
         r = res(a, c)
         self.assertIsNone(mc.unofficial_album_only(r, CFG, "", (r,)))
 
+    def test_R9a_another_bootleg_of_another_title_as_close_gives_no_album(self):
+        # (review 2026-12-08: a lengthless bootleg of another show, "Kailash 78", scored within the
+        # margin - nothing tells the two albums apart: no album-only answer)
+        a = album()
+        other = cand("boot2", NOLENS, unofficial=True, country="Japan", title=a["title"] + " 78")
+        r = res(a, boot(catnos=set()), other)
+        self.assertLess(r["best"]["confidence"] - r["scored"][1]["confidence"], CFG["auto_min_margin"])
+        self.assertIsNone(mc.unofficial_album_only(r, CFG, "", (r,)))
+        alone = res(a, boot(catnos=set()))
+        self.assertIsNotNone(mc.unofficial_album_only(alone, CFG, "", (alone,)), "alone, the album is sure")
+
+    def test_R9a_half_the_titles_or_none_give_no_album(self):
+        # (review 2026-12-08: another show of a like setlist - only half the titles agree; or files
+        # without titles: the lengthless bootleg is no sure album)
+        a = album()
+        c = boot(catnos=set())
+        c["tracks"] = [dict(t, title=t["title"] if i % 2 else f"Other {i}") for i, t in enumerate(c["tracks"])]
+        r = res(a, c)
+        self.assertIsNone(mc.unofficial_album_only(r, CFG, "", (r,)))
+        bare = album()
+        bare["tracks"] = [dict(t, title="") for t in bare["tracks"]]
+        r = res(bare, boot(catnos=set()))
+        self.assertIsNone(mc.unofficial_album_only(r, CFG, "", (r,)))
+
 
 if __name__ == "__main__":
     unittest.main()

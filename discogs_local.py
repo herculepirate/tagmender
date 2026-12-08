@@ -16,7 +16,9 @@ shape, for the fields the engine reads - or None, and then the network is asked:
 * ``database/search?type=release&per_page=N&barcode=X`` - that parameter alone (no artist,
   label or title: those are Discogs' free-text search) - only when the dump has between 1 and
   N releases carrying that barcode (its digits; leading zeros ignored, as Discogs does:
-  :func:`barcode_keys`); a catalogue number search only with
+  :func:`barcode_keys`) or those digits in a matrix or "Other" identifier (K_FUZZY: Discogs'
+  search finds them there too; more than it lists is harmless - each release found is fetched
+  and compared on its own barcodes); a catalogue number search only with
   SEARCH_CATNO (off: Discogs matches a number's words anywhere)
 
 Anything else - masters/<id> (the dump's masters have no tracklist), artists, a free-text
@@ -45,7 +47,8 @@ from pathlib import Path
 
 #: Version of the data file's layout. :func:`open_data` refuses versions not in READABLE_VERSIONS.
 DATA_SCHEMA_VERSION = 2
-#: (2: a "complete" meta row written last; 1 is still read)
+#: (2: a "complete" meta row written last, digit runs of matrix and "Other" identifiers indexed
+#: (K_FUZZY); 1 is still read - its barcode answers may miss releases Discogs finds by those)
 READABLE_VERSIONS = frozenset({"1", "2"})
 FILE_NAME = "discogs_data.sqlite"
 API = "https://api.discogs.com/"
@@ -76,8 +79,12 @@ LIVE_ONLY_TAGS = frozenset({
     "discogs_is_offensive", "discogs_num_for_sale", "discogs_lowest_price", "discogs_community_have",
     "discogs_community_want", "discogs_community_rating", "discogs_community_rating_count", "discogs_uri"})
 
-# kinds of the code table
-K_BARCODE, K_CATNO = 0, 1
+# kinds of the code table (K_FUZZY: a run of 12 or 13 digits in a matrix or "Other" identifier -
+# Discogs' barcode search finds those too)
+K_BARCODE, K_CATNO, K_FUZZY = 0, 1, 2
+#: The identifier types whose digit runs Discogs' barcode search also matches.
+FUZZY_TYPES = ("Matrix / Runout", "Other")
+_RUN = re.compile(r"(?<!\d)\d{12,13}(?!\d)")
 #: Answer ``database/search?...&catno=X`` from the catalogue numbers. Off: Discogs' catalogue
 #: number search matches the number's words anywhere ("MAS 70": 498 releases), so the dump's
 #: exact numbers are not its answer (tools/discogs_local_oracle.py, 2026-12-07: 76 of 132
@@ -230,13 +237,16 @@ def release_record(el) -> dict:
 
 
 def record_codes(rec) -> list[tuple[int, str]]:
-    """[(kind, key)] the record is found by: its barcodes (digits) and catalogue numbers."""
+    """[(kind, key)] the record is found by: its barcodes (digits), the runs of 12 or 13 digits
+    in its matrix and "Other" identifiers (K_FUZZY) and its catalogue numbers."""
     out = set()
     for i in rec.get("identifiers") or ():
         if i.get("type") == "Barcode":
             k = barcode_key(i.get("value"))
             if k:
                 out.add((K_BARCODE, k))
+        elif i.get("type") in FUZZY_TYPES:
+            out.update((K_FUZZY, k) for k in _RUN.findall(str(i.get("value") or "")))
     for lb in rec.get("labels") or ():
         c = str(lb.get("catno") or "").strip()
         if c and c.casefold() != "none":
@@ -687,16 +697,16 @@ def _search(conn, params):
     if name == "barcode":
         if not re.fullmatch(r"[\d\s-]+", value or ""):
             return None
-        kind, keys = K_BARCODE, barcode_keys(value)
+        kinds, keys = (K_BARCODE, K_FUZZY), barcode_keys(value)
     elif name == "catno" and SEARCH_CATNO:
-        kind, keys = K_CATNO, [catno_key(value)]
+        kinds, keys = (K_CATNO,), [catno_key(value)]
     else:
         return None
     if not keys or not all(keys):
         return None
     ids = [r for (r,) in conn.execute(
-        "SELECT DISTINCT release FROM code WHERE kind=? AND key IN (%s) ORDER BY release LIMIT ?"
-        % ",".join("?" * len(keys)), (kind, *keys, per_page + 1))]
+        "SELECT DISTINCT release FROM code WHERE kind IN (%s) AND key IN (%s) ORDER BY release LIMIT ?"
+        % (",".join("?" * len(kinds)), ",".join("?" * len(keys))), (*kinds, *keys, per_page + 1))]
     if not ids or len(ids) > per_page:
         return None
     recs = [rec for rec in (_record(conn, r) for r in ids) if rec]

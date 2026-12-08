@@ -204,6 +204,36 @@ class DglocLiveOnlyNoWriteTest(Base):
         self.assertEqual(set(dl.LIVE_ONLY_TAGS), inst.LIVE_TAGS)
 
 
+FUZZY_XML = """<releases>
+<release id="1" status="Accepted"><title>A</title><identifiers><identifier type="Barcode" value="888072088214"/><identifier type="Matrix / Runout" value="FAN00406 888072081277 3327658 01"/></identifiers><tracklist/></release>
+<release id="2" status="Accepted"><title>A</title><identifiers><identifier type="Barcode" value="0888072081277"/></identifiers><tracklist/></release>
+<release id="3" status="Accepted"><title>C</title><identifiers><identifier type="Other" value="UPC 088807208127"/><identifier type="Matrix / Runout" value="12345678901 x 12345678901234"/><identifier type="Label Code" value="LC 888072081277"/></identifiers><tracklist/></release>
+</releases>
+"""
+
+
+class DglocFuzzyBarcodeTest(_Data):
+    """L6: Discogs' barcode search also finds the digits in a release's matrix or "Other"
+    identifiers: a run of 12 or 13 digits there is indexed (kind K_FUZZY), so the local answer is
+    a superset (each result is fetched and compared on its own Barcode identifiers)."""
+    XML = FUZZY_XML
+
+    def test_dgloc_barcode_search_finds_a_matrix_run(self):
+        for q in ("888072081277", "0888072081277"):
+            with self.subTest(q=q):
+                self.assertEqual(self.ids(SEARCH % (15, q)), [1, 2])
+        self.assertEqual(self.ids(SEARCH % (15, "88807208127")), [3])     # (an "Other" run, zeros aside)
+
+    def test_dgloc_fuzzy_runs_only_12_or_13_digits_of_matrix_or_other(self):
+        import sqlite3
+        conn = sqlite3.connect(self.data)
+        got = sorted(conn.execute("SELECT key, release FROM code WHERE kind=?", (dl.K_FUZZY,)))
+        conn.close()
+        self.assertEqual(got, [("088807208127", 3), ("888072081277", 1)])
+        self.assertIsNone(dl.answer(SEARCH % (15, "12345678901")))
+        self.assertIsNone(dl.answer(SEARCH % (15, "12345678901234")))
+
+
 GOOD = ('<release id="%d" status="Accepted"><title>T%d</title><identifiers><identifier type="Barcode" '
         'value="5000000000%03d"/></identifiers><tracklist><track><position>1</position><title>x</title>'
         '</track></tracklist></release>\n')

@@ -226,6 +226,23 @@ class DUP1OnlyWhatTheReadingDropped(Base):
         self.assertEqual(set(prop.left_copies), {str(g.files[3])})
 
 
+class DUP1SameAudioOnTwoDiscFolders(Base):
+    def test_DUP1_the_same_audio_in_two_disc_folders_is_each_discs_own(self):
+        # (c0069: a 16-disc set's "[untitled]" tracks, alike on every disc, read as copies of each
+        # other - 30 of its 36 files left out of the album)
+        top = self.lib / "Stuff" / "Set"
+        for d in ("CD1", "CD2"):
+            for i, sec in enumerate((61, 92)):
+                flac(top / d, f"{i + 1:02d} - [untitled].flac", sec, freq=400 + 9 * i, title="[untitled]",
+                     track=str(i + 1))
+        album = ma.read_album(top, top.parent.name, top.name)
+        self.assertEqual(len(album["tracks"]), 4)
+        self.assertFalse(album.get("dropped_tracks"))
+        # (one folder holding the same audio twice, in two formats or names: a copy, as before)
+        flac(top / "CD1", "01 - [untitled] (copy).flac", 61, freq=400, title="[untitled]", track="1")
+        self.assertEqual(len(ma.read_album(top, top.parent.name, top.name)["tracks"]), 4)
+
+
 class DUP1HybridSACDLayers(Base):
     def test_DUP1_a_hybrid_sacds_two_layers_each_in_its_folder_keep_their_media(self):
         # (c0368 itself: '走過1999' as "Hybrid SACD (CD layer)" and "(SACD layer, 2 channels)")

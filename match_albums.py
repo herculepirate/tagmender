@@ -1606,6 +1606,16 @@ def _layouts(files, info):
     return out
 
 
+def _two_disc_dirs(a, b) -> bool:
+    """DUP-1: A and B are two disc folders of one set side by side ("CD1" and "CD2"): what they hold
+    alike - a silence, an untitled hidden track, a disc repeated - is each disc's own, never a copy."""
+    a, b = Path(a), Path(b)
+    if a == b or a.parent != b.parent:
+        return False
+    from engine import is_disc_dir                    # (engine imports this module)
+    return is_disc_dir(a) and is_disc_dir(b)
+
+
 def _drop_duplicate_copies(files, info, album_dir):
     """Folders with the same album twice - FLAC + Opus side by side, or the
     same format in two folders ('16-44/' and '24-96/') - count once. Real
@@ -1632,6 +1642,8 @@ def _drop_duplicate_copies(files, info, album_dir):
                 continue
             if set_discs(k1) and set_discs(k2) and set_discs(k1) != set_discs(k2):
                 continue                          # (DUP-1: two discs of a set, alike - a box holding one album twice)
+            if _two_disc_dirs(k1[0], k2[0]):
+                continue                          # (DUP-1: "CD1" and "CD2" alike - each disc its own)
             loser = k2 if rank[k1] <= rank[k2] else k1
             removed.append(loser)
             if loser == k1:
@@ -1841,7 +1853,11 @@ def _drop_duplicate_tracks(files, info):
             # (DUP-1: two folders the index placed on two discs of the release - read_album's
             # disc_dirs - are two discs, even of the same audio: a box holding one album twice)
             sp, sk = info[p].get("set_disc"), info[k].get("set_disc")
-            return bool(sp and sk and sp != sk)
+            if sp and sk and sp != sk:
+                return True
+            # (and two disc folders of one set, "CD1" and "CD2": the same audio on two discs - a
+            # silence, an untitled hidden track - is each disc's own, never a copy)
+            return _two_disc_dirs(p.parent, k.parent)
         for p in sorted(group, key=preference):
             if any(close(p, k) and not other_set_disc(p, k)
                    and not (by_title and (_other_disc(p, k, info) or _other_audio(p, k, info) or other_number(p, k)))

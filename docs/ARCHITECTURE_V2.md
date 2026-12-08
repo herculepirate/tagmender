@@ -774,3 +774,5 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    holders is now a guess (written without a tick, the carriers in the notes) when the members' own
    tags agree on more discs than the release has or on one album title unlike its title (the spirit of
    decision 36). It stays a claim; only its tier changes.
+   Gate (fd99ece, new scorer): no case changed on either run - c0503's carrier was already written
+   as a guess there (another holder lists no disc ID: TOC-3); kept for the case the test describes.

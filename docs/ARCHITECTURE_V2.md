@@ -757,13 +757,17 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    mix unchanged (93.0 %, 11, 0, 0). Narrowed after the gate: a release holding the discs alike titled
    as the tags (the album's entry in another wording) is no other album - c0224 back; c0645 and c0799
    are bad_tags cases whose files are tagged as another album: lost by design.
-42. **A release with discs missing is a set only with what can be its missing discs (SET-1 A2; mine,
+42. ~~**A release with discs missing is a set only with what can be its missing discs (SET-1 A2; mine,
    2026-12-08, open to the owner):** c0690 and c0718 joined folders as a release missing some discs
    (a 40-disc "The Masterworks" missing six discs of 21, 22, 15, 15, 17 and 18 tracks) while the folders
    it left out beside them (27, 22, 21, 26, 19 and 18 tracks) could not be those discs. The pick is now
    refused unless the music discs left out (six tracks or more) are no more than the missing discs,
    each of a different missing disc's track count, one either way - the drifted disc of decision 39
-   still joins; with more than a few discs missing (a partial box), any such disc refuses it.
+   still joins; with more than a few discs missing (a partial box), any such disc refuses it.~~
+   **Dropped (mine, 2026-12-08):** gated (a360375, new scorer, against 0c6becf) it changed no false
+   identification - c0690 and c0718 stay claimed by their per-folder SET-2 pieces, as the advice
+   foresaw - and made c0690 no longer idempotent (boxes idempotent 99.0 % -> 98.9 %); reverted.
+
 43. **A disc ID proves the CDs, not the product the files say (SET-2 C; mine, 2026-12-08, open to the
    owner):** c0503's six discs carry disc IDs found on "DOUBLE HEADS" alone and were written as that
    pressing, proven, while every file says "1980–1981", 10 discs. The disc-ID carrier among a set's

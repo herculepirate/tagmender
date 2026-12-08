@@ -151,56 +151,6 @@ class SET2A1TaggedAsAnotherAlbum(SET2Base):
         self.assertTrue(engine._part_tags_other_album(conn, h3, [(None, files)], [h3, dict(alike, mapping={1: 1})]))
 
 
-
-class SET1A2LeftOutMusic(SET2Base):
-    """A2 (2026-12-08, decision 42; c0690, c0718: a release with discs missing taken for folders beside
-    others that cannot be its missing discs - a 40-disc release missing six discs of 21, 22, 15, 15, 17
-    and 18 tracks, six folders left out of 27, 22, 21, 26, 19 and 18)."""
-
-    def other(self, folder, n, base):
-        for i in range(n):
-            flac(folder, f"Track {i + 1:02d}.flac", base + 13 * i, freq=900 + 7 * i)
-
-    def plan_with(self, extra):
-        top = self.lib / "Stuff"
-        for k in range(4):                               # (discs 1-4 of five, each its folder: disc 5 missing)
-            self.untagged_disc(top / f"Gathered{WORDS[k]}", k)
-        extra(top)
-        gid, = self.build([("Gathered", BOX8)])
-        eng = self.engine(t10.DiscHttp(mb=[box_release(gid)]))
-        props = eng.proposals(self.lib)
-        return gid, [p for p in props if p.status == "identified" and p.release_id == gid]
-
-    def test_SET1_A2_folders_that_cannot_be_its_missing_disc_keep_it_from_joining(self):
-        def extra(top):
-            self.other(top / "Other A", 11, 200)
-            self.other(top / "Other B", 13, 230)
-            self.other(top / "Other C", 15, 260)
-        _gid, got = self.plan_with(extra)
-        self.assertFalse([p for p in got if len(p.files) >= 32], [(p.source_dir, len(p.files)) for p in got])
-
-    def test_SET1_A2_a_folder_that_can_be_its_missing_disc_still_joins(self):
-        _gid, got = self.plan_with(lambda top: self.other(top / "GatheredOmega", 8, 200))
-        self.assertTrue([p for p in got if len(p.files) >= 32], [(p.source_dir, len(p.files)) for p in got])
-
-    def test_SET1_A2_a_bonus_folder_of_a_few_tracks_beside_it_is_no_disc(self):
-        _gid, got = self.plan_with(lambda top: self.other(top / "Bonus", 2, 200))
-        self.assertTrue([p for p in got if len(p.files) >= 32], [(p.source_dir, len(p.files)) for p in got])
-
-    def test_SET1_A2_left_out_fit(self):
-        gid, = self.build([("Gathered", BOX8)])
-        import release_index as ri
-        conn = engine._index_conn()
-        h = {"release": ri.release_id_for_gid(conn, gid), "missing": [5]}
-        d8, d11 = [1000] * 8, [1000] * 11
-        self.assertTrue(engine._left_out_fit(conn, h, []))
-        self.assertTrue(engine._left_out_fit(conn, h, [[1000] * 9]))          # (one track either way)
-        self.assertFalse(engine._left_out_fit(conn, h, [d11]))
-        self.assertFalse(engine._left_out_fit(conn, h, [d8, d8]))             # (more than are missing)
-        self.assertTrue(engine._left_out_fit(conn, h, [[1000] * 3]))          # (a few tracks: no disc)
-        self.assertFalse(engine._left_out_fit(conn, h, [d8], partial=True))
-
-
 class SET2WrittenDisc(SET2Base):
     """Review of SET-2 (S1, 2026-12-07): the disc the index proved is the disc written, wherever the
     files sit and whatever disc numbers the owner's own tags carry - or nothing is written."""

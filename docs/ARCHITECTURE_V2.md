@@ -679,3 +679,9 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    agreeing, nothing of the copy against it, not unofficial - it is kept at that same catalogue tier,
    the code's carriers in the notes. BOX-5 lets a release the files name be compared as the disc
    their disc number names when it lists no lengths. A code on one pressing alone still proves it.
+37. **A bootleg listing no lengths is Album only, not unresolved (R9a; mine, 2026-12-08, open to the
+   owner):** the real test's Place Pigalle (no IDs) came out unresolved, its closest candidate the right
+   release at 100, while Pink Floyd - The Final Cut in the same situation was Album only: R9's album-only
+   answer demanded listed lengths agreeing, and Place Pigalle's releases list none (its album sure by
+   its catalogue number on the scans and 70 of 70 titles). The album-only answer now accepts what
+   classify accepts for any release without lengths; the bootleg is still never exact without proof.

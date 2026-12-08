@@ -2872,8 +2872,14 @@ def unofficial_album_only(final, cfg, source="", results=()):
     if not set(why) & {R9_HELD, R9_PENDING} or not all(w in (R9_HELD, R9_PENDING) or _TIE_WHY.match(w)
                                                         for w in why):
         return None
-    if best["confidence"] < cfg["auto_min_confidence"] or not best.get("tracks_ok") \
-            or (best.get("dur_frac") or 0) < cfg["auto_min_duration_frac"] or best.get("conflict"):
+    # R9a (2026-12-08, open to the owner; 1b item 4a): a release listing no lengths whose album
+    # classify took as sure without them - your copy's catalogue number, disc ID or link pointing to
+    # it, or every title agreeing in order (LEN-4) - is as sure an album here (The Rolling Stones -
+    # Place Pigalle, a 4CD bootleg: 70 of 70 titles, its number on your scans, no lengths listed)
+    unlisted = best.get("dur_frac") is None and (best.get("lengths_excused") or best.get("titles_decided")
+                                                  or best.get("lengths_free"))
+    if best["confidence"] < cfg["auto_min_confidence"] or not best.get("tracks_ok") or best.get("conflict") \
+            or ((best.get("dur_frac") or 0) < cfg["auto_min_duration_frac"] and not unlisted):
         return None
     tied = [s for s in _unofficial_pool(final, results)
             if _same_album(s, best) and best["confidence"] - s["confidence"] < cfg["auto_min_margin"]
@@ -6818,6 +6824,7 @@ def classify(scored, cfg):
         if best["dur_frac"] is None or best["dur_frac"] < min_dur:
             if excuse:
                 lengths_excused = True
+                best["lengths_excused"] = True          # (R9a: unofficial_album_only, as sure as here)
                 best["notes"] = best["notes"] + [f"track lengths not compared: {excuse}"]
             elif titles_decide:
                 best["titles_decided"] = True       # (_yields_to_lengths: another's agreeing lengths rank first)

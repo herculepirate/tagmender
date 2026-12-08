@@ -143,5 +143,66 @@ class DglocUriLiveOnlyTest(DglocHookCase):
         self.assertIn("discogs_uri", dm.extract_remaining_release_fields(dict(det, uri="https://x.invalid/r")))
 
 
+import test_v0975_dgloc_install as inst  # noqa: E402
+from test_engine import Base, FakeHttp, executor, tagio  # noqa: E402
+
+
+class DglocLiveOnlyNoWriteTest(Base):
+    """L3: tagged from a local answer, then planned from a live one (the cover fetch cached it):
+    the fields only a live answer carries are no reason to write an album whose files already
+    carry that Discogs release; with another change they ride along."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"     # (no copy evidence in these files)
+        self.picard_ini(merge_mode="override", marketplace=True)
+
+    def tearDown(self):
+        os.environ.pop("TAGMENDER_TESTS_UNPROVEN_EXACT", None)
+        super().tearDown()
+
+    def plan(self, d, release):
+        p = self.engine(FakeHttp(dg=[release])).plan(d)
+        self.assertEqual(p["albums"][0]["identification"]["tier"], "exact")
+        return p
+
+    def changes(self, p):
+        return {k for f in p["albums"][0]["files"] for k in f["changes"]}
+
+    def tagged_locally(self):
+        d = self.album("Band E", "Album E")
+        p = self.plan(d, inst.local_release(950, "Band E", "Album E"))
+        self.assertEqual(executor.Executor(p).run()["counts"], {"done": 1})
+        return d
+
+    def test_dgloc_live_only_fields_alone_no_write(self):
+        d = self.tagged_locally()
+        p = self.plan(d, inst.live_release(950, "Band E", "Album E"))
+        self.assertEqual(self.changes(p), set())
+        self.assertEqual(p["albums"][0]["status"], "unchanged")
+        self.assertFalse([r for f in p["albums"][0]["files"] for r in f["diff"]
+                          if r.get("field") in inst.LIVE_TAGS])
+        self.assertFalse(inst.LIVE_TAGS & set(tagio.read(d / "01.flac")))
+
+    def test_dgloc_live_only_fields_ride_along_with_a_real_change(self):
+        d = self.tagged_locally()
+        live = inst.live_release(950, "Band E", "Album E")
+        live["styles"] = ["Dark Ambient"]                          # (edited on Discogs since)
+        p = self.plan(d, live)
+        ch = self.changes(p)
+        self.assertLess(inst.LIVE_TAGS, ch)
+        self.assertEqual(executor.Executor(p).run()["counts"], {"done": 1})
+        self.assertLessEqual(inst.LIVE_TAGS, set(tagio.read(d / "01.flac")))
+
+    def test_dgloc_live_only_fields_of_a_release_the_files_do_not_carry_are_written(self):
+        # (first tagged: no Discogs release in the files - everything is new, the live fields too)
+        d = self.album("Band E", "Album E")
+        p = self.plan(d, inst.live_release(950, "Band E", "Album E"))
+        self.assertLessEqual(inst.LIVE_TAGS | {"discogs_release_id"}, self.changes(p))
+
+    def test_dgloc_live_only_tags_list_matches_live_only(self):
+        self.assertEqual(set(dl.LIVE_ONLY_TAGS), inst.LIVE_TAGS)
+
+
 if __name__ == "__main__":
     unittest.main()

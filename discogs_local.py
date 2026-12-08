@@ -67,6 +67,13 @@ LOCAL_KEY = "_tagmender_local"
 #: https://www.discogs.com/release/<id>).
 LIVE_ONLY = ("images", "thumb", "community", "date_added", "date_changed", "num_for_sale", "lowest_price",
              "estimated_weight", "blocked_from_sale", "is_offensive", "videos", "uri")
+#: The tags the Discogs plugin writes from LIVE_ONLY keys alone (plan: changes made only of these,
+#: on an album whose files already carry that discogs_release_id, are no reason to write - they ride
+#: along with another change; a run gives the same writes whichever answered).
+LIVE_ONLY_TAGS = frozenset({
+    "discogs_date_added", "discogs_date_changed", "discogs_estimated_weight", "discogs_blocked_from_sale",
+    "discogs_is_offensive", "discogs_num_for_sale", "discogs_lowest_price", "discogs_community_have",
+    "discogs_community_want", "discogs_community_rating", "discogs_community_rating_count", "discogs_uri"})
 
 # kinds of the code table
 K_BARCODE, K_CATNO = 0, 1

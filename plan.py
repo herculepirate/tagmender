@@ -238,6 +238,35 @@ def has_work(entry: dict) -> bool:
         or bool((entry.get("artist_photo") or {}).get("embed_into"))
 
 
+def _live_only_quiet(entry: dict, carried) -> bool:
+    """DGL-LOC L3 (decision 33): changes made only of the tags a live Discogs answer alone gives
+    (discogs_local.LIVE_ONLY_TAGS: date added or changed, estimated weight, sale flags, marketplace
+    and community figures, the page address), on an album whose changed files already carry that
+    discogs_release_id (CARRIED), are no reason to write: dropped, unless the album has another
+    change - a tag, a move or copy, a companion, a cover or photo, a lyrics file - and then they
+    ride along. A run then writes the same whether Discogs or its dump answered. True when dropped."""
+    import discogs_local
+    files = entry.get("files") or []
+    touched = [fe for fe in files if fe.get("changes")]
+    if not touched:
+        return False
+    art = entry.get("artwork") or {}
+    if any(fe["op"] not in ("none", "tag") or fe["dst"] != fe["src"] or fe.get("copy_of") or
+           fe.get("fix_pictures") for fe in files) or entry.get("companions") or entry.get("sidecars") or \
+            art.get("file") or art.get("embed_into") or (entry.get("artist_photo") or {}).get("embed_into"):
+        return False
+    if any(fe["src"] not in carried or not set(map(str.lower, fe["changes"])) <= discogs_local.LIVE_ONLY_TAGS
+           for fe in touched):
+        return False
+    for fe in touched:
+        fe["changes"], fe["op"] = {}, "none"
+        fe["diff"] = [r for r in fe.get("diff") or () if str(r.get("field", "")).lower()
+                      not in discogs_local.LIVE_ONLY_TAGS]
+        for k in ("format", "names", "first", "riff"):
+            fe.pop(k, None)
+    return True
+
+
 def _vals(v):
     if v is None:
         return []
@@ -3518,6 +3547,7 @@ class Planner:
             if identified and not (partial or album_only or unproven or held or closest_box
                                    or getattr(prop, "guessed_pick", False)) else {}
         stale_credits = {}
+        carried_dg = set()            # (DGL-LOC L3: the files already carrying the Discogs release written)
         for f in kept:
             try:
                 before = tagio.read(f)
@@ -3898,6 +3928,9 @@ class Planner:
                     entry["notes"].append(note)
             fe = {"src": str(f), "dst": str(f), "op": "tag" if changes else "none", "changes": changes,
                   "diff": rows, "fingerprint": _fp(f)}
+            if "discogs_release_id" not in changes and _vals(before.get("discogs_release_id")) and \
+                    _vals(before.get("discogs_release_id")) == _vals(raw.get("discogs_release_id")):
+                carried_dg.add(str(f))
             if mb_length:
                 fe["length"] = mb_length
             if back:                      # (recorded, even empty: the report tells new plans from old)
@@ -4494,6 +4527,8 @@ class Planner:
             entry["status"] = "blocked"
             self._release(entry, prop)                 # (its cover and artist.jpg: another album's to take)
             return entry
+        if identified:
+            _live_only_quiet(entry, carried_dg)
         if all(fe["op"] == "none" for fe in entry["files"]) and not entry["companions"] and \
                 not entry["sidecars"] and \
                 not (entry["artwork"] and (entry["artwork"]["embed_into"] or entry["artwork"]["file"])):

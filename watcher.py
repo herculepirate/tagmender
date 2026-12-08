@@ -986,6 +986,18 @@ class Watcher:
                 self.record(db, g.folder, prof, "unresolved", attempts, wait, key=k, files=scope, deep=deep)
                 done[str(g.folder)] = "unresolved"
                 return
+            if not recheck:
+                # SET-0 (ARCHITECTURE_V2 3.5, 3.6): the folders beside it one release of the index
+                # holds with it - a box of original albums, a partial set of them - are planned in
+                # this one plan, so the plan-wide check files them together, each as its own album,
+                # or keeps them all where they are: never one filed apart. Not ready yet: next pass
+                more = self._tied_groups(e, prof, db, root, g, props)
+                if more is None:
+                    self.log.info("%s: a folder one release holds with it is still being copied in; "
+                                  "looked at again later (SET-0)", g.folder)
+                    return
+                for m in more:
+                    props = props + list(e.identify_all(m) if hasattr(e, "identify_all") else [e.identify(m)])
             for p in props:
                 for step in ("add_artwork", "apply_level"):   # as `tagmender run` does
                     if hasattr(e, step):
@@ -1172,6 +1184,42 @@ class Watcher:
         else:
             self.log.info("%s: not looked at yet - the drop %s is still being copied in (WAT-2)", g.folder, folder)
         return True
+
+    def _tied_groups(self, e, prof, db, root, g, props):
+        """SET-0 (3.5, 3.6): the albums of the folders beside album g that one release of the index
+        holds with it (plan.set_ties) and that are due - planned with g, in one plan. A folder not
+        due (done, planned, undone by you, Unresolved and not yet due again) is left as it is: the
+        plan keeps g where it is (plan._kept_in_set). None: one of them is still changing - g waits
+        for it, looked at again at the next pass."""
+        try:
+            tied = set()
+            for p in props:
+                tied |= planmod.set_ties(p, {t for q in props for t in planmod._album_tops(q)})
+        except Exception:                                  # noqa: BLE001 - no index: no ties
+            self.log.debug("watch: %s: ties not read", g.folder, exc_info=True)
+            return []
+        out, have = [], {str(g.folder)}
+        top = Path(os.path.realpath(root))
+        for folder in sorted(tied):
+            try:
+                groups = e.albums_in(folder)
+            except Exception:                              # noqa: BLE001 - unreadable: left as it is
+                continue
+            for m in groups:
+                if str(m.folder) in have:
+                    continue
+                deep = Path(os.path.realpath(m.folder)) != top
+                try:
+                    _sig, newest, partial = snapshot(Path(m.folder), m.files, deep)
+                except OSError:
+                    continue
+                if partial or time.time() - newest < prof["watch"]["settle_minutes"] * 60:
+                    return None
+                go, _why = self.due(m.folder, prof, db, self.key(m), m.files, m.files, deep)
+                if go:
+                    have.add(str(m.folder))
+                    out.append(m)
+        return out
 
     def _look_set_members(self, db, g, props, prof, status, attempts, a, worst):
         """DSC-10: the other folders of a set planned as one album with g's (Proposal.set_members),

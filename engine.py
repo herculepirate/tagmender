@@ -1343,6 +1343,35 @@ def _whole_tree_exactly(parent, h) -> bool:
     return bool(every) and set(h.get("discs") or ()) == set(every) and len(set(h["discs"].values())) == len(every)
 
 
+def _plain_artist_folder(parent, h) -> bool:
+    """SET-0 (wave D review W3): PARENT is plainly an artist's own folder - its whole name (words in
+    brackets aside) is the artist, the release's (hypothesis H's) or its files' album artist, and the
+    folder above it is not that artist's too ("Republika/Republika" is a box in its artist's folder).
+    Its albums that a twofer or an "Original Album Collection" also holds are the albums they are:
+    no whole-tree tie (_whole_tree_exactly) there."""
+    def fold(t):
+        t = re.sub(r"[\(\[\{][^\)\]\}]*[\)\]\}]", " ", str(t or ""))
+        t = _title_fold(unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode())
+        return t[4:] if t.startswith("the ") else t
+    name = fold(parent.name)
+    if not name:
+        return False
+    who = {fold(h.get("artist"))}
+    for k in list(h.get("kids") or ())[:2]:
+        for _d, fs in (_kid_discs(Path(k)) or [])[:1]:
+            for f in fs[:1]:
+                try:
+                    m = ex.read_meta(f)
+                except Exception:                        # noqa: BLE001 - unreadable: no artist
+                    continue
+                who |= {fold(x) for x in (m.get("albumartist") or m.get("artist") or ())}
+    who.discard("")
+    if name not in who:
+        return False
+    up = parent.parent
+    return up == parent or not any(_artist_folder(up, a) for a in [h.get("artist")] + sorted(who) if a)
+
+
 def index_ties(parent, least=3, whole=False, loose=None) -> dict:
     """SET-0 (content): which music folders of PARENT one release of the local index holds together
     - {kid folder: {the other kid folders that release holds with it}} - from every disc's track
@@ -1352,26 +1381,47 @@ def index_ties(parent, least=3, whole=False, loose=None) -> dict:
     folders even when each is an album of its own in an artist's folder - an original-albums box
     is joined or kept in place whole, never moved apart."""
     parent = Path(parent)
+    conn = _index_conn()
+    try:                                                 # (remembered while PARENT's listing is unchanged)
+        memo = (str(parent), parent.stat().st_mtime_ns, least, whole, id(conn))
+    except OSError:
+        memo = None
+    if memo is not None and memo in _TIES:
+        got, got_loose = _TIES[memo]
+        if loose is not None:
+            for k, v in got_loose.items():
+                loose.setdefault(k, set()).update(v)
+        return {k: set(v) for k, v in got.items()}
+    mine_loose = {}
     ties = {}
     named_set = strong_box_name(parent.name) or bool(_ALBUM_FOLDER_NAME.match(parent.name))
-    conn = _index_conn()
     for h in index_kid_sets(parent):
         if not _tying(h, least):
             continue
         artist_folder = bool(h.get("artist")) and _artist_folder(parent, str(h["artist"]))
         if (artist_folder or not (named_set or _names_release(parent.name, str(h.get("title") or "")))) and \
-                not (whole and _whole_tree_exactly(parent, h)) and _kids_standalone(conn, h):
+                not (whole and _whole_tree_exactly(parent, h) and not _plain_artist_folder(parent, h)) and \
+                _kids_standalone(conn, h):
             # (albums each a release of its own - an "Original Album Series" holds them too - in an
             # artist's folder or a folder not named as that set, an inbox: the albums they are. A
             # box's discs that are no release of their own stay tied wherever they are)
-            if loose is not None:                        # (LOOSE: such albums, for index_loose_ties)
-                for k in h["kids"]:
-                    loose.setdefault(k, set()).update(set(h["kids"]) - {k})
+            for k in h["kids"]:                          # (LOOSE: such albums, for index_loose_ties)
+                mine_loose.setdefault(k, set()).update(set(h["kids"]) - {k})
             continue
         held = set(h["kids"])
         for k in held:
             ties.setdefault(k, set()).update(held - {k})
+    if memo is not None and conn is not None:
+        if len(_TIES) > 2000:
+            _TIES.clear()
+        _TIES[memo] = ({k: set(v) for k, v in ties.items()}, {k: set(v) for k, v in mine_loose.items()})
+    if loose is not None:
+        for k, v in mine_loose.items():
+            loose.setdefault(k, set()).update(v)
     return ties
+
+
+_TIES: dict = {}
 
 
 def index_families(parent) -> dict:
@@ -1536,7 +1586,8 @@ def _named_disc_agrees(mine, ref) -> bool:
     tolerance but for a record's run-in and run-out - VINYL_EDGE_S longer - on the disc's first and
     last track and on one side's edge inside it (two tracks side by side: side A's last, side B's
     first), and, on a disc of four tracks or more, one track a tenth of itself off at most (a timing
-    from another source, as release_index._compare allows); the running time within NAMED_DISC_TOTAL.
+    from another source, as release_index._compare allows); the sum of the tracks' differences within
+_compare's own bound (a run-in forgiven on the edges); the running time within NAMED_DISC_TOTAL.
     Never the running time alone: another recording of as many tracks, its lengths permuted, has
     the same total."""
     import release_index
@@ -1559,6 +1610,19 @@ def _named_disc_agrees(mine, ref) -> bool:
     for k in pair or ():
         rest.pop(k)
     if len(rest) > 1 or (rest and (n < 4 or any(abs(q - r) > r // 10 for q, r, _e in rest.values()))):
+        return False
+    # (wave D review W4: the whole disc within release_index._compare's own bound - the sum of every
+    # track's difference, a record's run-in forgiven on its edges up to VINYL_EDGE_S: a disc a tenth
+    # off on one track and a little off on the others is another recording, not this disc)
+    forgiven = set(off) - set(rest)
+    for k, q, r in known:
+        tol = release_index._track_tol(release_index.DEFAULT_TOL_MS, r, max(n, 4))
+        if k in (0, last) and -tol <= q - r <= VINYL_EDGE_S * 1000 + tol:
+            forgiven.add(k)
+    spent = sum((max(0, q - r - VINYL_EDGE_S * 1000) if q >= r else r - q) if k in forgiven else abs(q - r)
+                for k, q, r in known)
+    if spent > max(release_index.TOTAL_REL_TOL * sum(r for _k, _q, r in known),
+                   release_index.DEFAULT_TOL_MS * len(known)):
         return False
     return abs(sum(q for _k, q, _r in known) - sum(r for _k, _q, r in known)) <= \
         NAMED_DISC_TOTAL * sum(r for _k, _q, r in known)
@@ -12597,6 +12661,13 @@ def _layer_copies(files, metas):
             label = got.group(1) if got else ""
         bucket.setdefault(label.casefold(), []).append(f)
     if len(bucket) < 2 or "" not in bucket:
+        return None
+    # (MED-22, wave D review W5: every file carrying one MusicBrainz release ID and no folder named
+    # as a layer - one release's layers as TagMender tagged them, its media tags written: one album
+    # again, never split by the media tags its own job wrote - c0864)
+    ids = {tuple((metas.get(f) or {}).get("musicbrainz_albumid") or (metas.get(f) or {}).get("musicbrainz album id")
+                 or ()) for f in files}
+    if len(ids) == 1 and next(iter(ids)) and not any(_LAYER_FOLDER.search(Path(f).parent.name) for f in files):
         return None
     where = {}
     for k, fs in bucket.items():

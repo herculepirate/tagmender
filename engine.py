@@ -1706,25 +1706,52 @@ def _holders_ranked(conn, discs, holders) -> tuple:
     pressing, no guess); else among the carriers (several pressings of one TOC: c0463) or, none, all
     of them, the closest - but for a Pseudo-Release (a translation's entry of the same discs): the
     first Official release then, else the first that is no Pseudo-Release; proven False then.
-    CARRIERS: the gids carrying the disc IDs (a release the files name is taken among them only)."""
+    CARRIERS: the gids carrying the disc IDs. TOC-3 / TIE-1 (review P4, 2026-12-07): a holder (no
+    Pseudo-Release) whose mapped media list no disc ID is unknown, not another disc - the only carrier
+    is then no proof: the closest carrier, else the closest unknown, a guess; a holder listing other
+    disc IDs there is excluded."""
     if len(holders) < 2:
         return (holders[0][0] if holders else None), False, set()
     media = _disc_id_media(conn, discs)
+
+    def pos(mapping, i):
+        return int(mapping.get(i, mapping.get(str(i), -1))) if mapping else -1
     carriers = [(gid, mapping) for gid, mapping in holders
-                if mapping and all((str(gid), int(mapping.get(i, mapping.get(str(i), -1)))) in media[i]
-                                   for i in range(len(discs)))]
-    if len(carriers) == 1:
-        return carriers[0][0], True, {carriers[0][0]}
-    holders = carriers or holders
+                if mapping and all((str(gid), pos(mapping, i)) in media[i] for i in range(len(discs)))]
     status = {}
     for gid, _m in holders:
         row = conn.execute("SELECT status FROM release WHERE gid = ?", (gid,)).fetchone()
         status[gid] = str((row or [""])[0] or "")
+
+    def lists_ids(gid, p):
+        return conn.execute("SELECT 1 FROM medium_discid d JOIN medium m ON m.id = d.medium JOIN release r "
+                            "ON r.id = m.release WHERE r.gid = ? AND m.position = ? LIMIT 1", (gid, p)).fetchone() \
+            is not None
+    cgids = {g for g, _m in carriers}
+    # (a non-carrier is excluded when one of its mapped media lists disc IDs, none the copy's; else unknown)
+    unknown = [(gid, mapping) for gid, mapping in holders if gid not in cgids and
+               not any((str(gid), pos(mapping, i)) not in media[i] and lists_ids(gid, pos(mapping, i))
+                       for i in range(len(discs)))]
+    if len(carriers) == 1 and not [g for g, _m in unknown if status[g] != "Pseudo-Release"]:
+        return carriers[0][0], True, cgids
+    if carriers:
+        # (the carriers first - your disc IDs are on them -, then those listing none, each by closeness)
+        holders = carriers + [(g, m) for g, m in holders if g in {u for u, _m in unknown}]
     if status[holders[0][0]] == "Pseudo-Release":
         return next((g for g, _m in holders if status[g] == "Official"),
                     next((g for g, _m in holders if status[g] != "Pseudo-Release"), holders[0][0])), False, \
             {g for g, _m in carriers}
     return holders[0][0], False, {g for g, _m in carriers}
+
+
+def _unproven_words(carriers) -> str:
+    """Why a pick among pressings alike is a guess (_holders_ranked's CARRIERS)."""
+    if len(carriers or ()) == 1:
+        return (f"your copy's disc ID is on {next(iter(carriers))} only, but another lists no disc ID there "
+                "(unknown, not another disc: TOC-3)")
+    if carriers:
+        return "your copy's disc ID is on several of them"
+    return "nothing of your copy names one"
 
 
 def _few_missing(n, missing) -> bool:
@@ -3978,8 +4005,8 @@ class Engine:
             if alike_h else (h["gid"], False, set())
         # (else the pressing the files name, wherever it ranks among those alike - among those carrying
         # the copy's disc IDs, when several do)
-        gid = guess if proven else next((x for x in [h["gid"]] + alike if x in named and (not carriers or x in carriers)),
-                                        guess)
+        # (not proven: a holder your files name is never overridden by a guess - review P5)
+        gid = guess if proven else next((x for x in [h["gid"]] + alike if x in named), guess)
         if prop.status == "identified" and prop.tier == "album_only" and gid not in named and not own and not proven:
             return None                                  # (album known; the files name no pressing of these)
         if own and gid not in named and not self._names_agree(g, h):
@@ -4093,7 +4120,7 @@ class Engine:
                 f"{gid}'s discs - that pressing; the others: {', '.join(others)}"]
         elif alts and (gid == guess or gid not in named):
             got.notes = list(got.notes or []) + [
-                f"{len(alike) + 1} pressings hold these discs alike and nothing of your copy names one: written as "
+                f"{len(alike) + 1} pressings hold these discs alike and {_unproven_words(carriers)}: written as "
                 f"the closest{' official release' if gid != h['gid'] else ''}, MusicBrainz release {gid}; "
                 f"the others: {', '.join(others)}"]
             got.guessed_pick = True
@@ -4728,7 +4755,8 @@ class Engine:
             discs = [(d, sorted((f for f in mine.values() if Path(f).parent == d), key=_track_order)) for d in order]
             guess, proven, carriers = _holders_ranked(conn, discs, [(x, {i: (holders.get(x) or {}).get(d, -1)
                                                                           for i, d in enumerate(order)}) for x in gids])
-        pick = guess if proven else next((x for x in gids if x in named and (not carriers or x in carriers)), None)
+        # (not proven: a holder your files name is never overridden by a guess - review P5)
+        pick = guess if proven else next((x for x in gids if x in named), None)
         if pick is None and guess != info["gid"]:
             pick = guess
         if pick:
@@ -4747,7 +4775,7 @@ class Engine:
                                 missing_discs=info.get("missing") or (), numbered=info.get("numbered") or None,
                                 # (DGL-1: the closest of those alike is a guess - no Discogs pressing
                                 # beside it; as guessed_pick is set below)
-                                guessed=bool(not proven and info.get("alts") and (pick is None or pick not in named)))
+                                guessed=bool(not proven and info.get("alts") and (pick is None or pick == guess or pick not in named)))
         except Exception as exc:                         # noqa: BLE001 - as before, each alone
             self.log.info("%s: the release the index found could not be read: %s", folder, exc)
             return None
@@ -4767,12 +4795,12 @@ class Engine:
             prop.notes = list(prop.notes or []) + [
                 f"{len(info['alts']) + 1} pressings hold these discs alike: your copy's disc IDs are on MusicBrainz "
                 f"release {info['gid']}'s discs - that pressing; the others: {', '.join(info['alts'])}"]
-        elif info.get("alts") and (pick is None or pick not in named):
+        elif info.get("alts") and (pick is None or pick == guess or pick not in named):
             # (several pressings hold these discs alike and nothing of your copy names one: written as
             # the closest - the index's best by lengths - without a tick (ARCHITECTURE_V2 1b), the
             # others named in its notes; never filed on it unasked: a guess is no proven pressing)
             prop.notes = list(prop.notes or []) + [
-                f"{len(info['alts']) + 1} pressings hold these discs alike and nothing of your copy names one: "
+                f"{len(info['alts']) + 1} pressings hold these discs alike and {_unproven_words(carriers)}: "
                 f"written as the closest, MusicBrainz release {info['gid']}; the others: {', '.join(info['alts'])}"]
             prop.guessed_pick = True
             floor = planmod._threshold(self.profile, "organize_min_confidence")

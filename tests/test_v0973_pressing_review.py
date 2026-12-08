@@ -187,6 +187,9 @@ class DGL1_Forced(_Proven):
         self.assertNoDiscogsPressing(self.forced(http=http, guess_below=101.0))
 
 
+OTHER_DISC_ID = "AAAAAAAAAAAAAAAAAAAAAAAAAAA-"      # (a disc ID not the copy's)
+
+
 def dg_box(rid, country):
     """A Discogs entry of the 5-CD box (BOX8)."""
     tl = [{"type_": "track", "position": f"{n + 1}-{i + 1}", "title": f"{box.WORDS[n]} {i}",
@@ -235,7 +238,7 @@ class _Box(box.SET2PickAmongPressings):
 class DGL1_IndexPicks(_Box):
     def test_DGL1_SET2_proven_index_pick_linking_two_discogs_writes_none(self):
         top = self.cd_disc(self.lib / "Stuff" / "rip", 2)
-        g1, g2 = self.two_pressings({2: self.disc_id(top)})
+        g1, g2 = SET2_DiscIdProof.pressings(self, self.disc_id(top), 2, {1}, other=OTHER_DISC_ID)
         rels = [box.box_release(g1), links(box.box_release(g2), 501, 502)]
         _eng, props = self.props(rels, [dg_box(501, "Germany"), dg_box(502, "UK")])
         p = props[0]
@@ -250,6 +253,94 @@ class DGL1_IndexPicks(_Box):
         p = props[0]
         self.assertEqual((p.status, pl.pressing_tier_of(p)), ("identified", "inferred"), p.notes)
         self.assertEqual(self.discogs_written(p), set())
+
+
+def _named(folder, gid):
+    from mutagen.flac import FLAC
+    for f in sorted(folder.glob("*.flac")):
+        x = FLAC(f)
+        x["MUSICBRAINZ_ALBUMID"] = gid
+        x.save()
+
+
+class SET2_DiscIdProof(_Box):
+    """REL-2 / TOC-3: a release holding the discs alike whose media list no disc ID is unknown, not
+    another disc - the only carrier of your disc IDs is then no proof; your files' release is kept."""
+    def pressings(self, did, n, carry, other=None, media=box.BOX8):
+        """N releases of the box, one release group; release k's disc 3 carrying DID ({disc index: disc
+        ID} for several) when k in CARRY, OTHER (another disc ID) when given and k not in CARRY, else
+        none. Their gids."""
+        import release_index as ri
+        from test_release_index import FakeDump, _quiet
+        dids = did if isinstance(did, dict) else {2: did}
+        d = FakeDump(seed=11)
+        g = []
+        for k in range(n):
+            g.append(d.add_release("Gathered", [dict(lengths=[s * 1000 for s in m],
+                                                     discid=(dids[i] if k in carry else other) if i in dids else None)
+                                                for i, m in enumerate(media)])[1])
+        rows = d.rows["release"]
+        for k in range(1, n):
+            rows[k][ri._COLS["release"]["release_group"]] = rows[0][ri._COLS["release"]["release_group"]]
+        dump = self.tmp / "dump.tar.bz2"
+        d.write(dump)
+        ri.build_index(dump, ri.default_index_path(), progress=_quiet, decompressor="python")
+        return g
+
+    def test_SET2_TOC3_sole_carrier_not_proven_while_another_holder_lists_no_disc_ids(self):
+        top = self.cd_disc(self.lib / "Stuff" / "rip", 2)
+        g1, g2 = self.pressings(self.disc_id(top), 2, {1})
+        _eng, props = self.props([box.box_release(g) for g in (g1, g2)])
+        p = props[0]
+        self.assertEqual(p.status, "identified", p.reason)
+        self.assertNotEqual(pl.pressing_tier_of(p), "proven", p.notes)
+        self.assertTrue(p.guessed_pick)
+
+    def test_SET2_sole_carrier_proven_when_the_other_lists_another_disc_id(self):
+        top = self.cd_disc(self.lib / "Stuff" / "rip", 2)
+        g1, g2 = self.pressings(self.disc_id(top), 2, {1}, other=OTHER_DISC_ID)
+        _eng, props = self.props([box.box_release(g) for g in (g1, g2)])
+        p = props[0]
+        self.assertEqual((p.status, p.release_id, pl.pressing_tier_of(p)), ("identified", g2, "proven"), p.notes)
+
+    def test_SET2_proven_and_idempotent_when_the_other_lists_another_disc_id(self):
+        # (test_v0971's proven case, the other pressing listing another disc ID: excluded, not unknown)
+        top = self.cd_disc(self.lib / "Stuff" / "rip", 2)
+        g1, g2 = self.pressings(self.disc_id(top), 2, {1}, other=OTHER_DISC_ID)
+        p = self.plan_twice((g1, g2), g2)
+        self.assertFalse(p.guessed_pick, p.notes)
+        self.assertEqual(pl.pressing_tier_of(p), "proven")
+
+    def test_SET2_set1_sibling_discs_proven_when_the_other_lists_other_disc_ids(self):
+        tops = [self.cd_disc(self.lib / "Stuff" / f"GatheredDisc{k + 1}", k) for k in (0, 1)]
+        g1, g2 = self.pressings({k: self.disc_id(t) for k, t in enumerate(tops)}, 2, {1}, other=OTHER_DISC_ID,
+                                media=box.BOX8[:4])
+        p = self.plan_twice((g1, g2), g2, discs=(("1", "4"), ("2", "4")), media=box.BOX8[:4])
+        self.assertFalse(p.guessed_pick, p.notes)
+        self.assertEqual(pl.pressing_tier_of(p), "proven")
+
+    def test_SET2_TOC3_set1_sibling_discs_guessed_idempotent_when_the_other_lists_none(self):
+        tops = [self.cd_disc(self.lib / "Stuff" / f"GatheredDisc{k + 1}", k) for k in (0, 1)]
+        g1, g2 = self.pressings({k: self.disc_id(t) for k, t in enumerate(tops)}, 2, {1}, media=box.BOX8[:4])
+        p = self.plan_twice((g1, g2), g2, discs=(("1", "4"), ("2", "4")), media=box.BOX8[:4])
+        self.assertTrue(p.guessed_pick, p.notes)
+
+    def test_SET2_files_naming_the_disc_id_less_pressing_keep_it(self):
+        top = self.cd_disc(self.lib / "Stuff" / "rip", 2)
+        g1, g2 = self.pressings(self.disc_id(top), 2, {1})
+        _named(top, g1)
+        _eng, props = self.props([box.box_release(g) for g in (g1, g2)])
+        self.assertTrue(props)
+        self.assertTrue(all(p.release_id != g2 for p in props), [(p.release_id, p.notes) for p in props])
+
+    def test_SET2_files_naming_a_non_carrier_among_several_carriers_keep_it(self):
+        top = self.cd_disc(self.lib / "Stuff" / "rip", 2)
+        g = self.pressings(self.disc_id(top), 3, {1, 2})
+        _named(top, g[0])
+        _eng, props = self.props([box.box_release(x) for x in g])
+        self.assertTrue(props)
+        self.assertTrue(all(p.release_id not in (g[1], g[2]) for p in props),
+                        [(p.release_id, p.notes) for p in props])
 
 
 if __name__ == "__main__":

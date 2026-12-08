@@ -808,3 +808,9 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    (tests/test_v0943_partial_box.py). Its album is sure; only its pressing is not: it is now written
    with the pressing tier "inferred" (TAGMENDER_PRESSING, never "proven") and filed as any tagged album
    is (3.6, 3.6b). Several pressings alike stay a guess, as before.
+   Gates (f187e4a, new scorer): boxes 85.4 %, 9, 6, 0, 69, idempotent 99.0 %; mix 93.0 %, 11, 3, 0, 0,
+   99.5 % - unchanged. Tagged in place: boxes 699 (601 before the one-holder change, 795 with it capped),
+   mix 806 (793, 840). The rest are albums whose score is below organize_min_confidence: they were filed
+   by file_below_score only because their pressing passed as proven; MOV-5b (2026-12-06) files below the
+   score unasked only an album proven exactly, never one whose pressing is inferred - so they are tagged
+   where they are, the move offered.

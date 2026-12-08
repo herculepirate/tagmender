@@ -670,7 +670,7 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    (never skips), and is fsynced and marked complete. Rebuilt in 14 minutes (19,658,112 releases,
    19.7 GB, layout 2); release look-ups agree on 1,775 of 1,811 recorded (the rest data changed
    since). Installed beside the release index; removing the file turns it off.
-36. **Your files' own release kept over a shared disc ID (TAG-6, BOX-5; mine, 2026-12-08, open to the
+36. **Your files' own release kept over a shared disc ID (TAG-6, BOX-5; mine, 2026-12-08, accepted by the owner 2026-12-08 in 44; was open to the
    owner):** the owner's real test (Radiohead - I Might Be Wrong, disc 6 of the 2007 box the files name,
    Discogs 2412294) wrote a standalone pressing "by disc ID ... on 5 pressings" and replaced the files'
    own ID. A disc ID (or barcode, catalogue number) several pressings carry is the catalogue tier of
@@ -814,3 +814,14 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    by file_below_score only because their pressing passed as proven; MOV-5b (2026-12-06) files below the
    score unasked only an album proven exactly, never one whose pressing is inferred - so they are tagged
    where they are, the move offered.
+44. **Owner rulings on decision 36 and on filing inferred albums below the score (owner, 2026-12-08):**
+   after the second real test (826c5fc: as_is boxes 8/10 right with the other 2 not judgeable,
+   soundboards 10/10, no wrong album, split or wrong move), the owner accepted my two recommendations
+   ("go"). (1) Decision 36 (TAG-6, BOX-5) stands as the owner's rule: when the copy's code is on several
+   pressings, the release the files' own tags name is kept - catalogue tier, the code's carriers in the
+   notes - only where that code is unknown on it, never different, and nothing of the copy is against it.
+   It amends TAG-2 ("another tagger's IDs pick nothing") for that case only. (2) MOV-5b stays as decided
+   2026-12-06: an album whose pressing is inferred (decision 43's one holder by lengths) and whose score
+   is below organize_min_confidence is tagged where it is, the move offered, not filed unasked. More of
+   them are to be filed by better evidence (codes from folder names and scans, Discogs-only releases in
+   the content index), not by lowering the rule. Decisions 37-43 stay mine, open to the owner.

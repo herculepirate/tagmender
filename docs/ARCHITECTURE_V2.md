@@ -670,3 +670,42 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    (never skips), and is fsynced and marked complete. Rebuilt in 14 minutes (19,658,112 releases,
    19.7 GB, layout 2); release look-ups agree on 1,775 of 1,811 recorded (the rest data changed
    since). Installed beside the release index; removing the file turns it off.
+36. **Your files' own release kept over a shared disc ID (TAG-6, BOX-5; mine, 2026-12-08, open to the
+   owner):** the owner's real test (Radiohead - I Might Be Wrong, disc 6 of the 2007 box the files name,
+   Discogs 2412294) wrote a standalone pressing "by disc ID ... on 5 pressings" and replaced the files'
+   own ID. A disc ID (or barcode, catalogue number) several pressings carry is the catalogue tier of
+   1b item 4a, proof of none; so when the files' own release ID (any tagger's) names exactly one other
+   release of the album whose disc is the files - every track title for title, any listed length
+   agreeing, nothing of the copy against it, not unofficial - it is kept at that same catalogue tier,
+   the code's carriers in the notes. BOX-5 lets a release the files name be compared as the disc
+   their disc number names when it lists no lengths. A code on one pressing alone still proves it.
+   Narrowed after review (2026-12-08): the code must be unknown on the files' release, never another
+   (a MusicBrainz release listing another disc ID, or another catalogue number, is not kept; a Discogs
+   entry lists no disc IDs); the pick's own twin is not kept in its place; a box disc without a title
+   stands by its track titles, never by the album's title. Open to the owner: TAG-6 lets another
+   tagger's release ID decide between a shared code's carriers and that release (TAG-2 said it picks
+   nothing); it is kept at the catalogue tier only.
+37. **A bootleg listing no lengths is Album only, not unresolved (R9a; mine, 2026-12-08, open to the
+   owner):** the real test's Place Pigalle (no IDs) came out unresolved, its closest candidate the right
+   release at 100, while Pink Floyd - The Final Cut in the same situation was Album only: R9's album-only
+   answer demanded listed lengths agreeing, and Place Pigalle's releases list none (its album sure by
+   its catalogue number on the scans and 70 of 70 titles). The album-only answer now accepts what
+   classify accepts for any release without lengths; the bootleg is still never exact without proof.
+   Narrowed after review (2026-12-08): the guards official album_only applies to a no-lengths tie -
+   artist and title exactly yours, every title in order (at least three), no other album as close.
+38. **The files' own Discogs release is a checked candidate, its discs in any order (TRK-8a; mine,
+   2026-12-08, open to the owner):** the real test's Pavlov's Dog - Essential Recordings 1974-2018
+   (files naming Discogs 31787873, a Discogs-only 5CD box) went unresolved with another album as the
+   closest. The release the files name was fetched and scored (live, and from the local Discogs data),
+   but the owner's discs 3 and 4 are the release's 4 and 3, and TRK-8's re-ordering needed proof the
+   copy lacks. The release the files name may now be re-ordered disc by disc when every length fits
+   (verified by the layout, never trusted on the ID). Replayed offline: the box is the pick, 68 of 68
+   lengths; its pressing stays unproven (24-bit files are no rip of its CDs: Album only). After review
+   (2026-12-08) the files' release ID opens only the disc-order view, never the missing-tracks one.
+   Gates for 36-38 (5f3f94e, --real, seed 11, n=1000): mix 93.0 %, false identifications 5, wrong joins
+   0, wrong moves 0, idempotent 99.5 % (unchanged); boxes 85.6 % against 85.5 % on 9a56e8a at the same
+   settings, false identifications 9 and wrong moves 107 on both (the same cases), wrong joins 0,
+   idempotent 99.1 % (99.0); one box case better (c0507), none worse.
+   Gates after the review's fixes (431b2dd, same settings): mix 93.0 %, 5, 0, 0, idempotent 99.5 %;
+   boxes 85.6 %, false identifications 9 and wrong moves 107 (the same cases as 9a56e8a), wrong joins
+   0, idempotent 99.0 %; c0507 still better, none worse.

@@ -9914,6 +9914,33 @@ def discid_less_tie(http, album, res, cfg, at_most=3):
     return dict(mc.classify(scored, cfg), scored=scored, source=res.get("source") or "mb")
 
 
+def tagged_discid_less(http, album, res, at_most=2):
+    """TAG-6 (review 2026-12-08): the MusicBrainz release your files' own release ID names, when your
+    exact disc ID is on other releases and not on it, is kept over their shared disc ID only where
+    the ID is unknown on it, not another disc: one look-up of its disc IDs (cached; at most AT_MOST) -
+    no disc ID attached to the medium your files are (a box's disc), or to any audio medium - marks it
+    "discid_less" (album["discid_less"] too). A failed look-up marks nothing. RES, its scored entries
+    marked."""
+    if not res or not album.get("exact_toc_releases"):
+        return res
+    pool = [s for s in res.get("scored") or () if s.get("tagged") and s["cand"].get("source") == "mb"
+            and s.get("tracks_ok") and not mc._exact_toc(s) and not s.get("discid_less")]
+    for s in pool[:at_most]:
+        rid = str(s["cand"]["id"])
+        try:
+            det = http.get_json(f"https://musicbrainz.org/ws/2/release/{rid}?inc=discids&fmt=json", "mb")
+        except ProviderUnavailable:
+            continue
+        media = [m for m in (det or {}).get("media") or () if str(m.get("format") or "").lower() not in _MB_VIDEO_FORMATS]
+        box = s["cand"].get("box_disc")
+        if box:
+            media = [m for m in media if int(m.get("position") or 0) == int(box)]
+        if media and all("discs" in m for m in media) and not any(m["discs"] for m in media):
+            s["discid_less"] = True
+            album["discid_less"] = set(album.get("discid_less") or ()) | {rid}
+    return res
+
+
 def run_source(name, finder, album, cfg, ocr_txt=""):
     cands = finder()
     mc.note_titles(album, cands)                       # (FLD-1: one decision for every pressing)
@@ -10681,6 +10708,7 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
                 if provider_errors is not None:
                     provider_errors["musicbrainz"] = exc.kind
         mb_res = discid_less_tie(http, album, mb_res, cfg)     # TOC-3 / TIE-1
+        mb_res = tagged_discid_less(http, album, mb_res)       # TAG-6
     else:
         mb_res = None
     # each failed disc or link lookup: a note (a MusicBrainz one is a source note, the

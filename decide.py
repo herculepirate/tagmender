@@ -470,9 +470,10 @@ def catalogue_pick(out, final, ao, scored_all=()) -> bool:
     pick (status "auto", album only dropped)."""
     best = final.get("best")
     summary = out.get("best")
-    if not best or not summary or not (ao or {}).get("code_tie") or best["cand"].get("box_disc"):
+    over = (best or {}).get("over_code")
+    if not best or not summary or not (ao or {}).get("code_tie") or (best["cand"].get("box_disc") and not over):
         return False
-    rank = mc.copy_proves(best)
+    rank = mc.copy_proves(best) or (over or {}).get("rank") or 0
     code = CODE_WORDS.get(rank)
     if not code:
         return False
@@ -490,8 +491,12 @@ def catalogue_pick(out, final, ao, scored_all=()) -> bool:
               and ranks.get((str(t.get("source")), str(t.get("id"))), rank) == rank]
     n = 1 + len(others)
     by = f"your copy's {code}, on {n} pressings"
+    if over:
+        # TAG-6: your files' own release, the code on the others
+        code = "your files' release ID"
+        by = f"your files' own release, your copy's {CODE_WORDS.get(rank)} on {len(others)} other pressings"
     summary["tie_guess"] = {"by": by, "pick": pick, "others": others}
-    summary["pressing_catalogue"] = {"code": code, "pick": pick, "others": others}
+    summary["pressing_catalogue"] = {"code": code, "pick": pick, "others": others, **({"kept": True} if over else {})}
     out["status"] = "auto"
     out.pop("album_only", None)
     out["why"] = [f"release by {code} ({pick['ref']}): {by}; written in full, marked catalogue (REL-2)"] + \
@@ -643,7 +648,72 @@ def settle(final, album, cfg, results, ocr_txt="", tie=None):
     an official one keeps winning. RESULTS: (mb_res, dg_res). TIE: tie_source(album, FINAL).
     (match_albums settles before the optional AI step, which may only add clues to an unsure album.)"""
     final = _sure_if_no_album_only(final, album, cfg, tie)
-    return mc.unofficial_settled(final, results, album, cfg, ocr_txt)
+    final = mc.unofficial_settled(final, results, album, cfg, ocr_txt)
+    return files_release_over_shared_code(final, results, cfg)
+
+
+def files_release_over_shared_code(final, results, cfg):
+    """TAG-6 (2026-12-08, open to the owner; ARCHITECTURE_V2 1b item 4a): the sure pick rests on a
+    code of your copy (its disc ID, barcode or catalogue number) that several pressings carry - so
+    it proves none of them, and the pick among them is only REL-2's catalogue tier - while your
+    files' own release ID (any tagger's) names another release of the album whose disc is your
+    files: every track there, title for title, any length it lists agreeing, the artist and title
+    yours, nothing of your copy against it (Radiohead - I Might Be Wrong, disc 6 of the 2007 box
+    Discogs 2412294, its disc ID on five standalone pressings). Your files' release is kept,
+    written at the same catalogue tier with the code's carriers in the notes, rather than replaced
+    by one carrier the shared code does not single out. A code on one pressing alone (proof) is
+    never overridden; nor is an unofficial release kept so (R9). Review 2026-12-08: the code must be
+    unknown on the files' release, never different - a disc ID: a Discogs entry (Discogs lists none),
+    or a MusicBrainz release known to list no disc ID for that medium ("discid_less", looked up by
+    match_albums.tagged_discid_less; a failed look-up keeps nothing); a catalogue number: none of its
+    own numbers is another than your copy's (own_catno_absent, folder_catno_absent); a barcode: one it
+    lists that differs is a conflict already. Nor is the pick's own twin on the other database kept
+    in its place (the same pressing, its MusicBrainz IDs lost). A box's disc with no title of its own
+    stands by every track title in order (BOX-5), never by the album's title. FINAL otherwise."""
+    best = (final or {}).get("best")
+    if not best or final.get("status") != "auto" or best.get("over_code"):
+        return final
+    rank = mc.copy_proves(best)
+    if not rank:
+        return final
+    mb_res, dg_res = (tuple(results or ()) + (None, None))[:2]
+    proven, scored_all = pressing_proof(final, mb_res, dg_res)
+    if proven:
+        return final
+    n = len(best["cand"].get("tracks") or ())
+    twins = {str(x) for x in (final.get("mb_twin"), final.get("dg_twin"), best["cand"].get("discogs_id"))
+             if x} | {str(x) for x in best["cand"].get("discogs_ids") or ()}
+
+    def unknown_here(s):
+        """The code is unknown on S, not another (review 2026-12-08)."""
+        if rank >= 3:
+            return s["cand"].get("source") == "discogs" or bool(s.get("discid_less"))
+        if rank == 1:
+            return not (s.get("own_catno_absent") or s.get("folder_catno_absent"))
+        return True                                   # (a barcode that differs: a conflict already)
+
+    def titled(s):
+        if (s.get("title_sim") or 0) >= cfg["auto_min_title"] and not s["cand"].get("box_untitled"):
+            return True
+        return bool(s["cand"].get("box_untitled") and n >= 3)      # (BOX-5: every track title, below)
+    mine = [s for s in scored_all if s.get("tagged") and s is not best
+            and str(s["cand"].get("id")) != str(best["cand"].get("id")) and str(s["cand"].get("id")) not in twins
+            and s.get("tracks_ok") and len(s["cand"].get("tracks") or ()) == n
+            and s.get("titles_agree") == n and not s["cand"].get("unofficial")
+            and not (s.get("conflict") or s.get("clues_against") or s.get("code_against") or s.get("copy_version"))
+            and (s.get("dur_frac") is None or s["dur_frac"] >= cfg["auto_min_duration_frac"])
+            and (s.get("artist_sim") or 0) >= cfg["auto_min_artist"] and titled(s) and unknown_here(s)]
+    if len({(s["cand"]["source"], str(s["cand"]["id"])) for s in mine}) != 1:
+        return final
+    kept = dict(mine[0], over_code={"rank": rank}, notes=list(mine[0].get("notes") or []) + [
+        f"your files' own release, kept: your copy's {CODE_WORDS.get(rank, 'code')} is on several "
+        "pressings and proves none of them (TAG-6)"]
+        + (["its disc has no title of its own: matched by every track title in order (BOX-5)"]
+           if mine[0]["cand"].get("box_untitled") else []))
+    out = dict(final, best=kept)
+    for k in ("mb_twin", "mb_twin_lengths", "dg_twin"):
+        out.pop(k, None)                 # (the carrier's twin is no twin of your files' release)
+    return out
 
 
 def verdict(final, album, ocr_txt, results, *, source_notes=(), clue_notes=(), row_status=None) -> dict:

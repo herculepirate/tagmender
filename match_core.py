@@ -2872,12 +2872,26 @@ def unofficial_album_only(final, cfg, source="", results=()):
     if not set(why) & {R9_HELD, R9_PENDING} or not all(w in (R9_HELD, R9_PENDING) or _TIE_WHY.match(w)
                                                         for w in why):
         return None
-    if best["confidence"] < cfg["auto_min_confidence"] or not best.get("tracks_ok") \
-            or (best.get("dur_frac") or 0) < cfg["auto_min_duration_frac"] or best.get("conflict"):
+    # R9a (2026-12-08, open to the owner; 1b item 4a): a release listing no lengths whose album
+    # classify took as sure without them - your copy's catalogue number, disc ID or link pointing to
+    # it, or every title agreeing in order (LEN-4) - is as sure an album here (The Rolling Stones -
+    # Place Pigalle, a 4CD bootleg: 70 of 70 titles, its number on your scans, no lengths listed)
+    # As official album_only's no-lengths tie (_no_lengths_tie) asks: artist and title exactly yours,
+    # every one of at least three titles agreeing in order, no lengths listed at all, and no other
+    # album scored as close (a bootleg of another show of the tour: review 2026-12-08)
+    n = len(best["cand"].get("tracks") or ())
+    unlisted = (best.get("dur_frac") is None and best.get("dur_cov") == 0 and n >= 3
+                and best.get("titles_agree") == n and best.get("artist_sim", 0) >= 1.0
+                and best.get("title_sim", 0) >= 1.0
+                and (best.get("lengths_excused") or best.get("titles_decided") or best.get("lengths_free")))
+    if best["confidence"] < cfg["auto_min_confidence"] or not best.get("tracks_ok") or best.get("conflict") \
+            or ((best.get("dur_frac") or 0) < cfg["auto_min_duration_frac"] and not unlisted):
         return None
-    tied = [s for s in _unofficial_pool(final, results)
-            if _same_album(s, best) and best["confidence"] - s["confidence"] < cfg["auto_min_margin"]
-            and not s.get("unproven_media")]
+    close = [s for s in _unofficial_pool(final, results)
+             if best["confidence"] - s["confidence"] < cfg["auto_min_margin"] and not s.get("unproven_media")]
+    tied = [s for s in close if _same_album(s, best)]
+    if unlisted and (len(tied) != len(close) or any(s.get("dur_cov") != 0 for s in tied)):
+        return None                       # (another album as close, or lengths that could disagree)
     if not any(s is best or s["cand"] is best["cand"] for s in tied):
         tied = [best] + tied
     other_kind = False
@@ -4278,6 +4292,25 @@ def _box_disc(album, cand):
                     and max(abs(a["secs"] - t["secs"]) for a, t in zip(files, tr)) <= 0.1):
                 return dict(cand, tracks=[dict(t, disc=1) for t in tr], title=album["title"], disc_count=1,
                             box_disc=d, box_title=cand.get("title") or "", box_proof="disc ID")
+    # BOX-5: the release your files' own release ID names (any tagger's: a lead, scored like any
+    # candidate - TAG-2), listing no lengths for the disc (Radiohead - the 2007 box set on a memory
+    # stick, Discogs 2412294, its "I Might Be Wrong" ripped from disc 6): the disc your files' disc
+    # number names has their track count and every title in order, any length it lists within 3 s
+    # (a disc listing every length was for the routes above). Only seen as that disc; whether it
+    # is written is decided as for any candidate
+    if tagged_release(album, cand) and len(files) >= 2 and all(a.get("title") for a in files):
+        named = {a.get("disc_tag") for a in files}
+        d = next(iter(named)) if len(named) == 1 else 0
+        tr = discs.get(d) or []
+        if d and len(tr) == len(files) and not all(t.get("secs") for t in tr) \
+                and all(title_sim(a["title"], t.get("title") or "") >= 0.85 for a, t in zip(files, tr)) \
+                and all(abs(a["secs"] - t["secs"]) <= 3 for a, t in zip(files, tr) if a.get("secs") and t.get("secs")):
+            # (a disc with no title of its own is named as the box, never as your album - it stands by
+            # its track titles in order: review 2026-12-08)
+            name = (cand.get("disc_titles") or {}).get(d) or ""
+            return dict(cand, tracks=[dict(t, disc=1) for t in tr], title=name or cand.get("title") or "",
+                        disc_count=1, box_disc=d, box_title=cand.get("title") or "",
+                        box_proof="your files' release ID and titles", **({} if name else {"box_untitled": True}))
     # BOX-3: a release that lists no lengths for the disc (Elvis Presley - The Wonderful World
     # of Christmas, FTD 2CD, "CD 1" ripped alone): your copy's own barcode is the release's, and
     # one disc alone - its track count and every title, in order - is your files; any length
@@ -4667,6 +4700,39 @@ def release_view(album, cand, cfg=None):
 # --- end of adapted code
 
 
+def disc_order_view(album, cand):
+    """TRK-8a: the release your files' own release ID names, its discs in another order than your
+    discs (Pavlov's Dog - Essential Recordings 1974-2018, Discogs 31787873: your disc 3 its disc 4,
+    your disc 4 its disc 3; the titles written otherwise, "Late November (Live 1990)"): each disc of
+    yours is the one disc of the release with its track count and every length within 3 s, in order.
+    The view as release_view's ("slots"). None unless every disc of yours finds exactly one such
+    disc, each a different one, every track of the release placed, and the order not the files' own."""
+    files, tracks = album.get("tracks") or [], cand.get("tracks") or []
+    if not tagged_release(album, cand) or len(files) < 2 or len(files) != len(tracks) \
+            or any(t.get("video") or not t.get("secs") for t in tracks) or any(not f.get("secs") for f in files):
+        return None
+    mine, theirs = {}, {}
+    for i, f in enumerate(files):
+        mine.setdefault(f.get("disc_tag") or f.get("disc") or 1, []).append(i)
+    for j, t in enumerate(tracks):
+        theirs.setdefault(t.get("disc") or 1, []).append(j)
+    if len(mine) < 2 or len(mine) != len(theirs):
+        return None
+    slots, used = [None] * len(files), set()
+    for d, idx in mine.items():
+        fit = [e for e, jdx in theirs.items() if len(jdx) == len(idx)
+               and all(abs(files[i]["secs"] - tracks[j]["secs"]) <= 3 for i, j in zip(idx, jdx))]
+        if len(fit) != 1 or fit[0] in used:
+            return None
+        used.add(fit[0])
+        for i, j in zip(idx, theirs[fit[0]]):
+            slots[i] = j
+    if slots == list(range(len(files))):
+        return None
+    return dict(cand, tracks=[tracks[j] for j in slots], slots=slots, missing={}, full_tracks=len(tracks),
+                reordered=True, disc_order=True)
+
+
 # DSC-21: two discs' files in one folder without disc tags, numbered each from 1 (Musica Nuda 2,
 # "001.Ct.flac" Come Together on CD1, "001.WJw.flac" Why Judy Why on CD2): each file is the
 # release's track of its own number whose title is the file's - its title tag, else its file
@@ -4755,6 +4821,9 @@ def disc_view(album, cand):
                 reordered=True, disc_view=True)
 
 
+_BRACKET_TAIL = re.compile(r"\s*[(\[][^()\[\]]*[)\]]\s*$")
+
+
 def _slots_why_not(album, s):
     """Why the files cannot be tagged as their own tracks of this release with the rest
     missing, or "": the release must be proven by more than its name (a disc ID or TOC,
@@ -4763,7 +4832,13 @@ def _slots_why_not(album, s):
     clues = s.get("clues") or {}
     proof = ("disc TOC" in clues or barcode_proves(s)
              or (s["code"].startswith("catalogue number") and s["code"] not in WEAK_BARCODES
-                 and "matrix" in clues))
+                 and "matrix" in clues)
+             # TRK-8a (2026-12-08, open to the owner): the release your files' own release ID names
+             # (any tagger's: a lead, TAG-2), seen in its discs' order (disc_order_view: each disc by its
+             # count and every length) - never trusted on that alone, never for missing tracks
+             # (_with_missing_tracks: review 2026-12-08); every file's length must still fit, below (Pavlov's Dog - Essential Recordings 1974-2018, Discogs
+             # 31787873: its discs 3 and 4 the other way round in your folders)
+             or (s["cand"].get("disc_order") and tagged_release(album, s["cand"])))
     if not proof:
         return "nothing but its name says it is this release"
     if s.get("conflict"):
@@ -4775,7 +4850,10 @@ def _slots_why_not(album, s):
     # An Excibition for Group: Promenade" for "Promenade"), may still be the track's
     pairs = [(f["title"], c.get("title") or "") for f, c in zip(album["tracks"], s["cand"]["tracks"])
              if f.get("title")]
-    agree = sum(1 for a, b in pairs if track_titles_agree(a, b) or track_titles_agree(a.rsplit(": ", 1)[-1], b))
+    agree = sum(1 for a, b in pairs if track_titles_agree(a, b) or track_titles_agree(a.rsplit(": ", 1)[-1], b)
+                # (TRK-8a: discs placed by every length, a version's words aside - "Late November (Live
+                # 1990)" for "Late November")
+                or (s["cand"].get("disc_order") and track_titles_agree(_BRACKET_TAIL.sub("", a), _BRACKET_TAIL.sub("", b))))
     if pairs and agree < 0.9 * len(pairs):
         return "the files' titles do not fit their own tracks"
     return "" if n else "no files"
@@ -5541,9 +5619,12 @@ def score_candidate(album, cand, cfg, ocr_text=""):
         # labelled as another): only where TRK-2 does not decide, only when it fits better, and only
         # for a release proven by more than its name (a disc ID or TOC, a barcode, a catalogue number
         # with the matrix: _slots_why_not) - the view never raises a release nothing else proves
-        view = None if album.get("tracks") and len({t.get("disc") or 1 for t in cand["tracks"]}) < 2 \
-            else release_view(album, cand, cfg)
-        if view:
+        many = not album.get("tracks") or len({t.get("disc") or 1 for t in cand["tracks"]}) >= 2
+        # (TRK-8a: the disc-order view of the release your files name is tried too when TRK-8's own
+        # placement is not taken: review 2026-12-08)
+        for view in ((release_view(album, cand, cfg), disc_order_view(album, cand)) if many else ()):
+            if not view:
+                continue
             s = score_candidate(album, view, cfg, ocr_text)
             if ((s.get("dur_frac") or 0) >= (dur_frac or 0) and (s.get("titles_agree") or 0) >= (titles_agree or 0)) \
                     and ((s.get("dur_frac") or 0) > (dur_frac or 0) or (s.get("titles_agree") or 0) > (titles_agree or 0)) \
@@ -6712,6 +6793,7 @@ def classify(scored, cfg):
         why.append(f"{best['numbers_repeat']} files share their track numbers on one disc: which disc "
                    "each is on is not known")
     best.pop("aru1_decided", None)
+    best.pop("lengths_excused", None)
     if proven and best["artist_sim"] < cfg["auto_min_artist"] and not split_credit:
         best["notes"] = best["notes"] + [f"artist differs from the folder's; {proof} proves the album, "
                                          f"so it is credited as the database does "
@@ -6802,6 +6884,8 @@ def classify(scored, cfg):
         if best["dur_frac"] is None or best["dur_frac"] < min_dur:
             if excuse:
                 lengths_excused = True
+                if not excuse.startswith("vinyl rip"):
+                    best["lengths_excused"] = True      # (R9a: a number, disc ID or link - never the format alone)
                 best["notes"] = best["notes"] + [f"track lengths not compared: {excuse}"]
             elif titles_decide:
                 best["titles_decided"] = True       # (_yields_to_lengths: another's agreeing lengths rank first)
@@ -8837,6 +8921,11 @@ def unproven_album_only(final, scored_all, cfg, source=""):
     # is true of your copy whichever it is: written (the plugin's shared_pressing_keys)
     carriers = [s for s in same if copy_proves(s)]
     code_tie = len(carriers) >= 2 and any(s is best for s in carriers)
+    over = (best.get("over_code") or {}).get("rank")
+    if over:
+        # TAG-6: your files' own release kept over the code's carriers, which tie with it
+        carriers = [best] + [s for s in carriers if s is not best and copy_proves(s) >= over]
+        code_tie = len(carriers) >= 2
     if code_tie:
         same = carriers
     return {"source": source, "no_lengths": False, "other_kind": other_kind, "media": "", "unproven": True,

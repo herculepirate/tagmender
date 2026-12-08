@@ -7584,7 +7584,7 @@ def discogs_beside(mb_best, dg_scored, rank, catalogue=False) -> str:
     pick MB_BEST, which your copy proves at RANK (PRF-1, the pick's twin counting: 3 disc ID, 2
     barcode, 1 catalogue number; REL-2's tiers), "" for none. (a) MusicBrainz links exactly one
     Discogs release, and it is among the Discogs candidates scored (DG_SCORED) with nothing of your
-    copy against it (no conflict, no clue or code against it). (b) Else, the pick proven by a disc
+    copy against it (no conflict, no code against it, no clue against it the pick lacks). (b) Else, the pick proven by a disc
     ID, barcode or matrix (RANK 2 or 3, not CATALOGUE: a code several pressings carry, REL-2): the
     one Discogs candidate your copy's own code proves as strongly (pressing_proven: no other Discogs
     entry carrying it as strongly) that is the same pressing (same_pressing - MusicBrainz linking
@@ -7596,8 +7596,13 @@ def discogs_beside(mb_best, dg_scored, rank, catalogue=False) -> str:
     mb = mb_best["cand"]
     scored = [s for s in dg_scored or () if (s.get("cand") or {}).get("source") == "discogs"]
 
+    # (a clue against the pick itself as well - "not ripped from this CD" on both CDs your barcode
+    # names - tells nothing against its twin: only what is against the Discogs entry alone counts)
+    pick_against = {str(x) for x in mb_best.get("clues_against") or ()}
+
     def clean(s):
-        return not (s.get("conflict") or s.get("clues_against") or s.get("code_against"))
+        return not (s.get("conflict") or s.get("code_against")
+                    or {str(x) for x in s.get("clues_against") or ()} - pick_against)
     linked = linked_discogs(mb)
     if len(linked) == 1:
         hit = [s for s in scored if str(s["cand"].get("id")) in linked]

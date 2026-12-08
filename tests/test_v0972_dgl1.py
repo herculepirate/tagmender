@@ -88,6 +88,22 @@ class DGL1_Linked(unittest.TestCase):
         self.assertEqual(out["status"], "auto", out["why"])
         self.assertEqual(written(out), ("", []))
 
+    def test_DGL1_a_clue_against_the_pick_too_tells_nothing_against_its_linked_twin(self):
+        # (Mr. Big - Bump Ahead, 2009 remaster: MusicBrainz's CD your barcode proves and the Discogs CD
+        # it links both "not ripped from this CD" by your audio - the barcode names the product; the
+        # clue says nothing of which entry is your pressing)
+        media = "lossless tracks are not whole CD sectors, so not ripped from this CD"
+        mb = mb_by_barcode(links=["11"])
+        mb["clues_against"] = [media]
+        dg = cand("11", source="discogs", code="barcode", barcodes=[BARCODE])
+        dg["clues_against"] = [media]
+        mbr = res(mb)
+        out = run(mbr, mbr, res(dg, status="review", source="discogs"))
+        self.assertEqual(written(out), ("11", ["11"]))
+        dg["clues_against"] = [media, "tags say JP, this pressing is from Europe"]
+        out = run(mbr, mbr, res(dg, status="review", source="discogs"))
+        self.assertEqual(written(out), ("", []))
+
     def test_DGL1_a_linked_release_not_scored_writes_none(self):
         # (nothing was compared with your copy: not known to be your pressing)
         mb = mb_by_barcode(links=["11"])

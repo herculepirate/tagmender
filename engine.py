@@ -1667,6 +1667,21 @@ def _placed_by_name(conn, h, dirs, lengths, owner, least=1):
                 named=sorted(placed))
 
 
+def _box_part(conn, h, hyps, lengths) -> bool:
+    """SET-2 (ARCHITECTURE_V2 3.6b): hit H (releases_any_order's, every disc given matched) is some
+    discs of a release of more - one disc of a box alone, discs 2 and 4 of 5 - proven by content:
+    every disc matched track for track (never aligned, never placed by its folder's name), no other
+    release holding them but releases of H's own release group (HYPS: the closest written, a guess),
+    and not every disc an album of its own (a one-disc release of its lengths, aligned too:
+    _disc_standalone - one disc alone that is an album of its own is that album, more often than a
+    box's disc; two albums of an artist side by side are no box's discs 1 and 2: c0344)."""
+    if h.get("aligned") or h.get("named") or not h["missing"] or not h.get("release_group_gid"):
+        return False
+    if any(x is not h and x.get("release_group_gid") != h["release_group_gid"] for x in hyps):
+        return False                                     # (a rival: another album holds these discs)
+    return not all(_disc_standalone(conn, ls) for ls in lengths)
+
+
 def _few_missing(n, missing) -> bool:
     """F1 (R2, wave C review; decision 23): a box with a few discs missing - up to a fifth of its N
     discs, N five at least (one of 3 or 4 missing is a third or a quarter: a partial box)."""
@@ -3895,9 +3910,14 @@ class Engine:
             return None
         h = hyps[0]
         n = len(h["audio_positions"])
+        # (SET-2, ARCHITECTURE_V2 3.6b: some discs of a box - one disc alone, discs 2 and 4 of 5 -
+        # each that release's by content, no other release's, none an album of its own)
+        part = False
         if not (h["covers"] or (n >= 3 and len(h["missing"]) <= max(1, n // INDEX_SET_MISSING))):
-            return None
-        alike = [x["gid"] for x in hyps[1:] if x["covers"] == h["covers"] and len(x["missing"]) == len(h["missing"])]
+            part = _box_part(conn, h, hyps, lengths)
+            if not part:
+                return None
+        alike = [x["gid"] for x in hyps[1:] if part or (x["covers"] == h["covers"] and len(x["missing"]) == len(h["missing"]))]
         alts = alike[:5]
         # (the pressing the files name, wherever it ranks among those alike)
         gid = next((x for x in [h["gid"]] + alike if x in named), h["gid"])
@@ -3940,6 +3960,8 @@ class Engine:
                   for i, al in (h.get("aligned") or {}).items() if "extra" in al}
         by_dir = len({d for d, _fs in discs if d is not None}) == len(discs) and len(discs) > 1
         mapping = {discs[i][0]: int(p) for i, p in h["mapping"].items()} if by_dir else None
+        if part and len(discs) == 1 and all(Path(f).parent == Path(g.folder) for f in g.files):
+            mapping = {Path(g.folder): int(h["mapping"][0])}   # (SET-2: one disc alone, read as its disc)
         files = [f for f in g.files if str(f) not in extras]
         # (the album's discs side by side - "X (Disc 1)", "X (Disc 2)": read from the folder holding them)
         where = Path(os.path.commonpath([str(Path(f).parent) for f in files])) if mapping else Path(g.folder)
@@ -3949,7 +3971,8 @@ class Engine:
             from types import SimpleNamespace
             got = self._forced(Group(where, files, []), f"https://musicbrainz.org/release/{gid}", discs=mapping,
                                claimed=SimpleNamespace(margin=None), release=("mb", gid),
-                               missing_discs=h["missing"] or ())
+                               missing_discs=h["missing"] or (),
+                               numbered={str(f): j + 1 for _d, fs in discs for j, f in enumerate(fs)} if part else None)
         except Exception as exc:                         # noqa: BLE001 - as identified
             self.log.info("%s: the release the index found could not be read: %s", g.folder, exc)
             return None
@@ -3969,7 +3992,7 @@ class Engine:
         # (R2: only a box with a few discs missing - a fifth at most, decision 23; a partial box needs
         # every length agreeing)
         if got.status != "identified" or (h["missing"] and not getattr(got, "all_lengths", False) and
-                                          not (_few_missing(n, h["missing"]) and
+                                          not ((_few_missing(n, h["missing"]) or part) and
                                                _present_discs_agree(gid, lengths, hg["mapping"], hg.get("aligned"),
                                                                     set(hg.get("named") or ())))) or \
                 {str(f) for f in got.files} != {str(f) for f in files}:
@@ -6552,7 +6575,7 @@ class Engine:
         return self.profile.provider_on("web", "partial")
 
     def _forced(self, g: Group, ref: str, discs=None, claimed=None, release=None,
-                chosen_by_you=False, missing_discs=()) -> planmod.Proposal:
+                chosen_by_you=False, missing_discs=(), numbered=None) -> planmod.Proposal:
         """The release the user chose for this album (Picard's "Other versions", or a pasted
         MusicBrainz or Discogs link): no search; the matcher's score of it is shown, and the
         tags are written as for any match - when its tracks line up with the files.
@@ -6563,7 +6586,9 @@ class Engine:
         yours (Change Release, Use … and File It, the command line's chosen release) - recorded so
         (CHG-1); never for TagMender's own picks made this way (a version split, a set's discs).
         missing_discs: SET-1's discs of the release the index found no folder for - those discs'
-        tracks missing, and only those, still let every length agree."""
+        tracks missing, and only those, still let every length agree. numbered ({path: track number},
+        SET-2): the place on its disc the index proved each file holds, for a file whose tags and name
+        give none ("Track 01.flac" of a box's disc alone)."""
         kind, rid = release or parse_release_ref(ref)
         outside = self._outside(g)
         album = ma.read_album(g.folder, g.folder.parent.name, g.folder.name, exclude={str(x) for x in outside},
@@ -6572,6 +6597,9 @@ class Engine:
         if discs:
             album = _renumbered(album, discs)
             album["~set_discs"] = True                 # (_set_layer_tracks: each folder a medium)
+        if numbered:
+            album = dict(album, tracks=[dict(t, num=numbered[t["path"]]) if not t.get("num") and t.get("path") in numbered
+                                        else t for t in album.get("tracks") or ()])
         mine = {str(f) for f in g.files}
         files = [t["path"] for t in album["tracks"] if t.get("path") in mine] or [str(f) for f in g.files]
         base = dict(source_dir=str(g.folder), files=files, provider_errors={})

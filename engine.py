@@ -1443,25 +1443,77 @@ def index_loose_ties(parent) -> dict:
     return loose
 
 
-def index_named_set(parent) -> set:
-    """SET-0 (plan._sets_split; decision 39): PARENT's music folders one release of the index holds
-    (two discs or more, all or most of its discs there: _tying) when PARENT's name names that
-    release's title - the folder is that release's, a box - else an empty set. Never an artist's own
-    folder ("Band J", "Band J - Discography"), unless its whole name is the release's title
-    ("Atheist – The Collection" holding three of that box's four discs): the plan files none of
-    its other albums alone on less than proof (one may be a disc whose lengths drifted)."""
+def index_named_ties(parent) -> dict:
+    """SET-0 (plan._sets_split, plan.set_ties; decision 39): {music folder of PARENT: (the folders it is
+    held with, whether it is one of the release's own folders)} for a release of the index that holds two or more of PARENT's folders (all or most of
+    its discs there: _tying) when PARENT's name names that release's title - the folder is that
+    release's, a box. Held with them: its folders, and a folder beside them that can be one of its
+    missing discs - each of its discs fits a missing audio disc of the release (no other folder's) by
+    its track count, one either way (a disc whose lengths drifted beyond the index's). A release with
+    no disc missing holds nothing beside its own folders. Never an artist's own folder ("Band J",
+    "Band J - Live") by the release's credit or its folders' own album artists, unless its whole name
+    is the release's title and not an artist's name ("Atheist – The Collection" holding three of that
+    box's four discs). {} without an index."""
     parent = Path(parent)
-    out = set()
-    for h in index_kid_sets(parent):
+    conn = _index_conn()
+    ties = {}
+    hyps = index_kid_sets(parent)
+    if not hyps or conn is None:
+        return ties
+    try:
+        every = sorted((Path(e.path) for e in os.scandir(parent) if e.is_dir(follow_symlinks=False)
+                        and not e.name.startswith(".")), key=lambda d: ma._natural_key(d.name))
+    except OSError:
+        return ties
+    import release_index
+    for h in hyps:
         title = str(h.get("title") or "")
         if not _tying(h, 2) or not _names_release(parent.name, title):
             continue
-        artist = str(h.get("artist") or "")
-        if artist and _artist_folder(parent, artist) and \
-                (_title_fold(parent.name) != _title_fold(title) or _title_fold(title) == _title_fold(artist)):
+        who = {str(h.get("artist") or "")}
+        for k in list(h["kids"])[:3]:
+            for _d, fs in (_kid_discs(Path(k)) or [])[:1]:
+                for f in fs[:1]:
+                    try:
+                        m = ex.read_meta(f)
+                    except Exception:                    # noqa: BLE001 - unreadable: no artist
+                        continue
+                    who |= {str(x) for x in (m.get("albumartist") or m.get("artist") or ()) if str(x).strip()}
+        who.discard("")
+        if any(_artist_folder(parent, a) for a in who) and \
+                (_title_fold(parent.name) != _title_fold(title) or
+                 any(_title_fold(title) == _title_fold(a) for a in who)):
             continue
-        out |= set(h["kids"])
-    return out
+        held = {Path(k) for k in h["kids"]}
+        missing = set(h.get("missing") or ())
+        if missing:
+            try:
+                media = (release_index.release_info(conn, h["release"]) or {}).get("media") or ()
+            except Exception:                            # noqa: BLE001 - a broken index: its folders only
+                media = ()
+            free = {m["position"]: int(m.get("track_count") or len(m.get("lengths_ms") or ()))
+                    for m in media if m.get("is_audio") and m["position"] in missing}
+            for k in every:
+                if k in held:
+                    continue
+                discs = _kid_discs(k) or []
+                if not discs or len(discs) > len(free):
+                    continue
+                took = []
+                for _d, fs in discs:
+                    pos = next((q for q in sorted(free) if q not in took and abs(free[q] - len(fs)) <= 1), None)
+                    if pos is None:
+                        break
+                    took.append(pos)
+                if len(took) == len(discs):
+                    for q in took:
+                        free.pop(q)
+                    held.add(k)
+        own = {Path(k) for k in h["kids"]}
+        for k in held:
+            got = ties.setdefault(k, (set(), False))
+            ties[k] = (got[0] | (held - {k}), got[1] or k in own)
+    return ties
 
 
 def release_holds_folder(gid, folder) -> bool:

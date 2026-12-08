@@ -1479,9 +1479,11 @@ def set_ties(prop, planned=None) -> set:
     (_sets_split) would tie it to by content - one release of the index holding them together
     (engine.index_families), or holding them and this album each an album of its own
     (engine.index_loose_ties) - and that are no album of this plan (PLANNED: the folders of the
-    plan's albums, _album_tops; this album's own when None). The watcher plans them with it."""
+    plan's albums, _album_tops; this album's own when None). The watcher plans them with it. An album
+    no proof files is tied too to a named box's folders (engine.index_named_ties: decision 39)."""
     import engine as _engine
     tops = _album_tops(prop)
+    proven = _proven(prop)
     out = set()
     for t in sorted(tops):
         if t.parent == t:
@@ -1489,6 +1491,8 @@ def set_ties(prop, planned=None) -> set:
         try:
             got = (_engine.index_families(t.parent).get(t) or set()) | \
                 (_engine.index_loose_ties(t.parent).get(t) or set())
+            if not proven:                               # (decision 39: a named box's, _sets_split's)
+                got |= (_engine.index_named_ties(t.parent).get(t) or (set(), False))[0]
         except Exception:                                # noqa: BLE001 - no index: no tie
             got = set()
         out |= got
@@ -2390,17 +2394,19 @@ def _sets_split(albums, proposals) -> dict:
                 if k in kids and o in kids:
                     loose_pairs.append((kids[k][0], kids[o][0]))
         # (decision 39: a folder named as a release of the index that holds some of its folders is that
-        # release's - a box: an album of it no proof files is held with them, a disc whose lengths
-        # drifted beyond the index's perhaps - c0707, c0636, c0469)
+        # release's - a box: an album of it no proof files, or one that can be a missing disc of it - a
+        # disc whose lengths drifted beyond the index's - is held with them - c0707, c0636, c0469)
         try:
-            named = _engine.index_named_set(parent)
+            named = _engine.index_named_ties(parent)
         except Exception:                                # noqa: BLE001 - no index: names only
-            named = set()
-        anchor = next((kids[k][0] for k in sorted(kids) if k in named), None)
-        if anchor is not None:
-            for k, ids in kids.items():
-                if not _proven(proposals[ids[0]]):
-                    join(anchor, ids[0])
+            named = {}
+        for k, (others, own) in named.items():
+            for o in others:
+                # (an album no proof files is held with them; a proven one only as one of the release's
+                # own folders - the box itself - never as a folder that may be a missing disc)
+                if k in kids and o in kids and not _proven(proposals[kids[o][0]]) and \
+                        (own or not _proven(proposals[kids[k][0]])):
+                    join(kids[k][0], kids[o][0])
         stems = {}
         for k, ids in kids.items():                     # ("Album (Disc 1)", "Album (Disc 2)": one set's)
             got = _engine.sibling_disc(k)

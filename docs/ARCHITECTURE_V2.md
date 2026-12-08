@@ -723,3 +723,13 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    Gates (d9cae15, --real, seed 11, n=1000): boxes 85.6 %, false identifications 9, wrong joins 0,
    wrong moves 69 (107 on 7473c0a: c0469, c0636, c0707 now kept whole in place, no case worse),
    idempotent 99.0 %; mix 93.0 %, 5, 0, 0, idempotent 99.5 % (unchanged).
+   Narrowed after review (2026-12-08; mine, open to the owner): holding every unproven album of such a
+   folder held unrelated albums too ("Greatest Hits" holding a whole two-disc "Greatest Hits" beside
+   other artists' albums; a whole proven box beside a bonus album). Now only a folder that can be a
+   missing disc of the release - each of its discs fitting a different missing audio disc by track
+   count, one either way - is held with the release's own folders; a release with no disc missing
+   holds nothing beside them; a proven album is held only as one of the release's own folders. An
+   artist's folder is judged by the files' own album artists too, not only the index's credit
+   ("Bob Marley - Live" and a "Live!" credited "Bob Marley & The Wailers"). The watcher's one-album
+   plan ties a drifted disc to the box's folders as the plan-wide check does (plan.set_ties).
+   `engine.index_named_set` became `engine.index_named_ties`.

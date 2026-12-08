@@ -228,8 +228,10 @@ class DglocVersionsTest(DglocCase):
             "format": "Album, Reissue", "catno": "LAB 1", "released": "1998", "status": "Accepted",
             "resource_url": API + "releases/102"})
         self.assertEqual([v["id"] for v in got["versions"]], [102, 101, 103])   # (no date last)
-        self.assertEqual(got["versions"][1]["major_formats"], ["Vinyl", "CD"])
-        self.assertEqual(got["versions"][2]["released"], "")
+        # (the first format only, every catalogue number once as typed, "0" for no year: as Discogs)
+        self.assertEqual({k: got["versions"][1][k] for k in ("major_formats", "format", "catno")},
+                         {"major_formats": ["Vinyl"], "format": "LP, Album", "catno": "LAB-001, none"})
+        self.assertEqual(got["versions"][2]["released"], "0")
 
     def test_dgloc_versions_more_than_a_page_or_unknown_is_none(self):
         for url in (API + "masters/600/versions?per_page=10", API + "masters/700/versions?per_page=100",

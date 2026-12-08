@@ -211,9 +211,9 @@ With `discogs_data.sqlite` built from Discogs' monthly data dump
 (`python3 tools/build_discogs_data.py --dump …/discogs_YYYYMMDD_releases.xml.gz`; it goes beside
 `release_index.sqlite` in `~/.local/share/tagmender/`; the file's SHA-256 is checked against the
 dump's `CHECKSUM.txt` first), TagMender answers Discogs' release lookups, a master's versions
-(when they fit on one page) and searches by barcode or catalogue number alone (when the dump has
-at most a page of releases carrying it) itself, before asking the network, under the same rules
-as MusicBrainz's local data above. Free-text searches (artist, title, label), masters, artists
+(when they fit on one page) and searches by barcode alone (when the dump has at most a page of
+releases carrying it) itself, before asking the network, under the same rules
+as MusicBrainz's local data above. Free-text and catalogue-number searches, masters, artists
 and anything the dump does not hold are still asked of Discogs. The dump has no pictures, prices,
 community counts or the dates a release was added or changed: a local answer leaves them out.
 Switch it off with `"discogs_local": false` under `network` in

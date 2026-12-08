@@ -569,7 +569,7 @@ def _versions(conn, mid, params):
     if not n or n > per_page:
         return None                     # (none: not in the dump; more: Discogs' order of a page is not ours)
     recs = [unpack(b) for (b,) in conn.execute("SELECT data FROM release WHERE master=?", (mid,))]
-    recs.sort(key=lambda r: (_released_key(r.get("released")), r["id"]))
+    recs.sort(key=lambda r: (_year(r.get("released")) or 9999, r["id"]))   # (by year; none last)
     return {"pagination": _page(per_page, n), "versions": [version_item(r) for r in recs]}
 
 
@@ -603,12 +603,6 @@ def _search(conn, params):
 # --------------------------------------------------------------------------
 
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-
-
-def _released_key(released) -> str:
-    """A sortable form of a dump's release date ("" last)."""
-    s = str(released or "")
-    return s if re.match(r"\d{4}", s) else "9999"
 
 
 def _year(released) -> int:
@@ -750,16 +744,17 @@ def _format_words(rec) -> list:
 
 
 def version_item(rec) -> dict:
-    """One entry of GET /masters/<id>/versions for a record."""
+    """One entry of GET /masters/<id>/versions for a record: its first label, every catalogue
+    number once (as typed), its first format's name and descriptions, its year ("0": none)."""
     labels = rec.get("labels") or [{}]
-    fmts = rec.get("formats") or ()
+    first = (rec.get("formats") or [{}])[0]
     return {
         "id": rec["id"], "label": labels[0].get("name", ""), "country": rec.get("country", ""),
         "title": rec.get("title", ""),
-        "major_formats": list(dict.fromkeys(f.get("name", "") for f in fmts if f.get("name"))),
-        "format": ", ".join(d for f in fmts for d in f.get("descriptions") or ()),
-        "catno": labels[0].get("catno", ""),
-        "released": str(_year(rec.get("released")) or "") if rec.get("released") else "",
+        "major_formats": [first["name"]] if first.get("name") else [],
+        "format": ", ".join(first.get("descriptions") or ()),
+        "catno": ", ".join(dict.fromkeys(str(x.get("catno") or "") for x in labels)),
+        "released": str(_year(rec.get("released"))),
         "status": rec.get("status") or "Accepted",
         "resource_url": f"{API}releases/{rec['id']}",
     }

@@ -90,6 +90,21 @@ class RealTestScoring(unittest.TestCase):
         self.assertEqual([g["named"] for g in sbd], [False])
         self.assertEqual(rt.truth_text(sbd[0]), "none named")
 
+    def test_owners_correction_of_the_ground_truth(self):
+        # the owner says the files name the wrong release: the corrected release is the one judged
+        truth = rt.corrected_truth(rt.ground_truth(self.box_skel), {"discogs": ["1216703"], "why": "barcode"})
+        self.assertEqual((truth[0]["mb"], truth[0]["discogs"], truth[0]["rg"]), ([], ["1216703"], ["rg-box"]))
+        self.assertFalse(truth[0]["resolved"])
+        self.assertIn("owner's correction: barcode", rt.truth_text(truth[0]))
+        tags = self.tags(self.box_skel)
+        right = rt.score_folder("box", truth, self.plan(self.box_rels, "1216703", provider="discogs"), tags, "as_is", keys)
+        self.assertTrue(right["right"], right)
+        old = rt.score_folder("box", truth, self.plan(self.box_rels, BOX), tags, "as_is", keys)
+        self.assertFalse(old["right"], old)
+        sbd = rt.corrected_truth(rt.ground_truth(self.sbd_skel), {"discogs": ["1"]})
+        self.assertEqual([g["named"] for g in sbd], [False])          # (a folder naming none stays none)
+        self.assertEqual(rt.corrected_truth(rt.ground_truth(self.box_skel), None)[0]["mb"], [BOX])
+
     def test_box_verdicts(self):
         r = self.score(self.box_skel, "box", self.plan(self.box_rels, BOX))
         self.assertTrue(r["right"])

@@ -825,3 +825,12 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    is below organize_min_confidence is tagged where it is, the move offered, not filed unasked. More of
    them are to be filed by better evidence (codes from folder names and scans, Discogs-only releases in
    the content index), not by lowering the rule. Decisions 37-43 stay mine, open to the owner.
+46. **The box's barcode over the release the files name (owner, 2026-12-08):** for the real test's
+   Radiohead folder (disc of a 7CD box; files tagged with Discogs 2412294, the Memory Stick edition; the
+   album titles and the parent folder carry the CD box's barcode 5099951722920, Discogs 1216703 / MB
+   5fdd4427), the owner ruled: "The evidence is in the barcode. I would trust the barcode that comes along
+   with the box set. I may have picked the wrong version to tag it." This confirms REL-2's order for this
+   case: the copy's own barcode, from its folder name or album title, outranks another tagger's release
+   ID (supports decision 45, BAR-19). tools/real_test.py takes the owner's correction of a folder's
+   ground truth from the pick file's "truth" entry (`corrected_truth`), so this folder is now judged
+   against 1216703 / 5fdd4427.

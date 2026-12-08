@@ -115,11 +115,29 @@ def ground_truth(skel: dict) -> list[dict]:
     return sorted(out, key=lambda g: g["files"][0])
 
 
+def corrected_truth(truth: list[dict], fix: dict | None) -> list[dict]:
+    """The owner's correction of a folder's ground truth (the pick's "truth" entry for that
+    folder: {"mb": [...], "discogs": [...], "why": "..."}) - for files the owner says name the
+    wrong release. Replaces the release IDs of every album the files name; the release groups /
+    masters they name stay (the same album). No correction: TRUTH unchanged."""
+    if not fix:
+        return truth
+    out = []
+    for g in truth:
+        if g["named"]:
+            g = dict(g, mb=sorted(x.lower() for x in fix.get("mb") or ()),
+                     discogs=sorted(str(x) for x in fix.get("discogs") or ()),
+                     resolved=False, corrected=fix.get("why") or "corrected by the owner")
+        out.append(g)
+    return out
+
+
 def truth_text(g: dict) -> str:
     if not g["named"]:
         return "none named"
     ids = [f"MB {x}" for x in g["mb"]] + [f"Discogs {x}" for x in g["discogs"]]
-    return ", ".join(ids) + (" (TAGMENDER=Resolved)" if g["resolved"] else "")
+    return ", ".join(ids) + (" (TAGMENDER=Resolved)" if g["resolved"] else "") + \
+        (f" (owner's correction: {g['corrected']})" if g.get("corrected") else "")
 
 
 # --------------------------------------------------------------------------
@@ -431,7 +449,8 @@ def seed_fp(user_cache: Path) -> dict:
     return out
 
 
-def run_folder(folder: Path, kind: str, cdir: Path, roots, user_cache: Path, fps: dict, counter: Counter) -> dict:
+def run_folder(folder: Path, kind: str, cdir: Path, roots, user_cache: Path, fps: dict, counter: Counter,
+               fix: dict | None = None) -> dict:
     import engine
     import profiles as pf
     t0 = time.time()
@@ -446,7 +465,7 @@ def run_folder(folder: Path, kind: str, cdir: Path, roots, user_cache: Path, fps
     prof_name, parents = locate(roots, str(folder))
     if not prof_name:
         return {"status": "no_root"}
-    truth = ground_truth(skel)
+    truth = corrected_truth(ground_truth(skel), fix)
     case = {"id": cdir.name, "folder": str(folder), "name": folder.name, "profile_name": prof_name,
             "profile": dict(pf.load(prof_name).data), "parents": parents, "had_index": engine._index_conn() is not None}
     work = cdir / "work"
@@ -609,7 +628,7 @@ def report(results: list[dict], started: str, wall: float | None) -> str:
     return "\n".join(L) + "\n"
 
 
-def rescore(todo, out: Path, roots) -> None:
+def rescore(todo, out: Path, roots, fixes: dict | None = None) -> None:
     """Each saved result scored again from its saved plans and skeleton (no planning)."""
     import engine
     import profiles as pf
@@ -626,7 +645,7 @@ def rescore(todo, out: Path, roots) -> None:
             keys = AlbumKeys(engine.Engine(pf.load(r["profile"])).http)
         skel = rl.read_json(sp)
         tags_now = {e["rel"]: e.get("tags") or {} for e in skel["files"] if e.get("kind") == "audio"}
-        r["truth"] = ground_truth(skel)
+        r["truth"] = corrected_truth(ground_truth(skel), (fixes or {}).get(folder))
         for variant, v in r["variants"].items():
             v["score"] = score_folder(kind, r["truth"], v["brief"], tags_now, variant, keys)
         r["album_keys"] = {f"{p}:{x}": sorted(k) for (p, x), k in keys.memo.items()}
@@ -639,7 +658,9 @@ def rescore(todo, out: Path, roots) -> None:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("pick", help='JSON {"boxes": [folder, ...], "soundboards": [folder, ...]}')
+    ap.add_argument("pick", help='JSON {"boxes": [folder, ...], "soundboards": [folder, ...]} and optionally '
+                    '"truth": {folder: {"mb": [...], "discogs": [...], "why": "..."}}, the owner\'s correction of '
+                    'what the files name')
     ap.add_argument("--out", required=True, help="scratch folder for the cases and REPORT.md")
     ap.add_argument("--only", default="", help="only folders whose path contains TEXT")
     ap.add_argument("--redo", action="store_true", help="plan again folders with a result")
@@ -668,7 +689,7 @@ def main(argv=None):
     meta_p = out / "run.json"
     meta = rl.read_json(meta_p) if meta_p.is_file() else {}
     if a.rescore:
-        rescore(todo, out, roots)
+        rescore(todo, out, roots, pick.get("truth"))
     elif not a.report_only:
         fps = seed_fp(user_cache)
         counter = Counter()
@@ -684,7 +705,8 @@ def main(argv=None):
                 say(f"[{kind}] {folder}")
                 counter.n.clear()
                 try:
-                    r = run_folder(Path(folder), kind, cdir, roots, user_cache, fps, counter)
+                    r = run_folder(Path(folder), kind, cdir, roots, user_cache, fps, counter,
+                                   (pick.get("truth") or {}).get(folder))
                 except Exception as exc:                  # noqa: BLE001 - one folder's failure is its result
                     r = {"status": "error", "error": f"{type(exc).__name__}: {exc}"[:400],
                          "trace": traceback.format_exc()[-3000:]}

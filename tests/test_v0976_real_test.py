@@ -186,6 +186,17 @@ class RealTestScoring(unittest.TestCase):
         r = self.score(self.sbd_skel, "soundboard", {"error": "boom"})
         self.assertFalse(r["right"])
 
+    def test_a_soundboard_folder_naming_a_release_is_not_right_without_it(self):
+        # (case 20: a live album in the soundboard pick whose files name a release - an official live
+        # release, judged as a box: no release claimed is not right)
+        truth = rt.ground_truth(self.box_skel)
+        r = rt.score_folder("soundboard", truth, self.plan(self.box_rels, "", tier="album_only"),
+                            self.tags(self.box_skel), "no_ids", keys)
+        self.assertEqual(r["groups"][0]["verdict"], "no_release")
+        self.assertFalse(r["right"], r)
+        r = rt.score_folder("soundboard", truth, self.plan(self.box_rels, BOX), self.tags(self.box_skel), "no_ids", keys)
+        self.assertTrue(r["right"], r)
+
     def test_report_totals(self):
         truth = rt.ground_truth(self.box_skel)
         ok = self.score(self.box_skel, "box", self.plan(self.box_rels, BOX))

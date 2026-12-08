@@ -318,15 +318,19 @@ def score_folder(kind: str, truth: list, brief: dict | None, tags_now: dict, var
         return {"right": False, "groups": [{"verdict": "error", "flags": [], "claimed": [],
                                             "detail": (brief or {}).get("error", "no plan")[:300], "albums": []}
                                            for _ in truth] or [{"verdict": "error"}]}
-    gs = []
+    gs, kinds = [], []
     for g in truth:
         ok_kind = kind if not (kind == "soundboard" and g["named"]) else "box"   # (an official live release)
+        kinds.append(ok_kind)
         gs.append(score_group(g, ok_kind, brief, tags_now, variant, album_keys))
     # the folder as a whole: how many releases its plan names (a box planned as several: its
     # discs planned apart - right when its files were several albums to begin with)
     rels = {(a.get("provider"), a.get("release_id")) for a in brief.get("albums") or ()
             if a.get("release_id") and a.get("tier") != "unresolved"}
-    return {"right": folder_right(kind, [x["verdict"] for x in gs]), "groups": gs,
+    # (each album judged as the kind it is: a soundboard pick's album whose files name a release is
+    # an official live release - no release claimed is not right for it)
+    right = bool(gs) and all(folder_right(k, [x["verdict"]]) for k, x in zip(kinds, gs))
+    return {"right": right, "groups": gs,
             "plan_albums": len(brief.get("albums") or ()), "plan_releases": len(rels),
             "box_split": kind == "box" and len(rels) > max(1, len(truth))}
 

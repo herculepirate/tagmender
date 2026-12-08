@@ -745,3 +745,11 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    album's other database entries - the same title, artist credit and audio disc layout in another
    release group (c0518: the box's twin was found and written at album level, rightly). Figures before
    and after this change are not comparable: the gates were run again on the same engine (b6f3649).
+41. **Some discs of a box tagged as another album are not that box's (SET-2 A1; mine, 2026-12-08, open
+   to the owner):** c0639 of the box benchmark - five discs of AC/DC's "Bonfire", every file tagged
+   "Bonfire" - were taken by their lengths as discs 8 and 21-24 of a 27-disc "The Complete
+   Collection" and written exact. IDX-1's names check refused another album only when the artist
+   differed too. A SET-2 part hit is now refused when the files' own album tags give one title unlike
+   the release's, whatever the artist, unless each disc's tag is its matched disc's own title (a box's
+   discs tagged as their original albums). From an Opus advice report on the nine Discogs-only false
+   identifications.

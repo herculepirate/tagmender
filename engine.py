@@ -1740,6 +1740,43 @@ def _placed_by_name(conn, h, dirs, lengths, owner, least=1):
                 named=sorted(placed))
 
 
+def _part_tags_other_album(conn, h, discs) -> bool:
+    """SET-2 (A1, 2026-12-08, c0639: five discs of AC/DC's "Bonfire", every file tagged so, taken as
+    discs 8 and 21-24 of a 27-disc "The Complete Collection"): some discs of a box, by their lengths,
+    whose files' own album tags - tags only, never a folder's name - give one title unlike the box's
+    (title_sim under 0.6, not within it) are another album's: not taken, whatever the artist. Unless
+    each disc's tag is its matched disc's own title (a box's discs tagged as their original albums)."""
+    tags = []
+    for _d, fs in discs:
+        got = set()
+        for f in fs[:3]:
+            try:
+                got |= {str(x).strip() for x in (ex.read_meta(f).get("album") or ()) if str(x).strip()}
+            except Exception:                            # noqa: BLE001 - unreadable: no tag
+                continue
+        tags.append(got)
+    if not all(tags) or any(len(t) != 1 for t in tags):
+        return False
+    album = {_title_fold(next(iter(t))) for t in tags}
+    if len(album) != 1:
+        return False
+    one = next(iter(tags[0]))
+    title = str(h.get("title") or "")
+    if not title or mc.title_sim(one, title) >= 0.6 or _title_fold(title) in _title_fold(one) \
+            or _title_fold(one) in _title_fold(title):
+        return False
+    import release_index
+    try:
+        media = {m["position"]: str(m.get("title") or "")
+                 for m in (release_index.release_info(conn, h["release"]) or {}).get("media") or ()}
+    except Exception:                                    # noqa: BLE001 - a broken index: no exception
+        media = {}
+    if media and all(_title_fold(media.get(h["mapping"].get(i), "")) == _title_fold(next(iter(t)))
+                     for i, t in enumerate(tags)):
+        return False                                     # (each disc tagged as its own disc's title)
+    return True
+
+
 def _box_part(conn, h, hyps, lengths) -> bool:
     """SET-2 (ARCHITECTURE_V2 3.6b): hit H (releases_any_order's, every disc given matched) is some
     discs of a release of more - one disc of a box alone, discs 2 and 4 of 5 - proven by content:
@@ -4093,6 +4130,10 @@ class Engine:
         if not (h["covers"] or (n >= 3 and len(h["missing"]) <= max(1, n // INDEX_SET_MISSING))):
             part = _box_part(conn, h, hyps, lengths)
             if not part:
+                return None
+            if _part_tags_other_album(conn, h, discs):
+                self.log.info("%s: its lengths are discs of '%s' (%s) but its files are tagged as another "
+                              "album: not taken (SET-2, A1)", g.folder, h.get("title"), h["gid"])
                 return None
         alike_h = [x for x in hyps[1:] if part or (x["covers"] == h["covers"] and len(x["missing"]) == len(h["missing"]))]
         alike = [x["gid"] for x in alike_h]

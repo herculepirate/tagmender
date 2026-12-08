@@ -100,6 +100,51 @@ class SET2PartialBox(SET2Base):
                          [(p.source_dir, p.status, p.release_id) for p in props])
 
 
+
+class SET2A1TaggedAsAnotherAlbum(SET2Base):
+    """A1 (2026-12-08, decision 41; c0639: five discs of AC/DC's "Bonfire", every file tagged so, taken
+    by their lengths as discs 8 and 21-24 of a 27-disc "The Complete Collection")."""
+
+    def tagged(self, ks, album, disc_titles=None):
+        top = self.lib / "Stuff" / "rip"
+        for k in ks:
+            folder = top / f"CD {k + 1}"
+            for i, s in enumerate(BOX8[k]):
+                flac(folder, f"{i + 1:02d}.flac", s, freq=300 + 40 * k + 9 * i, title=f"T{k}{i}", track=str(i + 1),
+                     album=album if album is not None else (disc_titles or {})[k],
+                     albumartist="Miles Davis", artist="Miles Davis")
+        from test_release_index import FakeDump, _quiet
+        import release_index as ri
+        d = FakeDump(seed=11)
+        gid = d.add_release("Gathered", [{"lengths": [x * 1000 for x in m], "title": WORDS[n]}
+                                         for n, m in enumerate(BOX8)])[1]
+        dump = self.tmp / "dump.tar.bz2"
+        d.write(dump)
+        ri.build_index(dump, ri.default_index_path(), progress=_quiet, decompressor="python")
+        eng = self.engine(t10.DiscHttp(mb=[box_release(gid)]))
+        return gid, eng.proposals(self.lib)
+
+    def taken(self, gid, props):
+        return any(p.status == "identified" and p.release_id == gid for p in props)
+
+    def test_SET2_A1_discs_tagged_as_another_album_take_nothing(self):
+        gid, props = self.tagged([1, 3], "Bonfire")
+        self.assertFalse(self.taken(gid, props), [(p.source_dir, p.status, p.release_id) for p in props])
+
+    def test_SET2_A1_discs_tagged_as_the_box_are_its_discs(self):
+        gid, props = self.tagged([1, 3], "Gathered")
+        self.assertTrue(self.taken(gid, props), [(p.source_dir, p.status, p.release_id, p.reason) for p in props])
+
+    def test_SET2_A1_a_disc_tagged_as_its_own_discs_title_is_the_boxs(self):
+        import release_index as ri
+        gid, _props = self.tagged([3], None, {3: "Delta"})
+        conn = engine._index_conn()
+        files = sorted((self.lib / "Stuff" / "rip" / "CD 4").glob("*.flac"))
+        h = {"title": "Gathered", "release": ri.release_id_for_gid(conn, gid), "mapping": {0: 4}}
+        self.assertFalse(engine._part_tags_other_album(conn, h, [(None, files)]))
+        self.assertTrue(engine._part_tags_other_album(conn, dict(h, mapping={0: 3}), [(None, files)]))
+
+
 class SET2WrittenDisc(SET2Base):
     """Review of SET-2 (S1, 2026-12-07): the disc the index proved is the disc written, wherever the
     files sit and whatever disc numbers the owner's own tags carry - or nothing is written."""

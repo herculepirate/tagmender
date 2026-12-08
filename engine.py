@@ -1778,12 +1778,14 @@ def _tags_say_other_product(parts, info, conn, gid) -> bool:
     return False
 
 
-def _part_tags_other_album(conn, h, discs) -> bool:
+def _part_tags_other_album(conn, h, discs, hyps=()) -> bool:
     """SET-2 (A1, 2026-12-08, c0639: five discs of AC/DC's "Bonfire", every file tagged so, taken as
     discs 8 and 21-24 of a 27-disc "The Complete Collection"): some discs of a box, by their lengths,
     whose files' own album tags - tags only, never a folder's name - give one title unlike the box's
     (title_sim under 0.6, not within it) are another album's: not taken, whatever the artist. Unless
-    each disc's tag is its matched disc's own title (a box's discs tagged as their original albums)."""
+    each disc's tag is its matched disc's own title (a box's discs tagged as their original albums), or
+    a release holding the discs alike (HYPS: the same discs matched) is titled as the tags say - the
+    album's entry in another language or wording (gate 2026-12-08: c0224, c0645)."""
     tags = []
     for _d, fs in discs:
         got = set()
@@ -1800,9 +1802,12 @@ def _part_tags_other_album(conn, h, discs) -> bool:
         return False
     one = next(iter(tags[0]))
     title = str(h.get("title") or "")
-    if not title or mc.title_sim(one, title) >= 0.6 or _title_fold(title) in _title_fold(one) \
-            or _title_fold(one) in _title_fold(title):
+    if not title:
         return False
+    for t in [title] + [str(x.get("title") or "") for x in hyps if x is not h and
+                        set(x.get("mapping") or ()) == set(h.get("mapping") or ())]:
+        if t and (mc.title_sim(one, t) >= 0.6 or _title_fold(t) in _title_fold(one) or _title_fold(one) in _title_fold(t)):
+            return False
     import release_index
     try:
         media = {m["position"]: str(m.get("title") or "")
@@ -4202,7 +4207,7 @@ class Engine:
             part = _box_part(conn, h, hyps, lengths)
             if not part:
                 return None
-            if _part_tags_other_album(conn, h, discs):
+            if _part_tags_other_album(conn, h, discs, hyps):
                 self.log.info("%s: its lengths are discs of '%s' (%s) but its files are tagged as another "
                               "album: not taken (SET-2, A1)", g.folder, h.get("title"), h["gid"])
                 return None

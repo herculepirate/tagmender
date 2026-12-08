@@ -752,7 +752,11 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    differed too. A SET-2 part hit is now refused when the files' own album tags give one title unlike
    the release's, whatever the artist, unless each disc's tag is its matched disc's own title (a box's
    discs tagged as their original albums). From an Opus advice report on the nine Discogs-only false
-   identifications.
+   identifications. Gate (0c6becf, new scorer, against 31877ab): boxes false identifications 11 -> 9
+   (c0639, c0685), album 85.6 % -> 85.3 % (c0224, c0645, c0799 lost), wrong joins 0, wrong moves 69;
+   mix unchanged (93.0 %, 11, 0, 0). Narrowed after the gate: a release holding the discs alike titled
+   as the tags (the album's entry in another wording) is no other album - c0224 back; c0645 and c0799
+   are bad_tags cases whose files are tagged as another album: lost by design.
 42. **A release with discs missing is a set only with what can be its missing discs (SET-1 A2; mine,
    2026-12-08, open to the owner):** c0690 and c0718 joined folders as a release missing some discs
    (a 40-disc "The Masterworks" missing six discs of 21, 22, 15, 15, 17 and 18 tracks) while the folders

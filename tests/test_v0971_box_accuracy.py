@@ -143,6 +143,12 @@ class SET2A1TaggedAsAnotherAlbum(SET2Base):
         h = {"title": "Gathered", "release": ri.release_id_for_gid(conn, gid), "mapping": {0: 4}}
         self.assertFalse(engine._part_tags_other_album(conn, h, [(None, files)]))
         self.assertTrue(engine._part_tags_other_album(conn, dict(h, mapping={0: 3}), [(None, files)]))
+        # (gate 2026-12-08, c0224: a release holding the discs alike titled as the tags - the album's
+        # entry in another wording - is no other album)
+        h3 = dict(h, mapping={0: 3})
+        alike = {"title": "Delta", "mapping": {0: 1}}
+        self.assertFalse(engine._part_tags_other_album(conn, h3, [(None, files)], [h3, alike]))
+        self.assertTrue(engine._part_tags_other_album(conn, h3, [(None, files)], [h3, dict(alike, mapping={1: 1})]))
 
 
 

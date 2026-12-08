@@ -7579,6 +7579,43 @@ def _musicbrainz_decides(mb_result, dg_result):
                             dg_best, "Sources prefers MusicBrainz")
 
 
+def discogs_beside(mb_best, dg_scored, rank, catalogue=False) -> str:
+    """DGL-1 (ARCHITECTURE_V2 decision 22 step 3): the Discogs release written beside MusicBrainz's
+    pick MB_BEST, which your copy proves at RANK (PRF-1, the pick's twin counting: 3 disc ID, 2
+    barcode, 1 catalogue number; REL-2's tiers), "" for none. (a) MusicBrainz links exactly one
+    Discogs release, and it is among the Discogs candidates scored (DG_SCORED) with nothing of your
+    copy against it (no conflict, no code against it, no clue against it the pick lacks). (b) Else, the pick proven by a disc
+    ID, barcode or matrix (RANK 2 or 3, not CATALOGUE: a code several pressings carry, REL-2): the
+    one Discogs candidate your copy's own code proves as strongly (pressing_proven: no other Discogs
+    entry carrying it as strongly) that is the same pressing (same_pressing - MusicBrainz linking
+    other Discogs releases says it is not, unless your disc ID is on both). Never by likeness alone
+    (a shared barcode or number in the databases, a download of the same lengths), never a release
+    MusicBrainz links among others, never a candidate sharing only a weaker code than the pick's."""
+    if not mb_best or not rank or (mb_best.get("cand") or {}).get("source") != "mb":
+        return ""
+    mb = mb_best["cand"]
+    scored = [s for s in dg_scored or () if (s.get("cand") or {}).get("source") == "discogs"]
+
+    # (a clue against the pick itself as well - "not ripped from this CD" on both CDs your barcode
+    # names - tells nothing against its twin: only what is against the Discogs entry alone counts)
+    pick_against = {str(x) for x in mb_best.get("clues_against") or ()}
+
+    def clean(s):
+        return not (s.get("conflict") or s.get("code_against")
+                    or {str(x) for x in s.get("clues_against") or ()} - pick_against)
+    linked = linked_discogs(mb)
+    if len(linked) == 1:
+        hit = [s for s in scored if str(s["cand"].get("id")) in linked]
+        if len(hit) == 1 and clean(hit[0]):
+            return str(hit[0]["cand"]["id"])
+    if catalogue or rank < 2:
+        return ""
+    mb_disc = copy_proves(mb_best) == 3
+    proven = [s for s in scored if clean(s) and s.get("tracks_ok") and pressing_proven(s, scored) >= rank
+              and same_pressing(mb, s["cand"], disc_on_both=mb_disc and copy_proves(s) == 3)]
+    return str(proven[0]["cand"]["id"]) if len(proven) == 1 else ""
+
+
 def _tagged_one(*results):
     """The one of two sure picks of different pressings your files are already tagged with
     (a note says so), or None when both or neither are."""

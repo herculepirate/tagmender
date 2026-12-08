@@ -720,3 +720,6 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    The other two (c0553: twenty discs in the artist's folder, seven with unknown lengths; c0715: a
    Discogs-only box of fifty albums in "Stuff") carry no evidence of the box in content or names and
    are left: the albums they may be are filed as such.
+   Gates (d9cae15, --real, seed 11, n=1000): boxes 85.6 %, false identifications 9, wrong joins 0,
+   wrong moves 69 (107 on 7473c0a: c0469, c0636, c0707 now kept whole in place, no case worse),
+   idempotent 99.0 %; mix 93.0 %, 5, 0, 0, idempotent 99.5 % (unchanged).

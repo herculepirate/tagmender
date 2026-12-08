@@ -133,5 +133,37 @@ class SET2WrittenDisc(SET2Base):
                 self.assertEqual((_disc_of(t), (t.get("title") or [""])[0].split()[0]), (disc, word), f)
 
 
+class SET2SetOfUntaggedFolders(SET2Base):
+    """Review of SET-2 (S2, c0100): two untagged sibling folders, "Track 01.flac" .., discs 1 and 2 of
+    a four-disc release - SET-1 joins them as one album on the first run (each file numbered by the
+    place the index proved), not each folder alone, and the plan of its own output is the same."""
+
+    def test_SET2_untagged_sibling_folders_are_one_album_on_the_first_run_and_again(self):
+        import executor
+        import plan as pl
+        top = self.lib / "Stuff"
+        for k in (0, 1):
+            self.untagged_disc(top / f"GatheredDisc{k + 1}", k)
+        gid, = self.build([("Gathered", BOX8[:4])])
+
+        def run():
+            eng = self.engine(t10.DiscHttp(mb=[box_release(gid, media=BOX8[:4])]))
+            return eng, [p for p in eng.proposals(self.lib) if p.files]
+
+        eng, props = run()
+        self.assertEqual([(p.status, p.release_id, len(p.files)) for p in props], [("identified", gid, 16)],
+                         [(p.source_dir, p.status, p.release_id, p.reason) for p in props])
+        by = {(Path(f).parent.name, Path(f).name): _disc_of(t) + ((t.get("tracknumber") or [""])[0],)
+              for f, t in zip(props[0].files, props[0].targets)}
+        self.assertEqual(by[("GatheredDisc2", "Track 03.flac")], ("2", "4", "3"))
+        plan = pl.build(props, eng.profile)
+        executor.Executor(plan).run()
+        eng, again = run()
+        self.assertEqual([(p.status, p.release_id, len(p.files)) for p in again], [("identified", gid, 16)],
+                         [(p.source_dir, p.status, p.release_id, p.reason) for p in again])
+        changes = [fe["changes"] for a in pl.build(again, eng.profile)["albums"] for fe in a["files"]]
+        self.assertEqual(changes, [{}] * len(changes), "re-planned, the set writes nothing")
+
+
 if __name__ == "__main__":
     unittest.main()

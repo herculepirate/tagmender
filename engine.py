@@ -1856,9 +1856,13 @@ def _index_set_groups(eng, groups, found, path) -> list:
         # discs of the release are missing)
         present = [(lengths[i], int(pos), {"named": True} if i in (h.get("named") or ()) else
                     (h.get("aligned") or {}).get(i) or {}) for i, pos in h["mapping"].items()]
+        # (review S2, c0100: each file of a disc matched track for track numbered by the place the index
+        # proved it holds - "Track 01.flac" gives none - never a disc aligned or placed by its name)
+        lined = {int(i) for i in (h.get("aligned") or {})} | {int(i) for i in (h.get("named") or ())}
+        numbered = {str(f): j + 1 for i in h["mapping"] if int(i) not in lined for j, f in enumerate(discs[int(i)][1])}
         info = {"gid": h["gid"], "title": h.get("title", ""), "mapping": mapping, "alts": alts,
                 "discs": len(mapping), "missing": list(h["missing"]), "extras": extras, "present": present,
-                "audio": len(h["audio_positions"])}
+                "audio": len(h["audio_positions"]), "numbered": numbered}
         for g in members:
             if g.siblings:                               # (a set by names only: content decides)
                 g.siblings, g.set_folder, g.set_shape = [], None, ""
@@ -4660,7 +4664,7 @@ class Engine:
             from types import SimpleNamespace
             prop = self._forced(joined, f"https://musicbrainz.org/release/{info['gid']}", discs=dict(mapping),
                                 claimed=SimpleNamespace(margin=None), release=("mb", info["gid"]),
-                                missing_discs=info.get("missing") or ())
+                                missing_discs=info.get("missing") or (), numbered=info.get("numbered") or None)
         except Exception as exc:                         # noqa: BLE001 - as before, each alone
             self.log.info("%s: the release the index found could not be read: %s", folder, exc)
             return None

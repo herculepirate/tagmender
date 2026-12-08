@@ -23,13 +23,16 @@ import discogs_local  # noqa: E402
 
 
 def _built_from(out) -> str:
-    """The dump file the data at OUT was built from ("" when none or unreadable)."""
+    """The dump file the data at OUT was built from ("" when none, unreadable or of an older
+    layout: built again)."""
     conn = discogs_local.open_data(out)
     if conn is None:
         return ""
     try:
-        row = conn.execute("SELECT value FROM meta WHERE key='dump_file'").fetchone()
-        return row[0] if row else ""
+        meta = dict(conn.execute("SELECT key, value FROM meta WHERE key IN ('dump_file', 'data_schema_version')"))
+        if meta.get("data_schema_version") != str(discogs_local.DATA_SCHEMA_VERSION):
+            return ""
+        return meta.get("dump_file") or ""
     except sqlite3.Error:
         return ""
     finally:

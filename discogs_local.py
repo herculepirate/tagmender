@@ -44,8 +44,9 @@ import zlib
 from pathlib import Path
 
 #: Version of the data file's layout. :func:`open_data` refuses versions not in READABLE_VERSIONS.
-DATA_SCHEMA_VERSION = 1
-READABLE_VERSIONS = frozenset({"1"})
+DATA_SCHEMA_VERSION = 2
+#: (2: a "complete" meta row written last; 1 is still read)
+READABLE_VERSIONS = frozenset({"1", "2"})
 FILE_NAME = "discogs_data.sqlite"
 API = "https://api.discogs.com/"
 SITE = "https://www.discogs.com/"
@@ -319,10 +320,30 @@ def _chunks(stream, size=8 << 20):
         yield buf
 
 
+#: The control characters XML 1.0 forbids (the dump has some, in titles and notes); as bytes they
+#: are never part of a UTF-8 sequence, so they are dropped before a piece is parsed.
+_XML_ILLEGAL = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
 def parse_chunk(chunk: bytes):
-    """([(id, master, packed record)], [(kind, key, id)]) of one piece of the dump."""
+    """([(id, master, packed record)], [(kind, key, id)]) of one piece of the dump. A piece that
+    cannot be parsed is parsed again release by release: ValueError naming the first release that
+    cannot be read (never skipped: a missing release would be a silent "not in the dump")."""
     import xml.etree.ElementTree as ET
-    root = ET.fromstring(b"<releases>" + chunk + b"</releases>")
+    chunk = _XML_ILLEGAL.sub(b"", chunk)
+    try:
+        root = ET.fromstring(b"<releases>" + chunk + b"</releases>")
+    except ET.ParseError:
+        for piece in re.split(rb"(?=<release )", chunk):
+            if not piece.strip():
+                continue
+            try:
+                ET.fromstring(b"<releases>" + piece + b"</releases>")
+            except ET.ParseError as exc:
+                m = re.match(rb'<release id="(\d+)"', piece)
+                raise ValueError(f"the dump's release {m.group(1).decode() if m else '?'} cannot be read "
+                                 f"({exc}): the build stops (no release is left out)") from None
+        raise
     rows, codes = [], []
     for el in root.iter("release"):
         rec = release_record(el)
@@ -399,9 +420,13 @@ def build(dump, out=None, progress=print, decompressor="auto", date=None, worker
         db.commit()
         db.execute("ANALYZE")
         db.commit()
+        db.execute("INSERT INTO meta (key, value) VALUES ('complete', '1')")    # (last: open_data)
+        db.commit()
         db.close()
         db = None
+        _fsync(tmp)                                    # (on disk before it takes the name)
         os.replace(tmp, out)
+        _fsync(out.parent, directory=True)
     except BaseException:
         if db is not None:
             db.close()
@@ -411,6 +436,17 @@ def build(dump, out=None, progress=print, decompressor="auto", date=None, worker
         tmp.unlink(missing_ok=True)
         raise
     return {"releases": n, "seconds": time.time() - t0, "bytes": out.stat().st_size}
+
+
+def _fsync(path: Path, directory=False) -> None:
+    fd = os.open(path, os.O_RDONLY | (getattr(os, "O_DIRECTORY", 0) if directory else 0))
+    try:
+        os.fsync(fd)
+    except OSError:
+        if not directory:                              # (some file systems cannot sync a folder)
+            raise
+    finally:
+        os.close(fd)
 
 
 # --------------------------------------------------------------------------
@@ -424,17 +460,20 @@ DATA_PATH = None
 
 
 def open_data(path=None) -> sqlite3.Connection | None:
-    """The data file read-only; None when absent, unreadable or of another layout."""
+    """The data file read-only; None when absent, unreadable, of another layout or not marked
+    complete (the build's last row, from layout 2 on: a layout 1 file was only ever renamed into
+    place complete)."""
     p = Path(path).expanduser() if path else default_data_path()
     if not p.is_file():
         return None
     try:
         conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True, check_same_thread=False)
         conn.execute("PRAGMA query_only=1")
-        row = conn.execute("SELECT value FROM meta WHERE key='data_schema_version'").fetchone()
+        meta = dict(conn.execute("SELECT key, value FROM meta WHERE key IN ('data_schema_version', 'complete')"))
     except sqlite3.Error:
         return None
-    if not row or row[0] not in READABLE_VERSIONS:
+    version = meta.get("data_schema_version")
+    if version not in READABLE_VERSIONS or (version != "1" and meta.get("complete") != "1"):
         conn.close()
         return None
     return conn

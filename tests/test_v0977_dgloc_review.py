@@ -204,5 +204,85 @@ class DglocLiveOnlyNoWriteTest(Base):
         self.assertEqual(set(dl.LIVE_ONLY_TAGS), inst.LIVE_TAGS)
 
 
+GOOD = ('<release id="%d" status="Accepted"><title>T%d</title><identifiers><identifier type="Barcode" '
+        'value="5000000000%03d"/></identifiers><tracklist><track><position>1</position><title>x</title>'
+        '</track></tracklist></release>\n')
+
+
+class DglocBuildRobustTest(unittest.TestCase):
+    """L5: a control character XML 1.0 forbids (the dump has some) is dropped, never the release;
+    a release still unreadable stops the build naming it; the file is complete or absent."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="dgloc-build-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def dump(self, bad):
+        body = "<releases>\n" + "".join(GOOD % (i, i, i) for i in range(1, 60)) + bad + \
+            "".join(GOOD % (i, i, i) for i in range(61, 120)) + "</releases>\n"
+        return write_dump(self.tmp / "dump", body)
+
+    def test_dgloc_build_control_character_dropped_release_kept(self):
+        dump = self.dump('<release id="60" status="Accepted"><title>Bad \x01 \x1f char\x0b</title>'
+                         '<notes>tab\tand\nline</notes><tracklist/></release>\n')
+        for workers, size in ((1, 1 << 20), (2, 512)):
+            with self.subTest(workers=workers, size=size):
+                out = self.tmp / f"out{workers}.sqlite"
+                got = dl.build(dump, out, progress=_quiet, workers=workers, chunk_size=size)
+                self.assertEqual(got["releases"], 119)
+                conn = dl.open_data(out)
+                rec = dl._record(conn, 60)
+                self.assertEqual((rec["title"], rec["notes"]), ("Bad   char", "tab\tand\nline"))
+                self.assertEqual(conn.execute("SELECT count(*) FROM release").fetchone()[0], 119)
+                conn.close()
+
+    def test_dgloc_build_unreadable_release_stops_naming_it(self):
+        dump = self.dump('<release id="60" status="Accepted"><title>Broken</titel><tracklist/></release>\n')
+        out = self.tmp / "out.sqlite"
+        for workers, size in ((1, 1 << 20), (2, 512)):
+            with self.subTest(workers=workers, size=size):
+                with self.assertRaises(ValueError) as cm:
+                    dl.build(dump, out, progress=_quiet, workers=workers, chunk_size=size)
+                self.assertIn("release 60", str(cm.exception))
+                self.assertFalse(out.exists())
+                self.assertEqual([p.name for p in self.tmp.iterdir() if p.name.startswith("out")], [])
+
+    def test_dgloc_data_without_its_complete_mark_is_not_read(self):
+        out = self.tmp / "out.sqlite"
+        dl.build(self.dump(GOOD % (60, 60, 60)), out, progress=_quiet, workers=1)
+        import sqlite3
+        conn = sqlite3.connect(out)
+        self.assertEqual(dict(conn.execute("SELECT key, value FROM meta"))["complete"], "1")
+        conn.execute("DELETE FROM meta WHERE key='complete'")
+        conn.commit()
+        conn.close()
+        self.assertIsNone(dl.open_data(out))
+
+    def test_dgloc_build_tool_rebuilds_an_older_layout_of_the_same_dump(self):
+        import contextlib
+        import io
+        import sqlite3
+        sys.path.insert(0, str(HERE.parent / "tools"))
+        import build_discogs_data as tool
+        dump = self.dump(GOOD % (60, 60, 60))
+        out = self.tmp / "tool.sqlite"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(tool.main(["--dump", str(dump), "--out", str(out), "--workers", "1"]), 0)
+        conn = sqlite3.connect(out)
+        conn.execute("UPDATE meta SET value='1' WHERE key='data_schema_version'")
+        conn.execute("DELETE FROM meta WHERE key='complete'")
+        conn.commit()
+        conn.close()
+        self.assertIsNotNone(dl.open_data(out))                       # (layout 1: still read)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(tool.main(["--dump", str(dump), "--out", str(out), "--workers", "1"]), 0)
+        conn = sqlite3.connect(out)
+        self.assertEqual(dict(conn.execute("SELECT key, value FROM meta"))["data_schema_version"],
+                         str(dl.DATA_SCHEMA_VERSION))
+        conn.close()
+
+
 if __name__ == "__main__":
     unittest.main()

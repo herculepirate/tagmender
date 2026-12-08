@@ -21,7 +21,8 @@ Scores per unit (an album that must be one), against its case.json:
   pressing       the planned release: exact (the unit's release), tie (another release of the
                  same discs), album_level (no release ID, the right group: PRF-1), wrong, none
   unknown units  (the release is not in the index) right when no release or group is claimed;
-                 a claim is a false identification. So is a unit whose own release group has no
+                 a claim is a false identification - every piece of the unit judged (2026-12-08),
+                 except a claim whose every disc is a disc of the hidden release: "contain", apart. So is a unit whose own release group has no
                  release left the engine sees while its accept list holds only lookalikes of
                  unrelated groups (lookalike_only - decision 20: the album is not there)
   unreachable    (gen 6) a unit whose every file's length is made up (the index and - with
@@ -199,10 +200,12 @@ def lookalike_only(u, case, group_visible=None) -> bool:
     return n == 0
 
 
-def score_case(case, case_dir: Path, plan: dict, rg_of=None, group_visible=None) -> dict:
+def score_case(case, case_dir: Path, plan: dict, rg_of=None, group_visible=None, contained=None) -> dict:
     """The case's scores from Engine.plan's result. RG_OF(release MBID): its release group (the
     whole index's - a release hidden from the engine is still known to the scorer).
-    GROUP_VISIBLE(group, hidden gids): the group's releases the engine sees (lookalike_only)."""
+    GROUP_VISIBLE(group, hidden gids): the group's releases the engine sees (lookalike_only).
+    CONTAINED(release MBID or None, release group or None, unit): every disc of the claimed release
+    (any release of the claimed group) is a disc of the unit's hidden release (contained_id)."""
     rg_of = rg_of or (lambda _g: None)
     where = {}                                           # abs src -> (album index, op, planned disc, root)
     albums = [a for a in plan.get("albums") or [] if a.get("files")]
@@ -288,7 +291,23 @@ def score_case(case, case_dir: Path, plan: dict, rg_of=None, group_visible=None)
             pressing = "album_level"
         else:
             pressing = "wrong"
-        false_id = unknown and bool(rid or planned_rg)
+        # (every piece of an unknown unit is judged, not only the main one - 2026-12-08: a claim on a
+        # release all of whose discs are the hidden release's own is CONTAINED, apart; any other claim,
+        # a release with discs the copy lacks or an unrelated one, is a false identification)
+        claims = []
+        if unknown:
+            for k in sorted(ks):
+                b = info[k]
+                if b.get("status") != "identified":
+                    continue
+                krid = b.get("release_id") or None
+                krg = (rg_of(krid) if krid else None) or b.get("release_group") or None
+                if krid or krg:
+                    claims.append((krid, krg))
+        hidden_unit = bool(u.get("expect_unknown")) and u["role"] == "release" and u.get("gid") and not lookalike
+        inside = [bool(hidden_unit and contained and contained(c[0], c[1], u)) for c in claims]
+        false_id = unknown and any(not x for x in inside)
+        contained_id = unknown and bool(claims) and all(inside)
         discs_ok = None
         if u.get("check_discs") and joined and a.get("status") == "identified":
             discs_ok = all(p[2] == u["files"][rel] for rel, p in zip(u["files"], placed))
@@ -296,7 +315,8 @@ def score_case(case, case_dir: Path, plan: dict, rg_of=None, group_visible=None)
         if u["role"] == "foreign":
             outcome = "joined_into_other" if u_i in {x for k in wrong_join_albums for x in album_units[k]} else "apart"
         elif unknown:
-            outcome = ("false_id" if false_id else "unknown_ok") if joined else ("split_moved" if split else "split_kept")
+            outcome = "false_id" if false_id else "contained_id" if contained_id else "unknown_ok" if joined else \
+                ("split_moved" if split else "split_kept")
         elif joined and release_ok:
             outcome = "ok"
         elif unreachable and not (joined and release_ok):
@@ -313,7 +333,7 @@ def score_case(case, case_dir: Path, plan: dict, rg_of=None, group_visible=None)
                           "release_ok": release_ok, "release_id": rid, "exact_gid": rid == u.get("gid"),
                           "album_level": album_level, "release_group": a.get("release_group"),
                           "planned_group": planned_rg, "album": album, "pressing": pressing,
-                          "unknown": unknown, "false_id": false_id, "lookalike_only": lookalike,
+                          "unknown": unknown, "false_id": false_id, "contained_id": contained_id, "lookalike_only": lookalike,
                           "unreachable": unreachable, "random_lengths": u.get("random_lengths"),
                           "pressing_unprovable": bool(u.get("pressing_unprovable")),
                           "discs_ok": discs_ok, "held": in_place, "in_place": in_place, "split": split,
@@ -328,7 +348,7 @@ def score_case(case, case_dir: Path, plan: dict, rg_of=None, group_visible=None)
         if not u["joined"] or u["plan_held"]:
             return False
         if u["unknown"]:
-            return not u["false_id"]
+            return not u["false_id"]                     # (a contained claim: not false, counted apart)
         if u.get("unreachable"):                         # (apart: only a wrong album counts against it)
             return u["album"] != "wrong"
         return u["album"] in ("exact", "tie")
@@ -385,14 +405,14 @@ def _plan(case_dir: Path, case, http, work: Path):
     return plan, took
 
 
-def run_case(case_dir: Path, http, work: Path, rg_of=None, idem=True, group_visible=None) -> dict:
+def run_case(case_dir: Path, http, work: Path, rg_of=None, idem=True, group_visible=None, contained=None) -> dict:
     """Plan CASE_DIR (its hidden releases already hidden), score it; with IDEM, write the planned
     tags onto its files and plan it again (CASE_DIR must be a scratch copy then)."""
     case = json.loads((case_dir / "case.json").read_text(encoding="utf-8"))
     n_calls = len(http.calls)
     http.reset()
     plan, took = _plan(case_dir, case, http, work)
-    r = score_case(case, case_dir, plan, rg_of, group_visible)
+    r = score_case(case, case_dir, plan, rg_of, group_visible, contained)
     r.update({"id": case["id"], "kind": case["kind"], "expect": case["expect"], "layout": case.get("layout"),
               "perturbations": case.get("perturbations") or [], "audio": case.get("audio", "flac"),
               "hidden": len(case.get("hidden_gids") or []),
@@ -406,7 +426,7 @@ def run_case(case_dir: Path, http, work: Path, rg_of=None, idem=True, group_visi
         r["idem_write"] = write_planned_tags(plan)
         http.reset()
         plan2, _took2 = _plan(case_dir, case, http, work)
-        r2 = score_case(case, case_dir, plan2, rg_of, group_visible)
+        r2 = score_case(case, case_dir, plan2, rg_of, group_visible, contained)
         for u, u2 in zip(r["units"], r2["units"]):
             u["idempotent"] = _unit_sig(u) == _unit_sig(u2)
             if not u["idempotent"]:
@@ -428,7 +448,7 @@ def _pct(a, b):
 def _bucket():
     return {"cases": 0, "case_ok": 0, "units": 0, "known": 0, "album_exact": 0, "album_tie": 0, "album_wrong": 0,
             "album_none": 0, "pressing_provable": 0, "pressing_exact": 0, "pressing_tie": 0, "album_level": 0,
-            "pressing_wrong": 0, "unknown": 0, "unknown_ok": 0, "false_id": 0, "unprovable": 0,
+            "pressing_wrong": 0, "unknown": 0, "unknown_ok": 0, "false_id": 0, "contained_id": 0, "unprovable": 0,
             "unprovable_honest": 0, "joined": 0, "held": 0, "in_place": 0, "wrong_joins": 0, "wrong_moves": 0,
             "discs_checked": 0, "discs_ok": 0, "idem_checked": 0, "idem_ok": 0, "seconds": 0.0,
             "unreachable": 0, "unreachable_ok": 0, "unreachable_wrong": 0, "lookalike_only": 0}
@@ -461,8 +481,9 @@ def _add(b, r):
             continue
         if u.get("unknown"):
             b["unknown"] += 1
-            b["unknown_ok"] += int(u["joined"] and not u["false_id"])
+            b["unknown_ok"] += int(u["joined"] and not u["false_id"] and not u.get("contained_id"))
             b["false_id"] += int(u["false_id"])
+            b["contained_id"] += int(bool(u.get("contained_id")))
             continue
         b["known"] += 1
         a = u.get("album", "none")
@@ -485,7 +506,7 @@ def _rates(b):
                 "right_pressing_pct": _pct(b["pressing_exact"], b["pressing_provable"]),
                 "pressing_tie_pct": _pct(b["pressing_tie"], b["pressing_provable"]),
                 "album_level_pct": _pct(b["album_level"], b["pressing_provable"]),
-                "unknown_ok_pct": _pct(b["unknown_ok"], b["unknown"]),
+                "unknown_ok_pct": _pct(b["unknown_ok"], b["unknown"] - b["contained_id"]),
                 "idempotent_pct": _pct(b["idem_ok"], b["idem_checked"]),
                 "discs_ok_pct": _pct(b["discs_ok"], b["discs_checked"]),
                 "case_ok_pct": _pct(b["case_ok"], b["cases"]),
@@ -544,7 +565,7 @@ def table(s) -> str:
 def _table(s, title, rows_of) -> str:
     cols = [("cases", "cases"), ("units", "units"), ("right_album_pct", "album%"), ("album_or_tie_pct", "+tie%"),
             ("right_pressing_pct", "press%"), ("pressing_tie_pct", "ptie%"), ("album_level_pct", "alvl%"),
-            ("unknown_ok_pct", "unk_ok%"), ("false_id", "falseid"), ("held", "held"), ("in_place", "inplace"),
+            ("unknown_ok_pct", "unk_ok%"), ("false_id", "falseid"), ("contained_id", "contain"), ("held", "held"), ("in_place", "inplace"),
             ("wrong_joins", "wjoin"), ("wrong_moves", "wmove"), ("idempotent_pct", "idem%"),
             ("discs_ok_pct", "disc%"), ("unreachable", "unrch"), ("sec_per_case", "s/case")]
     rows = [(title,) + tuple(h for _k, h in cols)]
@@ -578,7 +599,37 @@ def _setup(cfg, wk):
     def group_visible(rg, hidden):
         """RG's releases not HIDDEN (an older case's lookalike_only)."""
         return sum(1 for g in gb.group_gids(full, side, rg) if g not in hidden)
-    return http, full, rg_of, group_visible
+
+    media_of = {}
+
+    def audio_media(gid):
+        if gid not in media_of:
+            rid = ri.release_id_for_gid(full, gid)
+            info = ri.release_info(full, rid) if rid else None
+            media_of[gid] = [m["lengths_ms"] for m in (info or {}).get("media") or () if m.get("is_audio")]
+        return media_of[gid]
+
+    def contained(rid, rg, u):
+        """CONTAINED (score_case): every audio disc of release RID (of some release of group RG when
+        no RID) is a different disc of the unit's hidden release, track for track by its lengths."""
+        return any(discs_within(audio_media(g), audio_media(u["gid"]))
+                   for g in ([rid] if rid else gb.group_gids(full, side, rg)[:200]))
+    return http, full, rg_of, group_visible, contained
+
+
+def discs_within(claim, box, tol=3000) -> bool:
+    """Every disc of CLAIM (lists of track lengths, ms) is a different disc of BOX: as many tracks, each
+    within TOL (a length not known compares with nothing: no proof)."""
+    if not claim or len(claim) > len(box):
+        return False
+    used = set()
+    for disc in claim:
+        hit = next((j for j, ref in enumerate(box) if j not in used and len(ref) == len(disc) and
+                    all(a > 0 and b > 0 and abs(a - b) <= tol for a, b in zip(disc, ref))), None)
+        if hit is None:
+            return False
+        used.add(hit)
+    return True
 
 
 def _done_ids(work: Path, run: str) -> set:
@@ -598,7 +649,7 @@ def worker(cfg, wk):
     """Run this worker's share of the cases (case i where i % workers == wk), appending each
     result to its own results file."""
     work = Path(cfg["work"])
-    http, full, rg_of, group_visible = _setup(cfg, wk)
+    http, full, rg_of, group_visible, contained = _setup(cfg, wk)
     done = _done_ids(work, cfg["run"])
     out = open(work / f"results-{cfg['run']}.w{wk}.jsonl", "a", encoding="utf-8")
     live = work / "live" / f"w{wk}"
@@ -632,7 +683,7 @@ def worker(cfg, wk):
             ih.set_hidden(HIDDEN_DB, full, case.get("hidden_gids") or ())
             http.numeric_gids = set(case.get("numeric_title_gids") or ())   # (numeric_titles: the stub agrees)
             r = run_case(case_dir, http, work, rg_of=rg_of, idem=cfg["idem"],
-                         group_visible=group_visible)
+                         group_visible=group_visible, contained=contained)
             r["gen_seconds"] = round(gen_s, 2)
         except Exception as exc:                          # noqa: BLE001 - one case's failure is reported
             r = {"id": cid, "error": f"{type(exc).__name__}: {exc}", "trace": traceback.format_exc()[-2000:],

@@ -733,3 +733,15 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    ("Bob Marley - Live" and a "Live!" credited "Bob Marley & The Wailers"). The watcher's one-album
    plan ties a drifted disc to the box's folders as the plan-wide check does (plan.set_ties).
    `engine.index_named_set` became `engine.index_named_ties`.
+40. **The benchmark judges every piece of an unknown album; a claim inside it is counted apart (mine,
+   2026-12-08, open to the owner):** the scorer read a false identification from the piece holding most
+   of an unknown unit's files only - nine Discogs-only boxes split in pieces had a claim on a smaller
+   piece scored right, and fixing a main piece only moved the claim. Every piece is judged now. A claim
+   whose every disc is a disc of the hidden release (by the index's lengths, each disc a different one)
+   is CONTAINED - the files really are that release's discs, and nothing in 1b 4a tells it from a box
+   the database lacks - and is reported in a column of its own ("contain"), neither right nor a false
+   identification; a claim on a release with discs the copy lacks, or an unrelated one, is a false
+   identification. The generator now also hides, with a not_in_db or Discogs-only release, the
+   album's other database entries - the same title, artist credit and audio disc layout in another
+   release group (c0518: the box's twin was found and written at album level, rightly). Figures before
+   and after this change are not comparable: the gates were run again on the same engine (b6f3649).

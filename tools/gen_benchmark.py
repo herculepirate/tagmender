@@ -821,6 +821,33 @@ def group_gids(conn, side, rg, limit=3000) -> list[str]:
     return out
 
 
+def twins(conn, side, info, limit=400) -> list[str]:
+    """Releases of INFO's title and artist credit (folded) with its audio disc layout - as many audio
+    discs, each of as many tracks - in any release group: a second database entry of the same album
+    (one length apart, so not of equivalents'). Hidden with a not_in_db / discogs_only release
+    (2026-12-08, c0518: the box's twin in another group was found and written at album level)."""
+    title, artist = info.get("title") or "", info.get("artist") or ""
+    p1, p2 = ih._fts_phrase("title", title), ih._fts_phrase("artist", artist)
+    if not p1 or not p2:
+        return []
+    shape = [m["track_count"] for m in _audio(info)]
+    fold = lambda t: re.sub(r"[\W_]+", " ", str(t or "").casefold()).strip()      # noqa: E731
+    out = []
+    try:
+        ids = [r[0] for r in side.execute("SELECT rowid FROM fts WHERE fts MATCH ? LIMIT ?", (f"{p1} AND {p2}", limit))]
+        for i in ids:
+            row = conn.execute("SELECT gid, title, artist_credit_name FROM release WHERE id = ?", (i,)).fetchone()
+            if not row or row[0] == info["gid"] or fold(row[1]) != fold(title) or fold(row[2]) != fold(artist):
+                continue
+            got = [tc for (tc,) in conn.execute("SELECT track_count FROM medium WHERE release = ? AND is_audio "
+                                                 "ORDER BY position", (i,))]
+            if got == shape:
+                out.append(row[0])
+    except sqlite3.Error:
+        return []
+    return out
+
+
 def group_of(conn, gid) -> str | None:
     row = conn.execute("SELECT release_group_gid FROM release WHERE gid = ?", (gid,)).fetchone()
     return row[0] if row else None
@@ -955,6 +982,7 @@ def make_set_case(cw: CaseWriter, conn, info, rng, relaxed, stratum, side=None, 
         hide = set(accept)
         for grp in unit["accept_groups"]:
             hide.update(group_gids(conn, side, grp))
+        hide.update(twins(conn, side, info))              # (2026-12-08: the album's other entries too)
         unit.update({"accept_gids": [], "accept_groups": [], "expect_unknown": True})
         if mode == "discogs_only":
             unit["discogs_ids"] = list(info.get("discogs_ids") or [])

@@ -9935,7 +9935,11 @@ def tagged_discid_less(http, album, res, at_most=2):
     marked."""
     if not res or not album.get("exact_toc_releases"):
         return res
-    pool = [s for s in res.get("scored") or () if s.get("tagged") and s["cand"].get("source") == "mb"
+    # (and the MusicBrainz release linking your files' own Discogs release: its disc IDs are that
+    # entry's - decide.files_release_over_shared_code; review of 24d7226)
+    dg_own = {str(x) for x in album.get("tag_release_discogs") or ()}
+    pool = [s for s in res.get("scored") or () if (s.get("tagged") or mc.linked_discogs(s["cand"]) & dg_own)
+            and s["cand"].get("source") == "mb"
             and s.get("tracks_ok") and not mc._exact_toc(s) and not s.get("discid_less")]
     for s in pool[:at_most]:
         rid = str(s["cand"]["id"])
@@ -9946,11 +9950,70 @@ def tagged_discid_less(http, album, res, at_most=2):
         media = [m for m in (det or {}).get("media") or () if str(m.get("format") or "").lower() not in _MB_VIDEO_FORMATS]
         box = s["cand"].get("box_disc")
         if box:
-            media = [m for m in media if int(m.get("position") or 0) == int(box)]
+            media = mc.disc_media(s["cand"], media, box)     # (as the candidate numbers its discs)
         if media and all("discs" in m for m in media) and not any(m["discs"] for m in media):
             s["discid_less"] = True
             album["discid_less"] = set(album.get("discid_less") or ()) | {rid}
     return res
+
+
+def mb_audio_media(http, rid):
+    """A MusicBrainz release's audio media with the disc IDs each lists ("discs": [] none), one
+    inc=discids look-up (cached); None when it failed or answered nothing."""
+    try:
+        det = http.get_json(f"https://musicbrainz.org/ws/2/release/{rid}?inc=discids&fmt=json", "mb")
+    except ProviderUnavailable:
+        return None
+    media = [m for m in (det or {}).get("media") or () if str(m.get("format") or "").lower() not in _MB_VIDEO_FORMATS]
+    return media or None
+
+
+def sole_code_marks(http, album, mb_res, dg_res, at_most=3) -> set:
+    """REL-2 (decision 47): mc.mark_sole_codes on the scored candidates of MB_RES and DG_RES together,
+    the MusicBrainz releases looked up (inc=discids, cached, at most AT_MOST; a failure proves
+    nothing). Only when your exact disc ID is on two or more MusicBrainz releases. The keys marked;
+    nothing is kept on the album."""
+    if len(album.get("exact_toc_releases") or ()) < 2 or not (mb_res or dg_res):
+        return set()
+    return mc.mark_sole_codes((mb_res or {}).get("scored"), (dg_res or {}).get("scored"),
+                              lambda rid: mb_audio_media(http, rid), at_most=at_most)
+
+
+def sole_code_final(http, album, cfg, mb_res, dg_res, final, text="", full_cfg=None):
+    """REL-2 (decision 47): once every step has added its candidates, after the country step and
+    before the release rules are asked again - your barcode or catalogue number on one pressing
+    alone, your disc ID on several others (sole_code_marks over the final candidates of both
+    databases): both results are scored again (CFG, the evidence pass), marked again (the look-ups
+    cached) and classified; only when a marked pressing then leads its database's result (promoted
+    in its tie) are they combined again - with FULL_CFG's country order and release preferences, as
+    the country step combines them. (mb_res, dg_res, final) as they were otherwise (review of 2fc37ac:
+    a mark outside the tie changes nothing)."""
+    full_cfg = full_cfg or cfg
+    marked = sole_code_marks(http, album, mb_res, dg_res)
+    if not marked:
+        return mb_res, dg_res, final
+    best = (final or {}).get("best")
+    if best and mc._key(best) in marked:
+        # (the pick is that pressing already: marked as it stands, nothing scored again)
+        return mb_res, dg_res, dict(final, best=dict(best, sole_code=True))
+
+    def again(res):
+        if not res or not res.get("scored"):
+            return []
+        cands = [_whole(s) for s in res["scored"]]
+        mc.settle_title_numbers(album, cands)
+        return mc.code_twins(album, [mc.score_candidate(album, c, cfg, text) for c in cands], cfg, text)
+    mb_scored, dg_scored = again(mb_res), again(dg_res)
+    marked = sole_code_marks(http, album, {"scored": mb_scored}, {"scored": dg_scored})
+    if not marked:
+        return mb_res, dg_res, final
+    mb_new = dict(mc.classify(mb_scored, cfg), scored=mb_scored, source="mb") if mb_scored else mb_res
+    dg_new = dict(mc.classify(dg_scored, cfg), scored=dg_scored, source="discogs") if dg_scored else dg_res
+    if not any((r or {}).get("best") and mc._key(r["best"]) in marked for r in (mb_new, dg_new)):
+        return mb_res, dg_res, final                  # (marked, never promoted: nothing changes)
+    countries = full_cfg.get("preferred_countries")
+    return mb_new, dg_new, (_combine(mb_new, dg_new, countries, mc.release_preferences(full_cfg), album=album)
+                            if countries else _combine(mb_new, dg_new, album=album))
 
 
 def run_source(name, finder, album, cfg, ocr_txt=""):
@@ -11092,6 +11155,10 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
     # Picard's preferred release types and formats (only for one album, and a guess).
     if full_cfg.get("preferred_countries"):
         final = _combine(mb_res, dg_res, full_cfg.get("preferred_countries"), mc.release_preferences(full_cfg), album=album)
+
+    # REL-2 (decision 47): your code on one pressing alone, from the final candidates of both
+    # databases - before the rules are asked of the pick
+    mb_res, dg_res, final = sole_code_final(http, album, cfg, mb_res, dg_res, final, ocr_txt, full_cfg=full_cfg)
 
     # The rules again, with what identification found (a release titled "[no vox]")
     if final.get("best") and not anyway:

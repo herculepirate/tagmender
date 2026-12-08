@@ -857,3 +857,55 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    ID (supports decision 45, BAR-19). tools/real_test.py takes the owner's correction of a folder's
    ground truth from the pick file's "truth" entry (`corrected_truth`), so this folder is now judged
    against 1216703 / 5fdd4427.
+
+47. **A code on one release proves it over a stronger code several pressings carry (REL-2) (mine,
+   2026-12-08, open to the owner):** live, case 20 still lost the box after BAR-19: the title's barcode
+   was read and searched, and the box (Discogs 1216703 / MB 5fdd4427) was scored as disc 6, "barcode
+   agrees" - but your disc ID on three standalone MusicBrainz CDs (two Discogs entries through them)
+   counted as the box's rivals (`mc.pressing_proven`: any candidate proven as strongly or more), so the
+   box was proven by nothing, and being 2007 against the album's 2001 it scored 95.8 behind them in the
+   tie. Now a stronger code that several pressings carry is no rival (it proves none of them, REL-2's own
+   words); a stronger code on one other release still contradicts. And in a tie, the one pressing your
+   copy's barcode, disc ID or matrix proves leads it, whatever the year or country put ahead
+   (`mc.classify`). Rank 1 (a catalogue number) is not promoted so. The live re-run gives Discogs
+   1216703 in both variants. Also: tools/real_test.py judged a soundboard pick's folder by the pick's
+   kind, so "no release" counted right for an album whose files name one; each album is now judged as
+   the kind it is.
+   *Narrowed (mine, 2026-12-08, open to the owner), after review:* the first form let any stronger
+   code several scored entries carry stop counting, so a barcode on three releases proved one, two
+   Discogs entries of one MusicBrainz release counted as "several", a MusicBrainz release listing other
+   disc IDs was proven over your disc ID, and borrowed or neutralised disc IDs (_weigh: Discogs's, TOC-3's
+   discid_less) picked pressings again. Now (`mc.sole_code`) your barcode or catalogue number proves X
+   over your disc ID only when no other pressing carries it or any code of yours as strong (the disc ID
+   set aside), your disc ID is unknown on X (a Discogs entry, or a MusicBrainz release known to list
+   none there), and it is on two or more distinct MusicBrainz releases. Only such a pressing is promoted
+   in the tie (never by a disc ID), as proven: the country order's guess and its note are dropped.
+   *Across both databases (mine, 2026-12-08, open to the owner), after the review of 24d7226:* a
+   Discogs entry's disc ID was taken as unknown always, so a MusicBrainz release listing other disc IDs
+   was proven through its Discogs twin; and the rival check saw one database. Now
+   `match_albums.sole_code_lookup` (before the two results are combined) marks the pressings
+   `mc.mark_sole_codes` allows - no pressing of either database (its own twins aside) carrying your
+   code or one as strong, and the MusicBrainz release of that pressing (the release itself, or the
+   scored ones linking the Discogs entry) looked up (inc=discids, at most three, cached) as listing no
+   disc ID on your files' medium; a failed look-up proves nothing, a Discogs entry no scored
+   MusicBrainz release links is unknown - and scores both again. TAG-6's keeping of your files' Discogs
+   release likewise asks its MusicBrainz release (looked up by `tagged_discid_less`). Radiohead's box,
+   MusicBrainz 5fdd4427: its disc 6 lists no disc ID (disc 7 lists one), so the barcode proves it.
+   *Simplified (mine, 2026-12-08, open to the owner), after the fourth review:* marks kept on the
+   album (made once, before the scan, shop, gnudb, fingerprint and other steps added candidates, and
+   carried through every later scoring) missed rivals found later; every MusicBrainz release linking a
+   Discogs entry counted as its own twin; and the box's disc (an audio-disc number) was compared with
+   MusicBrainz's raw medium position. Now nothing is kept on the album and `sole_code_lookup` is gone:
+   `match_albums.sole_code_final` runs once, after every step and just before `decide.settle`, on the
+   final candidates of both databases (`mc.mark_sole_codes`); a twin counts only one to one (any other
+   linking release is another pressing); the medium is your audio disc as the MusicBrainz candidate
+   numbers it (`mc.disc_media`: video skipped, SACD layers one disc), also in `tagged_discid_less`; a
+   Discogs box disc for a MusicBrainz release without its own box view proves nothing. Only when a
+   marked pressing is not already the pick are both results scored again (fresh, unmarked entries,
+   marked again from the cached look-ups) and combined.
+   *Placed (mine, 2026-12-08, open to the owner), after the review of 2fc37ac:* `sole_code_final` now
+   runs after the country step and before the release rules are asked of the pick, so a pressing it
+   switches to is gated like any; and it changes nothing unless a marked pressing actually leads its
+   database's result after classify (promoted in its tie) - then the two are combined with the
+   profile's country order and release preferences, as the country step combines them. A mark outside
+   the tie leaves the country step's pick and status as they were.

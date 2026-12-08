@@ -99,5 +99,39 @@ class SET2PartialBox(SET2Base):
                          [(p.source_dir, p.status, p.release_id) for p in props])
 
 
+class SET2WrittenDisc(SET2Base):
+    """Review of SET-2 (S1, 2026-12-07): the disc the index proved is the disc written, wherever the
+    files sit and whatever disc numbers the owner's own tags carry - or nothing is written."""
+
+    def test_SET2_one_disc_in_a_sub_folder_is_written_as_the_box_disc_it_is(self):
+        top = self.lib / "Stuff" / "rip"
+        self.untagged_disc(top / "CD 1", 2)            # (box disc 3, in a folder named as disc 1)
+        gid, = self.build([("Gathered", BOX8)])
+        props = self.engine(t10.DiscHttp(mb=[box_release(gid)])).proposals(self.lib)
+        got = [p for p in props if p.status == "identified" and p.release_id == gid]
+        for p in got:
+            self.assertEqual({_disc_of(t) for t in p.targets}, {("3", "5")}, p.reason)
+            self.assertEqual({(t.get("title") or [""])[0].split()[0] for t in p.targets}, {WORDS[2]})
+        self.assertEqual(len(got), 1, [(p.source_dir, p.status, p.release_id, p.reason) for p in props])
+
+    def test_SET2_discs_tagged_with_the_owners_own_numbers_in_one_folder_never_take_those_numbers(self):
+        # (box discs 2 and 4 in one folder, the owner's tags numbering them discs 1 and 2: never box
+        # discs 1 and 2's titles on them)
+        top = self.lib / "Stuff" / "rip"
+        for own, k in ((1, 1), (2, 3)):
+            for i, s in enumerate(BOX8[k]):
+                flac(top, f"{'ab'[own - 1]}{i + 1:02d}.flac", s, freq=300 + 40 * k + 9 * i,
+                     discnumber=str(own), tracknumber=str(i + 1))
+        gid, = self.build([("Gathered", BOX8)])
+        props = self.engine(t10.DiscHttp(mb=[box_release(gid)])).proposals(self.lib)
+        want = {"a": (("2", "5"), WORDS[1]), "b": (("4", "5"), WORDS[3])}
+        for p in props:
+            if p.status != "identified" or not p.release_id:
+                continue
+            for f, t in zip(p.files, p.targets):
+                disc, word = want[Path(f).name[0]]
+                self.assertEqual((_disc_of(t), (t.get("title") or [""])[0].split()[0]), (disc, word), f)
+
+
 if __name__ == "__main__":
     unittest.main()

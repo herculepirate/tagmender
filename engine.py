@@ -3958,10 +3958,15 @@ class Engine:
             return None
         extras = {str(discs[i][1][al["extra"]]): ("first" if al["extra"] == 0 else "last")
                   for i, al in (h.get("aligned") or {}).items() if "extra" in al}
+        hg = next((x for x in hyps if x["gid"] == gid), h)
         by_dir = len({d for d, _fs in discs if d is not None}) == len(discs) and len(discs) > 1
-        mapping = {discs[i][0]: int(p) for i, p in h["mapping"].items()} if by_dir else None
-        if part and len(discs) == 1 and all(Path(f).parent == Path(g.folder) for f in g.files):
-            mapping = {Path(g.folder): int(h["mapping"][0])}   # (SET-2: one disc alone, read as its disc)
+        mapping = {discs[i][0]: int(p) for i, p in hg["mapping"].items()} if by_dir else None
+        parents = [{Path(f).parent for f in fs} for _d, fs in discs]
+        if part and all(len(x) == 1 for x in parents) and len(set().union(*parents)) == len(discs):
+            # (SET-2: each disc read as the disc of the box the index proved, from the folder its
+            # files are in - "rip", "rip/CD 1" - never the disc its folder's name or tags say;
+            # discs told apart in one folder by tags only: the check below, else nothing; review S1)
+            mapping = {next(iter(parents[int(i)])): int(p) for i, p in hg["mapping"].items()}
         files = [f for f in g.files if str(f) not in extras]
         # (the album's discs side by side - "X (Disc 1)", "X (Disc 2)": read from the folder holding them)
         where = Path(os.path.commonpath([str(Path(f).parent) for f in files])) if mapping else Path(g.folder)
@@ -3982,13 +3987,18 @@ class Engine:
         # them by its own reading of those names, which may put "10-01" on another disc: its track tags
         # only when every file lands on the disc and place its name and the index give it)
         by_names = len(discs) > 1 and mapping is None and bool(_name_discs(g.files))
-        if by_names and got.status == "identified" and not aligned and \
-                not _numbered_as_discs(got, discs, h.get("mapping") or {}):
+        # (SET-2, review S1: every hit - each file written on the disc and at the place the index
+        # proved, its discs matched track for track; a disc aligned, a file too many or a track
+        # missing, is not checked place by place - else the tags the files' own disc numbers or
+        # folders gave, another disc's titles: nothing written)
+        lined = {int(i) for i in (hg.get("aligned") or {})}
+        if got.status == "identified" and not _numbered_as_discs(
+                got, [(d, [] if i in lined else fs) for i, (d, fs) in enumerate(discs)], hg.get("mapping") or {}):
             got = planmod.Proposal(source_dir=str(g.folder), files=list(got.files), status="unresolved",
-                                   reason="its discs as the file names number them are not the release's numbering")
+                                   reason="its discs as the file names number them are not the release's numbering"
+                                   if by_names else "its discs as read are not the discs its lengths are of the release")
         # (discs of the release missing: every disc there agrees with its medium within the index's own
         # tolerance - F1, 2026-12-07: _present_discs_agree, not the matcher's few seconds)
-        hg = next((x for x in hyps if x["gid"] == gid), h)
         # (R2: only a box with a few discs missing - a fifth at most, decision 23; a partial box needs
         # every length agreeing)
         if got.status != "identified" or (h["missing"] and not getattr(got, "all_lengths", False) and

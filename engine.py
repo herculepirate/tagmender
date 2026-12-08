@@ -12662,6 +12662,13 @@ def _layer_copies(files, metas):
         bucket.setdefault(label.casefold(), []).append(f)
     if len(bucket) < 2 or "" not in bucket:
         return None
+    # (MED-22, wave D review W5: every file carrying one MusicBrainz release ID and no folder named
+    # as a layer - one release's layers as TagMender tagged them, its media tags written: one album
+    # again, never split by the media tags its own job wrote - c0864)
+    ids = {tuple((metas.get(f) or {}).get("musicbrainz_albumid") or (metas.get(f) or {}).get("musicbrainz album id")
+                 or ()) for f in files}
+    if len(ids) == 1 and next(iter(ids)) and not any(_LAYER_FOLDER.search(Path(f).parent.name) for f in files):
+        return None
     where = {}
     for k, fs in bucket.items():
         for f in fs:

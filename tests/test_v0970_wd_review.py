@@ -15,6 +15,9 @@ Album Collection" also holds - never filed. No whole-tree tie in a folder plainl
 W4 (SET-1, F4): a disc placed by its folder's name let one track a tenth off and every other near its
 per-track limit through on a signed 5 % total - joined at tier exact. Now the whole disc within
 release_index._compare's own bound too (sum of differences, a run-in forgiven on the edges).
+W5 (MED-22, c0864): a hybrid SACD's layers in "CD01" and "CD02", tagged as one release by a TagMender
+job, were split on the next run by the layer media tags that job wrote (engine._layer_copies). Every
+file carrying one MusicBrainz release ID, no folder named as a layer: one album again.
 Synthetic albums, mocked providers, a FakeDump index."""
 import os
 import sys
@@ -228,6 +231,35 @@ class W4NamedDiscWholeBound(s.F1Base):
         props = self.engine(t10.DiscHttp(mb=[s.box_release(gid, "Gathered")])).proposals(self.lib)
         self.assertFalse(any(p.status == "identified" and p.release_id == gid and len(p.files) == 20 for p in props),
                          [(Path(p.source_dir).name, p.status, p.tier, p.release_id, len(p.files)) for p in props])
+
+
+class W5LayersReadAgain(te.Base):
+    """c0864 as the first run left it: a hybrid SACD's SACD layer (disc 1) and CD layer (disc 2) in
+    "CD01" and "CD02", identified by the index as one release and tagged so - its media tags written."""
+
+    def tagged(self, rid=True):
+        import test_v0868_med22c_layer_copies as lc
+        top = self.lib / "Billy Joel" / "Billy Joel - Piano Man"
+        base = lc.Base()
+        for n, media in ((1, "Hybrid SACD (SACD layer)"), (2, "Hybrid SACD (CD layer)")):
+            for i in range(3):
+                base.track(top / f"CD0{n}" / f"{i + 1:02d} - Track {i + 1}.flac", i, 2, lc.LENS[i] / 1000,
+                           hires=False, shift=3 * n, DISCNUMBER=str(n), MEDIA=media,
+                           **({"MUSICBRAINZ_ALBUMID": lc.RID} if rid else {}))
+        return top
+
+    def groups(self):
+        from test_version_folders import SetHttp
+        return self.engine(SetHttp(mb=[])).albums_in(self.lib)
+
+    def test_MED22_W5_its_own_layer_tags_read_again_are_one_album(self):
+        self.tagged()
+        self.assertEqual([(len(g.files), g.layer, g.layer_hold) for g in self.groups()], [(6, "", "")])
+
+    def test_MED22_W5_layers_without_one_release_id_are_still_copies(self):
+        # (no release ID: the layer copies MED-22c reads apart, as before)
+        self.tagged(rid=False)
+        self.assertEqual(len(self.groups()), 2)
 
 
 if __name__ == "__main__":

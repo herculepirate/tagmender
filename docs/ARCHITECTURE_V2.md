@@ -647,3 +647,15 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    changed, estimated weight, sale flags) is never removed or changed by a local answer, so a run
    gives the same tags whichever answered; a master's versions are answered locally only when
    Discogs is busy (its order among equals is its own). Then an independent review, then install.
+34. **DGL-1 and the disc-ID proof done (mine, 2026-12-07; closes decision 32):** on every path through
+   _forced (a release you chose, index and set picks) a Discogs release goes beside a MusicBrainz one
+   only when MusicBrainz links exactly one (shape and format checked) or the copy's own code proves
+   exactly one of several - never the one of several a shape check leaves (likeness, not proof); a
+   guessed pick writes no Discogs pressing; a Discogs entry of another year agrees only by VIN-11's
+   'near' rule, and every carrier of the code counts for uniqueness; a format clue against both the
+   MusicBrainz pick and its twin no longer refuses the twin (one rule in both layers); a disc ID
+   proves a pressing only when exactly one release carries it AND no other pressing of the album
+   lists no disc IDs (MusicBrainz lists only submitted ones); a proven pick over the release the
+   files name replaces that release's IDs (TAG-3). Gates unchanged (mix 93.0 %, 5, 0, 0, 99.5 %;
+   boxes 87.1 %, 4, 0, 0, 97.7 %). Two box tests' fixture now gives the other pressing another disc
+   ID (where it listed none, the disc ID proves nothing - decision 32).

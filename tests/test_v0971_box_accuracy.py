@@ -188,8 +188,12 @@ class SET2PickAmongPressings(SET2Base):
         from test_release_index import FakeDump, _quiet
         d = FakeDump(seed=11)
         d.add("release_status", id=4, name="Pseudo-Release")
+        # (decision 32 / P4: a pressing listing NO disc ID is unknown, not another disc - so where the
+        # second carries the copy's disc ID, the first lists ANOTHER disc ID, unless BOTH carry it)
         _r1, g1 = d.add_release("Gathered", [dict(lengths=[s * 1000 for s in m],
-                                                  discid=(discids or {}).get(n) if both else None)
+                                                  discid=((discids or {}).get(n) if both else
+                                                          ("AAAAAAAAAAAAAAAAAAAAAAAAAAA-" if n in (discids or {})
+                                                           else None)))
                                              for n, m in enumerate(media)])
         _r2, g2 = d.add_release("Gathered", [dict(lengths=[s * 1000 for s in m], discid=(discids or {}).get(n))
                                              for n, m in enumerate(media)])

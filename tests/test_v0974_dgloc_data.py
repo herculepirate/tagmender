@@ -4,7 +4,9 @@ Discogs' field names and values; anything the data cannot answer as Discogs woul
 
     ./run_tests.sh tests/test_v0974_dgloc_data.py
 """
+import contextlib
 import gzip
+import io
 import json
 import os
 import shutil
@@ -293,9 +295,10 @@ class DglocBuildTest(DglocCase):
         sys.path.insert(0, str(HERE.parent / "tools"))
         import build_discogs_data as tool
         out = self.tmp / "tool" / "discogs_data.sqlite"
-        self.assertEqual(tool.main(["--dump", str(self.dump), "--out", str(out), "--workers", "1"]), 0)
-        mtime = out.stat().st_mtime_ns
-        self.assertEqual(tool.main(["--dump", str(self.dump), "--out", str(out)]), 0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(tool.main(["--dump", str(self.dump), "--out", str(out), "--workers", "1"]), 0)
+            mtime = out.stat().st_mtime_ns
+            self.assertEqual(tool.main(["--dump", str(self.dump), "--out", str(out)]), 0)
         self.assertEqual(out.stat().st_mtime_ns, mtime)
 
 

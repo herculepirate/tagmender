@@ -5273,6 +5273,7 @@ class Http:
         self.run_failures, self.run_ok, self.run_errors = Counter(), set(), {}
         # (LOC-1: the run's MusicBrainz answers from local data, shared with the clones)
         self.mb_local_stats = {"answers": 0, "dump": "", "lock": threading.Lock()}
+        self.discogs_local_stats = {"answers": 0, "dump": "", "lock": threading.Lock()}   # (DGL-LOC)
         self._mb_base = max(1.0, float(cfg.get("mb_delay") or 1.0))  # mb_delay recovers toward this
 
     def _health(self, host, error=None):
@@ -5476,11 +5477,19 @@ class Http:
                 local = self._mb_local(url, float(row[1] or 0))
                 if local is not None:
                     return local
+            elif host == "discogs":                      # (DGL-LOC: likewise)
+                local = self._discogs_local(url, float(row[1] or 0))
+                if local is not None:
+                    return local
             return row[0]
         if host == "mb" and self._missing(key):
             return None                                  # (SPD-10: MusicBrainz said none, today)
         if host == "mb" and not row:                     # (LOC-1; a saved answer too old: asked live)
             local = self._mb_local(url, None)
+            if local is not None:
+                return local
+        if host == "discogs" and not row:                # (DGL-LOC, as LOC-1)
+            local = self._discogs_local(url, None)
             if local is not None:
                 return local
         try:
@@ -5495,6 +5504,10 @@ class Http:
             # older than the refresh window, or than nothing saved newer, still answers)
             if host == "mb" and exc.kind in self.MB_LOCAL_FALLBACK:
                 local = self._mb_local(url, float(row[1] or 0) if row else None, fallback=True)
+                if local is not None:
+                    return local
+            if host == "discogs" and exc.kind in self.MB_LOCAL_FALLBACK:      # (DGL-LOC, as LOC-1)
+                local = self._discogs_local(url, float(row[1] or 0) if row else None, fallback=True)
                 if local is not None:
                     return local
             raise
@@ -5536,6 +5549,35 @@ class Http:
         if text is not None:
             stats = self.__dict__.setdefault("mb_local_stats", {"answers": 0, "dump": "",
                                                                 "lock": threading.Lock()})
+            with stats["lock"]:
+                stats["answers"] += 1
+                stats["dump"] = info[1]
+                if fallback:
+                    stats["fallbacks"] = stats.get("fallbacks", 0) + 1
+        return text
+
+    # DGL-LOC (discogs_local.py): Discogs answered from the local data built from its monthly
+    # dump, under LOC-1's rules (above): before the network, never kept in http_cache, no pacing
+    # slot, never the host's health or busy state; a saved answer newer than the dump wins; a dump
+    # older than max_age answers only when Discogs is busy or down. Off with
+    # TAGMENDER_NO_DISCOGS_LOCAL=1 or network.discogs_local false.
+    def _discogs_local(self, url, saved_ts, fallback=False):
+        """The local Discogs answer to URL, or None (as _mb_local)."""
+        try:
+            if type(self).get_text is not Http.get_text:
+                return None
+            import discogs_local
+            info = discogs_local.dump_info()
+            max_age = getattr(self, "max_age", None)
+            if info is None or (not fallback and max_age and time.time() - info[0] > max_age) \
+                    or (saved_ts is not None and saved_ts >= info[0]):
+                return None
+            text = discogs_local.answer(url, fallback=fallback)
+        except Exception:                   # noqa: BLE001 - the data unreadable: the network
+            return None
+        if text is not None:
+            stats = self.__dict__.setdefault("discogs_local_stats", {"answers": 0, "dump": "",
+                                                                     "lock": threading.Lock()})
             with stats["lock"]:
                 stats["answers"] += 1
                 stats["dump"] = info[1]
@@ -5790,6 +5832,10 @@ def outage_notes(http):
     if isinstance(local, dict) and local.get("answers"):      # (LOC-1: the run's count, said once)
         out["musicbrainz (local)"] = (f"{local['answers']} answers from the local MusicBrainz data "
                                       f"(dump {local.get('dump') or '?'})")
+    local = getattr(http, "discogs_local_stats", None)
+    if isinstance(local, dict) and local.get("answers"):      # (DGL-LOC: likewise)
+        out["discogs (local)"] = (f"{local['answers']} answers from the local Discogs data "
+                                  f"(dump {local.get('dump') or '?'})")
     return out
 
 
@@ -10333,6 +10379,7 @@ def process(row, http, cfg, dm, args):
     if flat:
         first["FolderReading"] = True
     local_before, fell_before = _mb_local_answers(), _mb_local_answers(fallbacks=True)
+    dg_before, dg_fell_before = _discogs_local_answers(), _discogs_local_answers(fallbacks=True)
     out = _process(first, http, cfg, dm, args, full_cfg)
     out = _process_other_reading(out, row, first, flat, http, cfg, dm, args, full_cfg)
     if _mb_local_answers() > local_before:
@@ -10342,7 +10389,23 @@ def process(row, http, cfg, dm, args):
         said = mb_local.note(fallback=_mb_local_answers(fallbacks=True) > fell_before)
         if said not in (out.get("reading_notes") or ()):
             out["reading_notes"] = list(out.get("reading_notes") or []) + [said]
+    if _discogs_local_answers() > dg_before:
+        # DGL-LOC: likewise for Discogs answered from its dump
+        import discogs_local
+        said = discogs_local.note(fallback=_discogs_local_answers(fallbacks=True) > dg_fell_before)
+        if said not in (out.get("reading_notes") or ()):
+            out["reading_notes"] = list(out.get("reading_notes") or []) + [said]
     return out
+
+
+def _discogs_local_answers(fallbacks=False) -> int:
+    """DGL-LOC: the Discogs answers this thread was given from the local data so far (as
+    _mb_local_answers)."""
+    try:
+        import discogs_local
+        return discogs_local.thread_fallbacks() if fallbacks else discogs_local.thread_answers()
+    except Exception:                                # noqa: BLE001
+        return 0
 
 
 def _mb_local_answers(fallbacks=False) -> int:

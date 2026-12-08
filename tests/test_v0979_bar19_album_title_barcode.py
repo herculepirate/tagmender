@@ -238,6 +238,56 @@ class BAR19_AnotherTaggersBarcode(BAR19_Base):
         self.assertNotEqual(ch.get("tagmender"), ["Resolved"], a["identification"])
         self.assertNotEqual(a["identification"].get("tier"), "exact", a["identification"])
 
+class BAR19_AsTheMatcherReadIt(BAR19_Base):
+    """Review 2026-12-08: DSC-12a reads your barcodes as the matcher read them - the album title as it
+    was before TagMender's job (REP-1), the folder's first name - so an album an earlier job tagged is
+    repaired as a fresh copy would be; and a guess TagMender wrote is promoted by them (TIR-1 keeps
+    only what that job wrote from counting)."""
+
+    def test_BAR19_an_album_tagged_before_as_the_standalone_is_repaired_to_the_box(self):
+        import executor
+        d = self.folder(f"Alpha [Box Set #{BOX_EAN}]")
+        first = self.engine(Http(mb=carriers(), dg=[])).plan(d)       # (the box not found then)
+        self.assertIn(str(first["albums"][0]["identification"]["release_id"]), ("mb-a1", "mb-a2"))
+        executor.Executor(first).run()
+        from tagio import read
+        self.assertNotIn(BOX_EAN, read(str(next(d.glob("*.flac")))).get("album", [""])[0], "the job rewrote it")
+        a, _http = self.plan(d, [dg_box()])
+        self.assertEqual(str(a["identification"]["release_id"]), "9001", a.get("notes"))
+        self.assertEqual(a["files"][0]["changes"].get("tagmender"), ["Resolved"], a["files"][0]["changes"])
+
+    def guessed(self, name):
+        """Files a TagMender job left as its guess of the box (DSC-12a's step 2, ticked)."""
+        import tagio
+        d = self.folder("Alpha Sessions", name=name)
+        for f in sorted(d.glob("*.flac")):
+            tags = tagio.read(str(f))
+            tags.update(album=["Heart Box"], discogs_release_id=["9001"], tagmender=["Partial"],
+                        tagmender_reason=["ambiguous_release: pressing guessed: discogs:9001 (country order)"])
+            tagio.write(str(f), tags)
+        return d
+
+    def test_BAR19_your_folder_barcode_promotes_tagmenders_guess_of_the_box(self):
+        d = self.guessed(f"Alpha Sessions [{BOX_EAN}]")
+        a, _http = self.plan(d, [dg_box()])
+        self.assertEqual(str(a["identification"]["release_id"]), "9001", a.get("notes"))
+        self.assertEqual(a["files"][0]["changes"].get("tagmender"), ["Resolved"], a["files"][0]["changes"])
+        import executor
+        executor.Executor(self.engine(Http(mb=carriers(), dg=[dg_box()])).plan(d)).run()
+        again, _http = self.plan(d, [dg_box()])
+        self.assertEqual([fe["changes"] for fe in again["files"]], [{}] * len(again["files"]), again.get("notes"))
+
+    def test_BAR19_a_guess_without_your_barcode_stays_a_guess(self):
+        d = self.guessed("Alpha Sessions")
+        a, _http = self.plan(d, [dg_box()])
+        self.assertNotEqual(a["files"][0]["changes"].get("tagmender"), ["Resolved"], a.get("notes"))
+
+    def test_BAR19_your_folder_barcode_on_two_boxes_promotes_no_guess(self):
+        d = self.guessed(f"Alpha Sessions [{BOX_EAN}]")
+        a, _http = self.plan(d, [dg_box(9001), dg_box(9002)])
+        self.assertNotEqual(a["files"][0]["changes"].get("tagmender"), ["Resolved"], a.get("notes"))
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

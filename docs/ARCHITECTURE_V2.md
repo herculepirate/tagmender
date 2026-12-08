@@ -839,3 +839,12 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    code of the box. On several pressings it stays REL-2's catalogue tier; one failing its check digit is
    no barcode. Note: the files' own Discogs ID 2412294 (the real test's ground truth) is the box on a
    memory stick (WAV), not the CD box the barcode names; with the IDs kept, the barcode now names 1216703.
+   *Amended (mine, 2026-12-08, open to the owner), after two reviews:* (a) the title's barcode is
+   compared without leading zeros, as the tags' codes are (a 0-leading EAN-13 or its UPC-A form). (b) A
+   title barcode equal to the barcode in the tags, when another tagger wrote the tags, is that tagger's
+   word (its script's "%album% [%barcode%]"; TAG-2, decision 36), never your copy's; one your folder name
+   names too stays yours (BAR-14). Case 20's files carry no barcode tag, so their title barcode still
+   proves. (c) DSC-12a reads your folder-name and title barcodes as the matcher read them (the title as
+   before TagMender's job, the folder's first name: REP-1), so an album an earlier job tagged is repaired
+   as a fresh copy would be; and they promote TagMender's own earlier guess of that release (TIR-1 keeps
+   only the codes that job wrote from counting).

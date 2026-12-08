@@ -88,7 +88,8 @@ class DglocHookTest(DglocHookCase):
                 got = http.get_json(url, "discogs")
                 ids = got.get("id") or [r["id"] for r in got.get("results") or got.get("versions")]
                 self.assertEqual(ids, want)
-        self.assertEqual(http.asked, [])
+        # (a master's versions: Discogs asked first, local only because it is busy - decision 33)
+        self.assertEqual(http.asked, [API + "masters/500/versions?per_page=100"])
         self.assertEqual(self.rows(http), 0)
         self.assertEqual(dl.thread_answers() - before, 3)
         self.assertEqual((http.discogs_local_stats["answers"], http.discogs_local_stats["dump"]), (3, "2026-12-01"))

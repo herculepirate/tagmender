@@ -12,7 +12,7 @@ shape, for the fields the engine reads - or None, and then the network is asked:
   figures, no dates added or changed: the dump has none of them)
 * ``masters/<id>/versions?per_page=N``               only when every version fits on the one
   page (the order: by release date, then id - Discogs orders a year's versions by popularity,
-  which the dump does not give)
+  which the dump does not give), and only when Discogs is busy or down (:func:`busy_only`)
 * ``database/search?type=release&per_page=N&barcode=X`` - that parameter alone (no artist,
   label or title: those are Discogs' free-text search) - only when the dump has between 1 and
   N releases carrying that barcode (its digits, exactly); a catalogue number search only with
@@ -505,6 +505,14 @@ def answer(url: str, fallback=False) -> str | None:
     if fallback:
         _TL.fallbacks = thread_fallbacks() + 1
     return json.dumps(data, ensure_ascii=False)
+
+
+def busy_only(url: str) -> bool:
+    """Is URL answered locally only when Discogs is busy or down (decision 33)? A master's
+    versions: their order among equals is Discogs' own (by popularity, which the dump lacks), so
+    Discogs is asked first."""
+    got = _parse(url)
+    return bool(got) and len(got[0]) == 3 and got[0][0] == "masters" and got[0][2] == "versions"
 
 
 def _parse(url: str):

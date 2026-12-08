@@ -5559,19 +5559,25 @@ class Http:
     # DGL-LOC (discogs_local.py): Discogs answered from the local data built from its monthly
     # dump, under LOC-1's rules (above): before the network, never kept in http_cache, no pacing
     # slot, never the host's health or busy state; a saved answer newer than the dump wins; a dump
-    # older than max_age answers only when Discogs is busy or down. Off with
-    # TAGMENDER_NO_DISCOGS_LOCAL=1 or network.discogs_local false.
+    # older than max_age answers only when Discogs is busy or down. A master's versions are
+    # answered locally only when Discogs is busy or down (discogs_local.busy_only: decision 33).
+    # Off with TAGMENDER_NO_DISCOGS_LOCAL=1 or network.discogs_local false.
     def _discogs_local(self, url, saved_ts, fallback=False):
-        """The local Discogs answer to URL, or None (as _mb_local)."""
+        """The local Discogs answer to URL, or None (as _mb_local). FALLBACK: Discogs did not
+        answer (counted as a fallback only when the dump is older than the refresh window)."""
         try:
             if type(self).get_text is not Http.get_text:
                 return None
             import discogs_local
+            if not fallback and discogs_local.busy_only(url):
+                return None
             info = discogs_local.dump_info()
             max_age = getattr(self, "max_age", None)
-            if info is None or (not fallback and max_age and time.time() - info[0] > max_age) \
+            stale = bool(max_age and info is not None and time.time() - info[0] > max_age)
+            if info is None or (not fallback and stale) \
                     or (saved_ts is not None and saved_ts >= info[0]):
                 return None
+            fallback = fallback and stale
             text = discogs_local.answer(url, fallback=fallback)
         except Exception:                   # noqa: BLE001 - the data unreadable: the network
             return None

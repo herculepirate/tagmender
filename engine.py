@@ -1744,6 +1744,31 @@ def _holders_ranked(conn, discs, holders) -> tuple:
     return holders[0][0], False, {g for g, _m in carriers}
 
 
+def _proven_over_named(prop, files, named, gid) -> None:
+    """TAG-3 (review P5, 2026-12-07): an index pick your copy's disc IDs prove (_holders_ranked) over the
+    MusicBrainz release your FILES name (NAMED, their IDs): its release ID replaces theirs whatever
+    the score (release_proven_over: the plan writes at the replace threshold) - never the old ID left
+    beside the new release's tags; the files' Discogs release ID named with it when they carry one."""
+    if not named or str(gid).lower() in named:
+        return
+    import tagio
+    dg = set()
+    for f in files:
+        try:
+            dg |= {str(x).strip() for x in tagio.read(str(f)).get("discogs_release_id") or () if str(x).strip()}
+        except Exception:                                # noqa: BLE001 - unreadable: none
+            continue
+    clash = {"musicbrainz_albumid": sorted(named)}
+    if dg:
+        clash["discogs_release_id"] = sorted(dg)
+    prop.release_proven_over = sorted(clash)
+    names = " and ".join(planmod.RELEASE_ID_WORDS[f] for f in sorted(clash))
+    ids = "; ".join(", ".join(clash[k]) for k in sorted(clash))
+    prop.notes = list(prop.notes or []) + [
+        f"your files' {names} names another pressing ({ids}); your copy's disc IDs prove MusicBrainz release "
+        f"{gid}, so this release's tags replace that pressing's (TAG-3)"]
+
+
 def _unproven_words(carriers) -> str:
     """Why a pick among pressings alike is a guess (_holders_ranked's CARRIERS)."""
     if len(carriers or ()) == 1:
@@ -4118,6 +4143,7 @@ class Engine:
             got.notes = list(got.notes or []) + [
                 f"{len(alike) + 1} pressings hold these discs alike: your copy's disc IDs are on MusicBrainz release "
                 f"{gid}'s discs - that pressing; the others: {', '.join(others)}"]
+            _proven_over_named(got, g.files[:1], named, gid)
         elif alts and (gid == guess or gid not in named):
             got.notes = list(got.notes or []) + [
                 f"{len(alike) + 1} pressings hold these discs alike and {_unproven_words(carriers)}: written as "
@@ -4795,6 +4821,7 @@ class Engine:
             prop.notes = list(prop.notes or []) + [
                 f"{len(info['alts']) + 1} pressings hold these discs alike: your copy's disc IDs are on MusicBrainz "
                 f"release {info['gid']}'s discs - that pressing; the others: {', '.join(info['alts'])}"]
+            _proven_over_named(prop, [f for q in parts for f in q.files[:1]], named, info["gid"])
         elif info.get("alts") and (pick is None or pick == guess or pick not in named):
             # (several pressings hold these discs alike and nothing of your copy names one: written as
             # the closest - the index's best by lengths - without a tick (ARCHITECTURE_V2 1b), the

@@ -343,5 +343,62 @@ class SET2_DiscIdProof(_Box):
                         [(p.release_id, p.notes) for p in props])
 
 
+class TAG3_ProvenIndexPickOverNamed(SET2_DiscIdProof):
+    """TAG-3: a pick your disc IDs prove over the release your files name replaces its release ID -
+    never the old ID left beside the new release's tags (mixed IDs below replace_min_confidence)."""
+    test_SET2_TOC3_sole_carrier_not_proven_while_another_holder_lists_no_disc_ids = None
+    test_SET2_sole_carrier_proven_when_the_other_lists_another_disc_id = None
+    test_SET2_proven_and_idempotent_when_the_other_lists_another_disc_id = None
+    test_SET2_set1_sibling_discs_proven_when_the_other_lists_other_disc_ids = None
+    test_SET2_TOC3_set1_sibling_discs_guessed_idempotent_when_the_other_lists_none = None
+    test_SET2_files_naming_the_disc_id_less_pressing_keep_it = None
+    test_SET2_files_naming_a_non_carrier_among_several_carriers_keep_it = None
+
+    def test_TAG3_SET2_proven_index_pick_over_the_files_release_writes_its_release_id(self):
+        import executor
+        import tagio
+        top = self.cd_disc(self.lib / "Stuff" / "rip", 2)
+        g1, g2 = self.pressings(self.disc_id(top), 2, {1}, other=OTHER_DISC_ID)
+        _named(top, g1)
+        eng, props = self.props([box.box_release(g) for g in (g1, g2)])
+        p = props[0]
+        self.assertEqual((p.release_id, pl.pressing_tier_of(p)), (g2, "proven"), p.notes)
+        self.assertEqual(p.release_proven_over, ["musicbrainz_albumid"])
+        self.assertTrue(any("TAG-3" in n for n in p.notes), p.notes)
+        executor.Executor(pl.build(props, eng.profile)).run()
+        for f in sorted(top.glob("*.flac")):
+            self.assertEqual(tagio.read(str(f)).get("musicbrainz_albumid"), [g2], f)
+
+    def test_TAG3_SET2_files_discogs_id_is_named_with_it(self):
+        from mutagen.flac import FLAC
+        top = self.cd_disc(self.lib / "Stuff" / "rip", 2)
+        g1, g2 = self.pressings(self.disc_id(top), 2, {1}, other=OTHER_DISC_ID)
+        _named(top, g1)
+        for f in sorted(top.glob("*.flac")):
+            x = FLAC(f)
+            x["DISCOGS_RELEASE_ID"] = "7777"
+            x.save()
+        _eng, props = self.props([box.box_release(g) for g in (g1, g2)])
+        self.assertEqual(props[0].release_proven_over, ["discogs_release_id", "musicbrainz_albumid"])
+
+    def test_TAG3_SET1_sibling_discs_proven_over_the_files_release(self):
+        tops = [self.cd_disc(self.lib / "Stuff" / f"GatheredDisc{k + 1}", k) for k in (0, 1)]
+        g1, g2 = self.pressings({k: self.disc_id(t) for k, t in enumerate(tops)}, 2, {1}, other=OTHER_DISC_ID,
+                                media=box.BOX8[:4])
+        for t in tops:
+            _named(t, g1)
+        _eng, props = self.props([box.box_release(g, media=box.BOX8[:4]) for g in (g1, g2)])
+        self.assertEqual([(p.release_id, p.release_proven_over) for p in props], [(g2, ["musicbrainz_albumid"])],
+                         [p.notes for p in props])
+
+    def test_TAG3_SET2_a_pick_the_files_name_is_no_override(self):
+        top = self.cd_disc(self.lib / "Stuff" / "rip", 2)
+        g1, g2 = self.pressings(self.disc_id(top), 2, {1}, other=OTHER_DISC_ID)
+        _named(top, g2)
+        _eng, props = self.props([box.box_release(g) for g in (g1, g2)])
+        self.assertEqual(props[0].release_id, g2)
+        self.assertEqual(props[0].release_proven_over, [])
+
+
 if __name__ == "__main__":
     unittest.main()

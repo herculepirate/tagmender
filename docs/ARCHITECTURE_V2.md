@@ -891,3 +891,15 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    MusicBrainz release links is unknown - and scores both again. TAG-6's keeping of your files' Discogs
    release likewise asks its MusicBrainz release (looked up by `tagged_discid_less`). Radiohead's box,
    MusicBrainz 5fdd4427: its disc 6 lists no disc ID (disc 7 lists one), so the barcode proves it.
+   *Simplified (mine, 2026-12-08, open to the owner), after the fourth review:* marks kept on the
+   album (made once, before the scan, shop, gnudb, fingerprint and other steps added candidates, and
+   carried through every later scoring) missed rivals found later; every MusicBrainz release linking a
+   Discogs entry counted as its own twin; and the box's disc (an audio-disc number) was compared with
+   MusicBrainz's raw medium position. Now nothing is kept on the album and `sole_code_lookup` is gone:
+   `match_albums.sole_code_final` runs once, after every step and just before `decide.settle`, on the
+   final candidates of both databases (`mc.mark_sole_codes`); a twin counts only one to one (any other
+   linking release is another pressing); the medium is your audio disc as the MusicBrainz candidate
+   numbers it (`mc.disc_media`: video skipped, SACD layers one disc), also in `tagged_discid_less`; a
+   Discogs box disc for a MusicBrainz release without its own box view proves nothing. Only when a
+   marked pressing is not already the pick are both results scored again (fresh, unmarked entries,
+   marked again from the cached look-ups) and combined.

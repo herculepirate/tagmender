@@ -345,7 +345,7 @@ def scored(i, src="mb", clue=None, code="", box=None, carriers=3, links=(), **kw
                  "confidence": 100.0, "toc_carriers": carriers}, **kw)
 
 
-NONE_ON_6 = [{"position": 6, "discs": []}, {"position": 7, "discs": [{"id": "other-disc"}]}]
+NONE_ON_6 = [{"position": p, "discs": [] if p == 6 else [{"id": f"other-{p}"}]} for p in range(1, 8)]
 NONE = [{"position": 1, "discs": []}]
 OTHER = [{"position": 1, "discs": [{"id": "other-disc"}]}]
 
@@ -459,8 +459,8 @@ class REL2_ReviewOfTheSoleCodeRule(unittest.TestCase):
 
 
 class REL2_SoleCodeLookUp(unittest.TestCase):
-    """match_albums.sole_code_lookup: the inc=discids look-up of the barcode's MusicBrainz release
-    (its medium), marks kept in album["sole_code"], both databases scored again."""
+    """match_albums.mb_audio_media: the inc=discids look-up of the barcode's MusicBrainz release
+    (its audio media), None when it fails."""
 
     def test_REL2_the_look_up_reads_the_boxs_medium_and_a_failure_proves_nothing(self):
         import match_albums as ma
@@ -518,12 +518,13 @@ class REL2_ClassifyPromotion(unittest.TestCase):
         best = r["best"]
         self.assertFalse(best["cand"]["id"] == "br" and best.get("guessed_pick"), (best["cand"]["id"], best["notes"]))
         # your barcode on one Discogs entry, your disc ID on two others: promoted, and never a guess
-        b = tm.album(barcodes={BOX_EAN}, folder_barcodes=[BOX_EAN], toc_discogs={"d1", "d2"}, sole_code={"discogs:bx"},
+        b = tm.album(barcodes={BOX_EAN}, folder_barcodes=[BOX_EAN], toc_discogs={"d1", "d2"},
                      exact_toc_releases={"m1", "m2"})
         d1 = mc.score_candidate(b, tm.cand(id="d1", source="discogs", country="DE"), cfg)
         d2 = mc.score_candidate(b, tm.cand(id="d2", source="discogs", country="BR"), cfg)
         bx = mc.score_candidate(b, tm.cand(id="bx", source="discogs", country="UK", year=2014,
                                            barcodes={BOX_EAN}), cfg)
+        bx["sole_code"] = True                     # (as the final step marks it: sole_code_marks)
         r = mc.classify([d1, d2, bx], cfg)
         self.assertEqual(r["best"]["cand"]["id"], "bx", r["best"]["notes"])
         self.assertFalse(r["best"].get("guessed_pick"), r["best"]["notes"])
@@ -571,6 +572,82 @@ class TAG6_DiscogsReleaseJudgedByItsMusicBrainzRelease(unittest.TestCase):
         ma.tagged_discid_less(h, alb, t6.res(t6.carrier("mb-a"), twin))
         self.assertTrue(twin.get("discid_less"), h.urls)
         self.assertIn("mb-twin?inc=discids", " ".join(h.urls))
+
+
+class REL2_FourthReview(unittest.TestCase):
+    """Review of b80cf1c + 6e900a8: strict one-to-one twins; the medium your files are, numbered as
+    MusicBrainz positions; marks decided once, from the final candidates, never kept on the album."""
+
+    def test_REL2_two_musicbrainz_releases_linking_one_discogs_entry_are_rivals(self):
+        r1 = scored("R1", code="barcode", links=["D"])
+        r2 = scored("R2", code="barcode", links=["D"])
+        mb = [r1, r2, scored("A", clue="disc TOC", links=["DA"]), scored("B", clue="disc TOC", links=["DB"])]
+        d = scored("D", src="discogs", code="barcode")
+        dg = [d, scored("DA", src="discogs", clue="disc TOC"), scored("DB", src="discogs", clue="disc TOC")]
+        mark(mb, dg, media={"R1": NONE, "R2": NONE})
+        self.assertFalse(d.get("sole_code"))
+        self.assertEqual(mc.pressing_proven(r1, mb, (d, dg)), 0)
+
+    def test_REL2_one_musicbrainz_release_linking_two_discogs_entries_carrying_it_proves_none(self):
+        x = scored("X", code="barcode", links=["D1", "D2"])
+        mb = [x, scored("A", clue="disc TOC"), scored("B", clue="disc TOC")]
+        d1, d2 = scored("D1", src="discogs", code="barcode"), scored("D2", src="discogs", code="barcode")
+        mark(mb, [d1, d2], media={"X": NONE})
+        self.assertFalse(x.get("sole_code") or d1.get("sole_code") or d2.get("sole_code"))
+
+    def test_REL2_the_medium_is_your_audio_disc_as_musicbrainz_numbers_it(self):
+        # (a DVD at position 1: your 6th audio CD is position 7)
+        def media(none_at):
+            return [{"position": p, "format": "CD", "discs": [] if p == none_at else [{"id": f"d{p}"}]}
+                    for p in range(2, 9)]
+        for none_at, want in ((6, False), (7, True)):
+            box = scored("box", code="barcode", box=6)
+            mark([box, scored("A", clue="disc TOC"), scored("B", clue="disc TOC")], media={"box": media(none_at)})
+            self.assertEqual(bool(box.get("sole_code")), want, none_at)
+        # (hybrid SACD layers listed as media of their own: disc 2 is positions 3 and 4)
+        lp = {1: 1, 2: 1, 3: 2, 4: 2}
+        for listed, want in (({3: [], 4: []}, True), ({3: [], 4: [{"id": "x"}]}, False)):
+            box = scored("box", code="barcode", box=2)
+            box["cand"]["layer_positions"] = lp
+            m = [{"position": 1, "discs": [{"id": "a"}]}, {"position": 2, "discs": []}] + \
+                [{"position": p, "discs": v} for p, v in listed.items()]
+            mark([box, scored("A", clue="disc TOC"), scored("B", clue="disc TOC")], media={"box": m})
+            self.assertEqual(bool(box.get("sole_code")), want, listed)
+
+    def test_REL2_a_discogs_box_disc_without_the_musicbrainz_releases_own_view_proves_nothing(self):
+        z = scored("Z", code="barcode", links=["D"])                     # (no box view on MusicBrainz)
+        d = scored("D", src="discogs", code="barcode", box=6)
+        mark([z, scored("A", clue="disc TOC"), scored("B", clue="disc TOC")], [d],
+             media={"Z": [{"position": p, "discs": [] if p == 6 else [{"id": "q"}]} for p in range(1, 8)]})
+        self.assertFalse(d.get("sole_code"))
+
+    def test_REL2_marks_live_on_the_final_candidates_only(self):
+        import test_match as tm
+        a = tm.album(barcodes={BOX_EAN}, folder_barcodes=[BOX_EAN], exact_toc_releases={"m1", "m2"})
+        self.assertNotIn("sole_code", mc.score_candidate(a, tm.cand(id="bx", barcodes={BOX_EAN}), tm.CFG))
+        # (a rival found after the marks were made: the final marking sees it, the old mark is gone)
+        x = scored("X", code="barcode")
+        mb = [x, scored("A", clue="disc TOC"), scored("B", clue="disc TOC")]
+        mark(mb, [], media={"X": NONE})
+        self.assertTrue(x.get("sole_code"))
+        y = scored("Y", src="discogs", code="barcode")
+        mark(mb, [y], media={"X": NONE})
+        self.assertFalse(x.get("sole_code"))
+        self.assertEqual(mc.pressing_proven(x, mb, (None, [y])), 0)
+
+    def test_REL2_the_final_step_marks_from_the_final_pools(self):
+        import match_albums as ma
+
+        class H:
+            def get_json(self, url, host):
+                return {"media": [{"position": 1, "format": "CD", "discs": []}]}
+        x = scored("X", code="barcode")
+        mb = {"scored": [x, scored("A", clue="disc TOC"), scored("B", clue="disc TOC")], "source": "mb"}
+        y = scored("Y", src="discogs", code="barcode")
+        alb = {"exact_toc_releases": {"A", "B"}}
+        self.assertEqual(ma.sole_code_marks(H(), alb, mb, {"scored": [y]}), set())
+        self.assertEqual(ma.sole_code_marks(H(), alb, mb, {"scored": []}), {"mb:X"})
+        self.assertNotIn("sole_code", alb)
 
 
 if __name__ == "__main__":

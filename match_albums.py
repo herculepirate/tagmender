@@ -9950,7 +9950,7 @@ def tagged_discid_less(http, album, res, at_most=2):
         media = [m for m in (det or {}).get("media") or () if str(m.get("format") or "").lower() not in _MB_VIDEO_FORMATS]
         box = s["cand"].get("box_disc")
         if box:
-            media = [m for m in media if int(m.get("position") or 0) == int(box)]
+            media = mc.disc_media(s["cand"], media, box)     # (as the candidate numbers its discs)
         if media and all("discs" in m for m in media) and not any(m["discs"] for m in media):
             s["discid_less"] = True
             album["discid_less"] = set(album.get("discid_less") or ()) | {rid}
@@ -9968,28 +9968,43 @@ def mb_audio_media(http, rid):
     return media or None
 
 
-def sole_code_lookup(http, album, mb_res, dg_res, cfg, at_most=3):
-    """REL-2 (decision 47): your barcode or catalogue number on one pressing alone, your disc ID on
-    several others - mc.mark_sole_codes over both databases, the MusicBrainz release of that pressing
-    looked up (inc=discids, at most AT_MOST) for whether it lists a disc ID on your files' medium. The
-    marks are kept in album["sole_code"] and both results scored again (classify then lets such a
-    pressing lead the tie). (mb_res, dg_res)."""
+def sole_code_marks(http, album, mb_res, dg_res, at_most=3) -> set:
+    """REL-2 (decision 47): mc.mark_sole_codes on the scored candidates of MB_RES and DG_RES together,
+    the MusicBrainz releases looked up (inc=discids, cached, at most AT_MOST; a failure proves
+    nothing). Only when your exact disc ID is on two or more MusicBrainz releases. The keys marked;
+    nothing is kept on the album."""
     if len(album.get("exact_toc_releases") or ()) < 2 or not (mb_res or dg_res):
-        return mb_res, dg_res
-    marked = mc.mark_sole_codes((mb_res or {}).get("scored"), (dg_res or {}).get("scored"),
-                                lambda rid: mb_audio_media(http, rid), at_most=at_most)
-    if not marked or marked == set(album.get("sole_code") or ()):
-        return mb_res, dg_res
-    album["sole_code"] = marked
+        return set()
+    return mc.mark_sole_codes((mb_res or {}).get("scored"), (dg_res or {}).get("scored"),
+                              lambda rid: mb_audio_media(http, rid), at_most=at_most)
 
-    def again(res, name):
+
+def sole_code_final(http, album, cfg, mb_res, dg_res, final, text=""):
+    """REL-2 (decision 47): once every step has added its candidates, just before the decision -
+    your barcode or catalogue number on one pressing alone, your disc ID on several others
+    (sole_code_marks over the final candidates of both databases): both results are scored again,
+    marked again (the look-ups cached) and combined, so classify lets that pressing lead its tie.
+    (mb_res, dg_res, final) - as they were when nothing is marked."""
+    marked = sole_code_marks(http, album, mb_res, dg_res)
+    if not marked:
+        return mb_res, dg_res, final
+    best = (final or {}).get("best")
+    if best and mc._key(best) in marked:
+        # (the pick is that pressing already: marked as it stands, nothing scored again)
+        return mb_res, dg_res, dict(final, best=dict(best, sole_code=True))
+
+    def again(res):
         if not res or not res.get("scored"):
-            return res
+            return res, []
         cands = [_whole(s) for s in res["scored"]]
         mc.settle_title_numbers(album, cands)
-        scored = mc.code_twins(album, [mc.score_candidate(album, c, cfg) for c in cands], cfg)
-        return dict(mc.classify(scored, cfg), scored=scored, source=res.get("source") or name)
-    return again(mb_res, "mb"), again(dg_res, "discogs")
+        return res, mc.code_twins(album, [mc.score_candidate(album, c, cfg, text) for c in cands], cfg, text)
+    (mb0, mb_scored), (dg0, dg_scored) = again(mb_res), again(dg_res)
+    if not sole_code_marks(http, album, {"scored": mb_scored}, {"scored": dg_scored}):
+        return mb_res, dg_res, final
+    mb_res = dict(mc.classify(mb_scored, cfg), scored=mb_scored, source="mb") if mb_scored else mb_res
+    dg_res = dict(mc.classify(dg_scored, cfg), scored=dg_scored, source="discogs") if dg_scored else dg_res
+    return mb_res, dg_res, _combine(mb_res, dg_res, album=album)
 
 
 def run_source(name, finder, album, cfg, ocr_txt=""):
@@ -10787,7 +10802,6 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
                                 "result is MusicBrainz-only")
             if provider_errors is not None:
                 provider_errors["discogs"] = getattr(exc, "kind", "outage")
-    mb_res, dg_res = sole_code_lookup(http, album, mb_res, dg_res, cfg)      # REL-2 (decision 47)
     final = _combine(mb_res, dg_res, album=album)
 
     ocr_txt = ""
@@ -11148,6 +11162,8 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
 
     # (decide.settle: the sure pick set aside when album known is not possible; R9 - an unofficial
     # pick your copy proves is yours, an official one keeps winning)
+    # REL-2 (decision 47): your code on one pressing alone, from the final candidates of both
+    mb_res, dg_res, final = sole_code_final(http, album, cfg, mb_res, dg_res, final, ocr_txt)
     final = decide.settle(final, album, cfg, (mb_res, dg_res), ocr_txt, tie=tie_source(album, final))
     ai = getattr(args, "ai", None)
     if ai is not None and final["status"] != "auto":

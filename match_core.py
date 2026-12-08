@@ -5560,8 +5560,6 @@ def score_candidate(album, cand, cfg, ocr_text=""):
         "discid_less": str(cand.get("id")) in (album.get("discid_less") or ()),
         # (REL-2's sole_code: the distinct MusicBrainz releases your exact disc ID is attached to)
         "toc_carriers": len(album.get("exact_toc_releases") or ()),
-        # (REL-2: marked by mark_sole_codes, match_albums.sole_code_lookup)
-        "sole_code": f"{cand.get('source')}:{cand.get('id')}" in (album.get("sole_code") or ()),
         "folder_catno_agrees": bool(inside) or catnos_agree(album.get("catnos_from_folder"), cand.get("catnos")),
         "folder_catno_absent": bool(album.get("catnos_from_folder") and cand.get("catnos") and not inside
                                     and not catnos_agree(set(album.get("catnos_from_folder") or ())
@@ -8888,7 +8886,7 @@ def _sole_base(x) -> bool:
     """sole_code's own conditions on X: your barcode or catalogue number on it, not your disc ID,
     nothing of your copy against it, and your disc ID on two or more distinct MusicBrainz releases
     ("toc_carriers")."""
-    if not x or x.get("conflict") or x.get("code_against") or x.get("clues_against"):
+    if not x or not x.get("tracks_ok") or x.get("conflict") or x.get("code_against") or x.get("clues_against"):
         return False
     if "disc TOC" in (x.get("clues") or {}) or not (barcode_proves(x) or _own_catno_on(x)):
         return False
@@ -8905,23 +8903,42 @@ def _key(s) -> str:
     return f"{c.get('source')}:{c.get('id')}"
 
 
+def disc_media(cand, media, disc):
+    """The media of a MusicBrainz release (MEDIA: its audio media, each with its "position", as
+    match_albums.mb_audio_media gives them) that are DISC as the candidate numbers its discs - the
+    audio discs in order, a video disc none, a hybrid SACD's layers one disc ("layer_positions",
+    MED-22). [] when DISC is not one of them."""
+    lp = {int(k): int(v) for k, v in ((cand or {}).get("layer_positions") or {}).items()}
+    if lp:
+        return [m for m in media if lp.get(int(m.get("position") or 0)) == int(disc)]
+    ordered = sorted(media, key=lambda m: int(m.get("position") or 0))
+    return [ordered[int(disc) - 1]] if 0 < int(disc) <= len(ordered) else []
+
+
 def mark_sole_codes(mb_scored, dg_scored, media_of, at_most=3) -> set:
     """REL-2 (decision 47, after the reviews of 2026-12-08): marks "sole_code" on each scored entry X
-    of either database your barcode (or catalogue number) proves over your disc ID - _sole_base, and
-    (1) no other pressing of BOTH databases (X's own twins aside: the MusicBrainz release linking a
-    Discogs entry, the Discogs entries a MusicBrainz release links) carries that code or any code of
-    yours as strong, the disc ID set aside; (2) your disc ID unknown on X's pressing, never different:
-    every MusicBrainz release of it (X itself, or the scored ones linking the Discogs entry X) lists no
-    disc ID on the medium your files are (MEDIA_OF(mbid): its audio media, each {"position", "discs"};
-    None when the look-up failed - no proof; at most AT_MOST look-ups); a Discogs entry no scored
-    MusicBrainz release links is unknown (Discogs lists no disc IDs). Returns the keys marked."""
+    of the FINAL candidates of both databases that your barcode (or catalogue number) proves over
+    your disc ID (match_albums.sole_code_final calls it once, just before the decision; any later
+    scoring makes new entries, unmarked) - _sole_base, and
+    (1) X's twin on the other database is one only and one to one (a MusicBrainz release linking
+        just that Discogs entry, which no other scored MusicBrainz release links); any other release
+        linking it, or linked by it, is another pressing;
+    (2) no other pressing of either database carries your code, or any code of yours as strong, the
+        disc ID set aside;
+    (3) your disc ID unknown on that pressing, never different: every scored MusicBrainz release of
+        it or linking it lists no disc ID on the medium your files are (MEDIA_OF(mbid): its audio media
+        with their disc IDs, None when the look-up failed - no proof; at most AT_MOST look-ups), the
+        disc numbered as that release's own candidate numbers it (disc_media); a Discogs box's disc
+        taken for a MusicBrainz release without its own view of the box proves nothing. A Discogs
+        entry no scored MusicBrainz release links is unknown (Discogs lists no disc IDs).
+    Returns the keys marked."""
     mb, dg = list(mb_scored or ()), list(dg_scored or ())
     everyone = mb + dg
     for x in everyone:
         x.pop("sole_code", None)
     answers = {}
 
-    def unknown_on(rel, box):
+    def unknown_on(rel, disc):
         rid = str((rel.get("cand") or {}).get("id"))
         if rid not in answers:
             if len(answers) >= at_most:
@@ -8930,28 +8947,37 @@ def mark_sole_codes(mb_scored, dg_scored, media_of, at_most=3) -> set:
         media = answers[rid]
         if not media:
             return False
-        if box:
-            media = [m for m in media if int(m.get("position") or 0) == int(box)]
+        if disc:
+            media = disc_media(rel.get("cand"), media, disc)
         return bool(media) and all("discs" in m for m in media) and not any(m["discs"] for m in media)
+
+    def linkers(d):
+        return [y for y in mb if str((d.get("cand") or {}).get("id")) in linked_discogs(y.get("cand") or {})]
+
+    def linked(m):
+        links = linked_discogs(m.get("cand") or {})
+        return [y for y in dg if str((y.get("cand") or {}).get("id")) in links]
     marked = set()
     for x in everyone:
         if not _sole_base(x):
             continue
         c = x.get("cand") or {}
         if c.get("source") == "discogs":
-            twins = [y for y in mb if str(c.get("id")) in linked_discogs(y.get("cand") or {})]
-            releases = twins
+            releases = linkers(x)                       # (every MusicBrainz release linking it)
+            twin = releases[0] if len(releases) == 1 and len(linked(releases[0])) == 1 else None
         else:
-            links = linked_discogs(c)
-            twins = [y for y in dg if str((y.get("cand") or {}).get("id")) in links]
             releases = [x]
-        own = {_key(x)} | {_key(t) for t in twins}
+            out = linked(x)
+            twin = out[0] if len(out) == 1 and len(linkers(out[0])) == 1 else None
+        own = {_key(x)} | ({_key(twin)} if twin else set())
         rank = copy_proves(x)
         if any(_bare_rank(y) >= rank for y in everyone
                if y is not x and _key(y) not in own and y.get("tracks_ok")):
             continue
-        box = c.get("box_disc")
-        if not all(unknown_on(r, (r.get("cand") or {}).get("box_disc") or box) for r in releases):
+        if c.get("source") == "discogs" and c.get("box_disc") and any(
+                not (r.get("cand") or {}).get("box_disc") for r in releases):
+            continue                                    # (the box's disc as Discogs numbers it only)
+        if not all(unknown_on(r, (r.get("cand") or {}).get("box_disc")) for r in releases):
             continue
         x["sole_code"] = True
         marked.add(_key(x))

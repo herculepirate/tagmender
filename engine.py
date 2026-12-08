@@ -1740,6 +1740,44 @@ def _placed_by_name(conn, h, dirs, lengths, owner, least=1):
                 named=sorted(placed))
 
 
+def _tags_say_other_product(parts, info, conn, gid) -> bool:
+    """SET-2 C (2026-12-08, decision 43; c0503: six discs whose disc IDs are on "DOUBLE HEADS" alone,
+    every file tagged "1980–1981", 10 discs): a disc ID proves the CDs, not the product holding them -
+    the members' own tags agreeing on more discs than the release has, or on one album title unlike
+    its title (under 0.6, not within it), make the carrier of your disc IDs no proof of the pressing."""
+    totals, albums = set(), set()
+    for q in parts:
+        for f in list(q.files)[:1]:
+            try:
+                m = ex.read_meta(f)
+            except Exception:                            # noqa: BLE001 - unreadable: no evidence
+                continue
+            for k in ("totaldiscs", "disctotal"):
+                v = str((m.get(k) or [""])[0]).strip()
+                if v.isdigit():
+                    totals.add(int(v))
+            v = str((m.get("album") or [""])[0]).strip()
+            if v:
+                albums.add(v)
+    n = int(info.get("audio") or 0)
+    if not n:
+        import release_index
+        try:
+            got = release_index.release_info(conn, release_index.release_id_for_gid(conn, gid)) or {}
+            n = sum(1 for m in got.get("media") or () if m.get("is_audio"))
+        except Exception:                                # noqa: BLE001
+            n = 0
+    if len(totals) == 1 and n and next(iter(totals)) > n:
+        return True
+    title = str(info.get("title") or "")
+    if len(albums) == 1 and title:
+        one = next(iter(albums))
+        if mc.title_sim(one, title) < 0.6 and _title_fold(title) not in _title_fold(one) and \
+                _title_fold(one) not in _title_fold(title):
+            return True
+    return False
+
+
 def _part_tags_other_album(conn, h, discs) -> bool:
     """SET-2 (A1, 2026-12-08, c0639: five discs of AC/DC's "Bonfire", every file tagged so, taken as
     discs 8 and 21-24 of a 27-disc "The Complete Collection"): some discs of a box, by their lengths,
@@ -4928,6 +4966,10 @@ class Engine:
             discs = [(d, sorted((f for f in mine.values() if Path(f).parent == d), key=_track_order)) for d in order]
             guess, proven, carriers = _holders_ranked(conn, discs, [(x, {i: (holders.get(x) or {}).get(d, -1)
                                                                           for i, d in enumerate(order)}) for x in gids])
+            if proven and _tags_say_other_product(parts, info, conn, guess):
+                proven = False                           # (C: your disc IDs prove the CDs, not that product)
+                self.log.info("%s: your disc IDs are on '%s' (%s), but your files' tags say a bigger set or "
+                              "another album: not proven (SET-2 C)", folder, info.get("title"), guess)
         # (not proven: a holder your files name is never overridden by a guess - review P5)
         pick = guess if proven else next((x for x in gids if x in named), None)
         if pick is None and guess != info["gid"]:

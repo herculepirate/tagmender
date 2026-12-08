@@ -760,3 +760,9 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    refused unless the music discs left out (six tracks or more) are no more than the missing discs,
    each of a different missing disc's track count, one either way - the drifted disc of decision 39
    still joins; with more than a few discs missing (a partial box), any such disc refuses it.
+43. **A disc ID proves the CDs, not the product the files say (SET-2 C; mine, 2026-12-08, open to the
+   owner):** c0503's six discs carry disc IDs found on "DOUBLE HEADS" alone and were written as that
+   pressing, proven, while every file says "1980–1981", 10 discs. The disc-ID carrier among a set's
+   holders is now a guess (written without a tick, the carriers in the notes) when the members' own
+   tags agree on more discs than the release has or on one album title unlike its title (the spirit of
+   decision 36). It stays a claim; only its tier changes.

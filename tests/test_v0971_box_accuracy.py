@@ -361,6 +361,41 @@ class SET2PickAmongPressings(SET2Base):
         self.assertEqual(pl.pressing_tier_of(p), "proven")
         self.assertTrue(any("disc ID" in n for n in p.notes), p.notes)
 
+    def _tag(self, tops, **tags):
+        import mutagen.flac
+        for t in tops:
+            for f in t.glob("*.flac"):
+                m = mutagen.flac.FLAC(f)
+                for k, v in tags.items():
+                    m[k] = v
+                m.save()
+
+    def test_SET2_C_disc_ids_with_files_tagged_as_a_bigger_set_prove_no_pressing(self):
+        # (decision 43, c0503: the disc IDs prove the CDs, not a product of fewer discs than your files say)
+        import plan as pl
+        tops = [self.cd_disc(self.lib / "Stuff" / f"GatheredDisc{k + 1}", k) for k in (0, 1)]
+        g1, g2 = self.two_pressings({k: self.disc_id(t) for k, t in enumerate(tops)}, media=BOX8[:4])
+        self._tag(tops, totaldiscs="10")
+        engine._INDEX_CONN.__dict__.clear()
+        eng = self.engine(t10.DiscHttp(mb=[box_release(g, media=BOX8[:4]) for g in (g1, g2)]))
+        props = [p for p in eng.proposals(self.lib) if p.files and p.status == "identified"]
+        self.assertTrue(props)
+        self.assertFalse([p for p in props if pl.pressing_tier_of(p) == "proven"],
+                         [(p.release_id, pl.pressing_tier_of(p), p.notes) for p in props])
+
+    def test_SET2_C_tags_say_other_product(self):
+        from types import SimpleNamespace
+        top = self.cd_disc(self.lib / "Stuff" / "D1", 0)
+        parts = [SimpleNamespace(files=sorted(top.glob("*.flac")))]
+        info = {"audio": 4, "title": "Gathered"}
+        self.assertFalse(engine._tags_say_other_product(parts, info, None, "g"))
+        self._tag([top], totaldiscs="4", album="Gathered (Remastered)")
+        self.assertFalse(engine._tags_say_other_product(parts, info, None, "g"))
+        self._tag([top], totaldiscs="10")
+        self.assertTrue(engine._tags_say_other_product(parts, info, None, "g"))
+        self._tag([top], totaldiscs="4", album="1980–1981")
+        self.assertTrue(engine._tags_say_other_product(parts, info, None, "g"))
+
 
 if __name__ == "__main__":
     unittest.main()

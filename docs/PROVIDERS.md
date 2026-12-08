@@ -205,6 +205,21 @@ dump: rebuild it from each new dump. Switch it off with `"musicbrainz_local": fa
 `network` in `~/.config/tagmender/settings.json`, or `TAGMENDER_NO_MB_LOCAL=1`. Compare it with
 recorded MusicBrainz answers with `python3 tools/mb_local_oracle.py`.
 
+## Discogs from local data (DGL-LOC)
+
+With `discogs_data.sqlite` built from Discogs' monthly data dump
+(`python3 tools/build_discogs_data.py --dump …/discogs_YYYYMMDD_releases.xml.gz`; it goes beside
+`release_index.sqlite` in `~/.local/share/tagmender/`; the file's SHA-256 is checked against the
+dump's `CHECKSUM.txt` first), TagMender answers Discogs' release lookups, a master's versions
+(when they fit on one page) and searches by barcode or catalogue number alone (when the dump has
+at most a page of releases carrying it) itself, before asking the network, under the same rules
+as MusicBrainz's local data above. Free-text searches (artist, title, label), masters, artists
+and anything the dump does not hold are still asked of Discogs. The dump has no pictures, prices,
+community counts or the dates a release was added or changed: a local answer leaves them out.
+Switch it off with `"discogs_local": false` under `network` in
+`~/.config/tagmender/settings.json`, or `TAGMENDER_NO_DISCOGS_LOCAL=1`. Compare it with recorded
+Discogs answers with `python3 tools/discogs_local_oracle.py`.
+
 ## How failures are told apart
 
 | What happened | Recorded as | Effect |

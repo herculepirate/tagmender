@@ -825,3 +825,17 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    is below organize_min_confidence is tagged where it is, the move offered, not filed unasked. More of
    them are to be filed by better evidence (codes from folder names and scans, Discogs-only releases in
    the content index), not by lowering the rule. Decisions 37-43 stay mine, open to the owner.
+
+45. **A barcode in your files' album title is your copy's barcode (BAR-19) (mine, 2026-12-08, open to the
+   owner):** the owner's real test, case 20 (Radiohead - I Might Be Wrong, disc 6 of the 2007 7CD box, its
+   release IDs removed): every file's album tag reads "I Might Be Wrong. Live Recordings [7CD LTD Edn 2007
+   Box Set #5099951722920]", the box's barcode (Discogs 1216703, MusicBrainz 5fdd4427); TagMender read
+   barcodes from barcode tags and the folder name only (BAR-14), so it never searched it and wrote a
+   standalone CD by a disc ID on five pressings (catalogue tier). Now a 12- or 13-digit number standing
+   alone in every file's album title, its check digit valid, is read as BAR-14's folder-name barcode (the
+   owner's own words, never another tagger's), searched, and proves the release carrying it alone when that
+   release's disc fits the files (BOX-3: track count, titles in order, listed lengths). DSC-12a ("a disc ID
+   proves the disc, not the box") counts such a barcode - and BAR-14's folder-name one - as the files'
+   code of the box. On several pressings it stays REL-2's catalogue tier; one failing its check digit is
+   no barcode. Note: the files' own Discogs ID 2412294 (the real test's ground truth) is the box on a
+   memory stick (WAV), not the CD box the barcode names; with the IDs kept, the barcode now names 1216703.

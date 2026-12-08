@@ -2914,6 +2914,9 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
     # barcode, as the ripper names it (Tool - Lateralus [Vinyl Rip 24bit 96khz Zomba 614223116013]),
     # not only a catalogue number: the copy's own code, as the folder's catalogue numbers are
     folder_barcodes = mc.folder_barcodes(album_folder)
+    # BAR-19: one standing alone in every file's album title is your own words as the folder
+    # name's ("I Might Be Wrong. Live Recordings [7CD LTD Edn 2007 Box Set #5099951722920]")
+    folder_barcodes |= set.intersection(*[mc.folder_barcodes(i.get("album")) for _p, i in infos] or [set()])
     tag_codes, tag_search = _tag_catno_forms(infos)          # CAT-10
     sacd_disc = sacd_disc_catnos(album_dir, album_folder)
     headers = [log["header"] for log in ripped if log.get("header")]

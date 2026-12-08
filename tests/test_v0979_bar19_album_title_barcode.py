@@ -1,0 +1,154 @@
+"""BAR-19 (2026-12-08, open to the owner; ARCHITECTURE_V2 1b item 4a, REL-2), from the owner's real
+test (Radiohead - I Might Be Wrong, disc 6 of the 2007 7CD box, its files' album tag "I Might Be Wrong.
+Live Recordings [7CD LTD Edn 2007 Box Set #5099951722920]", the box's barcode; its disc ID on five
+standalone pressings): a 12- or 13-digit number standing alone in your files' album title, its check
+digit valid, is your copy's barcode as the folder name's is (BAR-14). On one release, and the disc of
+that release fitting your files (BOX-3: track count, titles in order, any listed length), it proves
+that release over a disc ID shared by several pressings.
+
+Synthetic folders (ffmpeg) and a stand-in for MusicBrainz and Discogs; nothing outside reached."""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+import test_engine as te  # noqa: E402  (isolates XDG dirs first)
+import match_albums as ma  # noqa: E402
+import match_core as mc  # noqa: E402
+import plan as planmod  # noqa: E402
+from test_v0821_engine_rules import SetHttp  # noqa: E402
+from test_v0877_dsc12a_disc_not_box import LENS, flac, log_text, mb_toc, release  # noqa: E402
+
+BOX_EAN = "5099951722920"          # (valid check digit)
+BAD_EAN = "5099951722921"          # (the same digits, the check digit wrong)
+assert mc.valid_barcode(BOX_EAN) and not mc.valid_barcode(BAD_EAN)
+
+
+def dg_box(rid=9001, barcode=BOX_EAN, disc2=None):
+    """A two-disc box listing no lengths; disc 2 is "Alpha" (the files) unless DISC2 names others."""
+    rows = [{"type_": "heading", "position": "", "title": "Omega"}]
+    rows += [{"type_": "track", "position": f"1-{i + 1}", "title": f"Omega {i}", "duration": ""} for i in range(4)]
+    rows += [{"type_": "heading", "position": "", "title": "Alpha"}]
+    rows += [{"type_": "track", "position": f"2-{i + 1}", "title": t, "duration": ""}
+             for i, t in enumerate(disc2 or [f"Alpha {i}" for i in range(3)])]
+    return {"id": rid, "title": "Heart Box", "year": 2007, "released": "2007-12-10",
+            "uri": f"https://www.discogs.com/release/{rid}", "artists": [{"name": "Band J", "id": 77}],
+            "labels": [{"name": "Label DG", "catno": f"BOX-{rid}"}], "country": "UK",
+            "identifiers": [{"type": "Barcode", "value": barcode, "description": "Box, scanned"}],
+            "genres": ["Rock"], "styles": ["Rock"], "formats": [{"name": "CD", "qty": "2", "descriptions": ["Box Set"]}],
+            "tracklist": rows}
+
+
+class Http(SetHttp):
+    """Disc 1's disc ID ("Alpha") on two standalone pressings, mb-a1 and mb-a2; a barcode search
+    answers the releases listing that barcode (MusicBrainz: none; Discogs: its identifiers)."""
+
+    def get_json(self, url, host):
+        if host == "mb" and "/ws/2/discid/" in url:
+            did = url.split("/ws/2/discid/")[1].split("?")[0]
+            if did != ma.mb_discid(mb_toc(1)):
+                return None
+            return {"id": did, "releases": [{"id": rid, "title": "Alpha", "media": [
+                {"position": 1, "format": "CD", "discs": [{"id": did}]}]} for rid in ("mb-a1", "mb-a2")]}
+        if host == "mb" and "/ws/2/release/?" in url and "barcode" in te.up.unquote(url):
+            q = te.up.unquote(url.split("query=")[1].split("&")[0])
+            return {"releases": [{"id": r["id"], "track-count": sum(len(m["tracks"]) for m in r["media"])}
+                                 for r in self.mb.values() if r.get("barcode") and r["barcode"] in q]}
+        if host == "discogs" and "/database/search" in url and "barcode=" in url:
+            self.calls.append((host, url))
+            code = te.up.unquote(url.split("barcode=")[1].split("&")[0])
+            return {"results": [{"id": r["id"], "title": f"{r['artists'][0]['name']} - {r['title']}", "year": "2007"}
+                                for r in self.dg.values()
+                                if any(mc.barcode_key(i["value"]) == mc.barcode_key(code)
+                                       for i in r.get("identifiers") or ())]}
+        return super().get_json(url, host)
+
+
+def carriers():
+    rels = []
+    for rid, country, catno in (("mb-a1", "US", "CAT-US"), ("mb-a2", "GB", "CAT-GB")):
+        r = release(rid, "Alpha", [1], barcode="")
+        r["country"], r["date"] = country, "2005"
+        r["label-info"] = [{"catalog-number": catno, "label": {"name": "L"}}]
+        r["media"][0]["discs"] = [{"id": ma.mb_discid(mb_toc(1))}]
+        rels.append(r)
+    return rels
+
+
+class BAR19_Base(te.Base):
+    def folder(self, album, name="Alpha"):
+        d = self.lib / "Band J" / name
+        for i, secs in enumerate(LENS[1]):
+            flac(d, f"{i + 1:02d}.flac", secs + 1 / 75, freq=340 + 10 * i, title=f"Alpha {i}", album=album,
+                 albumartist="Band J", artist="Band J", track=str(i + 1), disc="2", date="2001")
+        (d / "Alpha.log").write_text(log_text(1))
+        return d
+
+    def plan(self, d, dg):
+        http = Http(mb=carriers(), dg=dg)
+        return self.engine(http).plan(d)["albums"][0], http
+
+
+class BAR19_AlbumTitleBarcode(BAR19_Base):
+    def test_BAR19_a_valid_barcode_in_the_album_title_is_the_copys_barcode(self):
+        d = self.folder(f"Alpha [2CD LTD Edn 2007 Box Set #{BOX_EAN}]")
+        a = ma.read_album(d, "Band J", d.name)
+        self.assertEqual(set(a["barcodes"]), {BOX_EAN})
+        self.assertIn(BOX_EAN, a["folder_barcodes"], "your own words, as the folder name's (BAR-14)")
+
+    def test_BAR19_a_digit_run_failing_its_check_digit_is_no_barcode(self):
+        for title in (f"Alpha [Box Set #{BAD_EAN}]", "Alpha [20071210]", "Alpha [CD-5099951722920]",
+                      "Alpha [50999517229201]"):
+            d = self.folder(title)
+            a = ma.read_album(d, "Band J", d.name)
+            self.assertEqual(set(a["barcodes"]), set(), title)
+
+    def test_BAR19_the_box_your_album_title_names_by_barcode_is_written_proven(self):
+        d = self.folder(f"Alpha [2CD LTD Edn 2007 Box Set #{BOX_EAN}]")
+        a, _http = self.plan(d, [dg_box()])
+        self.assertEqual((a["identification"]["provider"], str(a["identification"]["release_id"])),
+                         ("discogs", "9001"), a.get("notes"))
+        ch = a["files"][0]["changes"]
+        self.assertNotIn("catalogue", ch.get("tagmender_pressing") or [], ch)
+        self.assertEqual((ch.get("tagmender"), ch.get("barcode"), ch.get("totaldiscs")),
+                         (["Resolved"], [BOX_EAN], ["2"]), ch)
+        self.assertNotIn("discnumber", ch, "disc 2 of the box, as the files are")
+        # a second run on the plan's own tags changes nothing
+        import executor
+        executor.Executor(self.engine(Http(mb=carriers(), dg=[dg_box()])).plan(d)).run()
+        again = self.engine(Http(mb=carriers(), dg=[dg_box()])).plan(d)["albums"][0]
+        self.assertEqual(str(again["identification"]["release_id"]), "9001", again.get("notes"))
+        self.assertEqual([fe["changes"] for fe in again["files"]], [{}] * len(again["files"]))
+        self.assertFalse(planmod.held(again))
+
+    def test_BAR19_the_folder_names_barcode_likewise_keeps_the_box_disc(self):
+        # (BAR-14's folder-name barcode is your files' code for DSC-12a as well)
+        d = self.folder("Alpha", name=f"Alpha [{BOX_EAN}]")
+        a, _http = self.plan(d, [dg_box()])
+        self.assertEqual(str(a["identification"]["release_id"]), "9001", a.get("notes"))
+        self.assertNotIn("catalogue", a["files"][0]["changes"].get("tagmender_pressing") or [])
+
+    def test_BAR19_a_barcode_of_a_release_whose_discs_do_not_fit_is_not_taken(self):
+        d = self.folder(f"Alpha [Box Set #{BOX_EAN}]")
+        other = dg_box(disc2=["Paranoid Android", "Lucky", "Airbag"])
+        a, _http = self.plan(d, [other])
+        self.assertIn(str(a["identification"]["release_id"]), ("mb-a1", "mb-a2"), a.get("notes"))
+        self.assertEqual(a["files"][0]["changes"].get("tagmender_pressing"), ["catalogue"])
+
+    def test_BAR19_a_barcode_on_several_pressings_proves_none(self):
+        d = self.folder(f"Alpha [Box Set #{BOX_EAN}]")
+        a, _http = self.plan(d, [dg_box(9001), dg_box(9002)])
+        self.assertEqual(a["files"][0]["changes"].get("tagmender_pressing"), ["catalogue"], a.get("notes"))
+
+    def test_BAR19_a_bad_check_digit_is_not_searched_and_the_carriers_stay(self):
+        d = self.folder(f"Alpha [Box Set #{BAD_EAN}]")
+        a, http = self.plan(d, [dg_box(barcode=BAD_EAN)])
+        self.assertFalse([u for h, u in http.calls if "barcode" in te.up.unquote(u)], "no barcode search")
+        self.assertIn(str(a["identification"]["release_id"]), ("mb-a1", "mb-a2"), a.get("notes"))
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()

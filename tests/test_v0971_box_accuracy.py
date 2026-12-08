@@ -180,14 +180,17 @@ class SET2PickAmongPressings(SET2Base):
                             str(folder / f"Track {i + 1:02d}.flac"), "-y"], check=True)
         return folder
 
-    def two_pressings(self, discids=None, first_pseudo=False, media=BOX8):
+    def two_pressings(self, discids=None, first_pseudo=False, media=BOX8, both=False):
         """The index of two releases of MEDIA, one release group; the second's media carrying DISCIDS
-        {medium index: disc ID}; the first a Pseudo-Release when FIRST_PSEUDO. Their gids."""
+        {medium index: disc ID} (BOTH: the first's too); the first a Pseudo-Release when FIRST_PSEUDO.
+        Their gids."""
         import release_index as ri
         from test_release_index import FakeDump, _quiet
         d = FakeDump(seed=11)
         d.add("release_status", id=4, name="Pseudo-Release")
-        _r1, g1 = d.add_release("Gathered", [{"lengths": [s * 1000 for s in m]} for m in media])
+        _r1, g1 = d.add_release("Gathered", [dict(lengths=[s * 1000 for s in m],
+                                                  discid=(discids or {}).get(n) if both else None)
+                                             for n, m in enumerate(media)])
         _r2, g2 = d.add_release("Gathered", [dict(lengths=[s * 1000 for s in m], discid=(discids or {}).get(n))
                                              for n, m in enumerate(media)])
         rows = d.rows["release"]
@@ -234,6 +237,15 @@ class SET2PickAmongPressings(SET2Base):
         self.assertEqual(pl.pressing_tier_of(p), "proven")
         self.assertFalse(any("nothing of your copy names one" in n for n in p.notes), p.notes)
         self.assertTrue(any("disc ID" in n for n in p.notes), p.notes)
+
+    def test_SET2_a_disc_id_on_several_pressings_proves_none_of_them(self):
+        # (c0463: one TOC on several pressings - the closest of them written, a guess, and kept from the
+        # files' own release ID on the next run)
+        top = self.cd_disc(self.lib / "Stuff" / "rip", 2)
+        g1, g2 = self.two_pressings({2: self.disc_id(top)}, both=True)
+        p = self.plan_twice((g1, g2), g1)
+        self.assertTrue(p.guessed_pick, p.notes)
+        self.assertFalse(any("disc IDs are on" in n for n in p.notes), p.notes)
 
     def test_SET2_an_official_release_over_a_pseudo_release_still_a_guess(self):
         self.untagged_disc(self.lib / "Stuff" / "rip", 2)    # (8 kHz: no TOC, no disc ID)

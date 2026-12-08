@@ -1701,25 +1701,30 @@ def _disc_id_media(conn, discs) -> list:
 
 def _holders_ranked(conn, discs, holders) -> tuple:
     """REL-2 (1b item 4a; review S3, c0370): the pick among HOLDERS [(gid, {disc index: position})],
-    the releases holding every disc of DISCS alike, the closest first: (gid, proven) - the first whose
-    media carry the copy's disc ID of every disc there (proven: the pressing, no guess), else the
-    closest - but for a Pseudo-Release (a translation's entry of the same discs): the first Official
-    release then, else the first that is no Pseudo-Release; proven False then."""
+    the releases holding every disc of DISCS alike, the closest first: (gid, proven, carriers) - the one
+    whose media carry the copy's disc ID of every disc there, when it is the only one (proven: the
+    pressing, no guess); else among the carriers (several pressings of one TOC: c0463) or, none, all
+    of them, the closest - but for a Pseudo-Release (a translation's entry of the same discs): the
+    first Official release then, else the first that is no Pseudo-Release; proven False then.
+    CARRIERS: the gids carrying the disc IDs (a release the files name is taken among them only)."""
     if len(holders) < 2:
-        return (holders[0][0] if holders else None), False
+        return (holders[0][0] if holders else None), False, set()
     media = _disc_id_media(conn, discs)
-    for gid, mapping in holders:
-        if mapping and all((str(gid), int(mapping.get(i, mapping.get(str(i), -1)))) in media[i]
-                           for i in range(len(discs))):
-            return gid, True
+    carriers = [(gid, mapping) for gid, mapping in holders
+                if mapping and all((str(gid), int(mapping.get(i, mapping.get(str(i), -1)))) in media[i]
+                                   for i in range(len(discs)))]
+    if len(carriers) == 1:
+        return carriers[0][0], True, {carriers[0][0]}
+    holders = carriers or holders
     status = {}
     for gid, _m in holders:
         row = conn.execute("SELECT status FROM release WHERE gid = ?", (gid,)).fetchone()
         status[gid] = str((row or [""])[0] or "")
     if status[holders[0][0]] == "Pseudo-Release":
         return next((g for g, _m in holders if status[g] == "Official"),
-                    next((g for g, _m in holders if status[g] != "Pseudo-Release"), holders[0][0])), False
-    return holders[0][0], False
+                    next((g for g, _m in holders if status[g] != "Pseudo-Release"), holders[0][0])), False, \
+            {g for g, _m in carriers}
+    return holders[0][0], False, {g for g, _m in carriers}
 
 
 def _few_missing(n, missing) -> bool:
@@ -3969,10 +3974,12 @@ class Engine:
         alts = alike[:5]
         # (REL-2 1b item 4a, review S3: among those alike, the one whose media carry the copy's disc
         # IDs is its pressing, proven; else an Official release over a Pseudo-Release; else the closest)
-        guess, proven = _holders_ranked(conn, discs, [(x["gid"], x["mapping"]) for x in [h] + alike_h]) \
-            if alike_h else (h["gid"], False)
-        # (else the pressing the files name, wherever it ranks among those alike)
-        gid = guess if proven else next((x for x in [h["gid"]] + alike if x in named), guess)
+        guess, proven, carriers = _holders_ranked(conn, discs, [(x["gid"], x["mapping"]) for x in [h] + alike_h]) \
+            if alike_h else (h["gid"], False, set())
+        # (else the pressing the files name, wherever it ranks among those alike - among those carrying
+        # the copy's disc IDs, when several do)
+        gid = guess if proven else next((x for x in [h["gid"]] + alike if x in named and (not carriers or x in carriers)),
+                                        guess)
         if prop.status == "identified" and prop.tier == "album_only" and gid not in named and not own and not proven:
             return None                                  # (album known; the files name no pressing of these)
         if own and gid not in named and not self._names_agree(g, h):
@@ -4039,12 +4046,12 @@ class Engine:
         # them by its own reading of those names, which may put "10-01" on another disc: its track tags
         # only when every file lands on the disc and place its name and the index give it)
         by_names = len(discs) > 1 and mapping is None and bool(_name_discs(g.files))
-        # (SET-2, review S1: every hit - each file written on the disc and at the place the index
-        # proved, its discs matched track for track; a disc aligned, a file too many or a track
-        # missing, is not checked place by place - else the tags the files' own disc numbers or
-        # folders gave, another disc's titles: nothing written)
+        # (SET-2, review S1: some discs of a box - each file written on the disc and at the place the
+        # index proved, its discs matched track for track - else the tags the files' own disc numbers
+        # or folders gave, another disc's titles: nothing written. Not every hit: a hybrid SACD's two
+        # layers are two media in the index, written as one disc - mb_tags.one_layer, c0864)
         lined = {int(i) for i in (hg.get("aligned") or {})}
-        if got.status == "identified" and not _numbered_as_discs(
+        if (part or by_names) and got.status == "identified" and not _numbered_as_discs(
                 got, [(d, [] if i in lined else fs) for i, (d, fs) in enumerate(discs)], hg.get("mapping") or {}):
             got = planmod.Proposal(source_dir=str(g.folder), files=list(got.files), status="unresolved",
                                    reason="its discs as the file names number them are not the release's numbering"
@@ -4708,15 +4715,15 @@ class Engine:
         # (REL-2 1b item 4a, review S3: the holder whose media carry the copy's disc IDs is its
         # pressing, proven; else an Official release over a Pseudo-Release; else the closest - as IDX-1)
         holders = info.get("holders") or {}
-        guess, proven = info["gid"], False
+        guess, proven, carriers = info["gid"], False, set()
         conn = _index_conn() if len(gids) > 1 and holders else None
         if conn is not None:
             order = sorted(mapping, key=lambda d: mapping[d])
             mine = {str(f): f for q in parts for f in q.files}
             discs = [(d, sorted((f for f in mine.values() if Path(f).parent == d), key=_track_order)) for d in order]
-            guess, proven = _holders_ranked(conn, discs, [(x, {i: (holders.get(x) or {}).get(d, -1)
-                                                                for i, d in enumerate(order)}) for x in gids])
-        pick = guess if proven else next((x for x in gids if x in named), None)
+            guess, proven, carriers = _holders_ranked(conn, discs, [(x, {i: (holders.get(x) or {}).get(d, -1)
+                                                                          for i, d in enumerate(order)}) for x in gids])
+        pick = guess if proven else next((x for x in gids if x in named and (not carriers or x in carriers)), None)
         if pick is None and guess != info["gid"]:
             pick = guess
         if pick:

@@ -1,7 +1,9 @@
 """DGL-LOC before it is installed (ARCHITECTURE_V2 §6 decision 33): a release answered locally has no
 pictures (the dump has none), so its cover is asked of Discogs - once, through the same Http (cache,
-pacing, busy rules); a master's versions are answered locally only when Discogs is busy or down (its
-order among equals is its own popularity).
+pacing, busy rules); a field only a live answer carries (date added or changed, estimated weight, sale
+flags, marketplace and community figures) is never removed or changed by a local answer, and simply not
+written by one; a master's versions are answered locally only when Discogs is busy or down (its order
+among equals is its own popularity).
 
     ./run_tests.sh tests/test_v0975_dgloc_install.py
 """
@@ -24,6 +26,7 @@ import match_albums as ma  # noqa: E402
 import web_tag  # noqa: E402
 from test_v0974_dgloc_data import API  # noqa: E402
 from test_v0974_dgloc_hook import LIVE, DglocHookCase  # noqa: E402
+from test_engine import Base, FakeHttp, dg_release, executor, tagio  # noqa: E402
 
 VERSIONS = API + "masters/500/versions?per_page=100"
 URL = API + "releases/101"
@@ -132,6 +135,74 @@ class DglocVersionsOnlyWhenBusyTest(DglocHookCase):
         http = self.http()
         self.assertEqual(http.get_json(API + "releases/101", "discogs")["id"], 101)
         self.assertEqual(http.asked, [])
+
+
+# What a live answer adds to a release (discogs_local.LIVE_ONLY, the pictures aside) and the tags
+# the Discogs plugin writes from it
+LIVE_FIELDS = {"date_added": "2010-01-02T03:04:05-08:00", "date_changed": "2020-01-02T03:04:05-08:00",
+               "estimated_weight": 85, "blocked_from_sale": False, "is_offensive": False,
+               "num_for_sale": 11, "lowest_price": 51.75, "thumb": "https://i.discogs.com/t.jpg",
+               "images": [{"type": "primary", "uri": COVER}], "videos": [{"uri": "https://youtu.be/x"}],
+               "community": {"have": 297, "want": 189, "rating": {"average": 4.52, "count": 27}}}
+LIVE_TAGS = {"discogs_date_added", "discogs_date_changed", "discogs_estimated_weight", "discogs_blocked_from_sale",
+             "discogs_is_offensive", "discogs_num_for_sale", "discogs_lowest_price", "discogs_community_have",
+             "discogs_community_want", "discogs_community_rating", "discogs_community_rating_count"}
+
+
+def live_release(rid, artist, title):
+    return dict(dg_release(rid, artist, title), **LIVE_FIELDS)
+
+
+def local_release(rid, artist, title):
+    """The same release as the local data answers it: none of LIVE_ONLY, marked as local."""
+    return dl.marked({k: v for k, v in live_release(rid, artist, title).items() if k not in dl.LIVE_ONLY},
+                     "2026-12-01")
+
+
+class DglocLiveOnlyFieldsTest(Base):
+    """A proven Discogs pressing tagged from a live answer, then planned from a local one: the
+    fields only a live answer carries are never removed or changed; tagged first from a local
+    answer, they are absent and nothing else differs (marketplace numbers on: every one of them)."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"     # (no copy evidence in these files)
+        self.picard_ini(merge_mode="override", marketplace=True)
+
+    def tearDown(self):
+        os.environ.pop("TAGMENDER_TESTS_UNPROVEN_EXACT", None)
+        super().tearDown()
+
+    def plan(self, d, release):
+        eng = self.engine(FakeHttp(dg=[release]))
+        p = eng.plan(d)
+        self.assertEqual(p["albums"][0]["identification"]["tier"], "exact")
+        return p
+
+    def test_dgloc_local_answer_after_a_live_one_changes_nothing(self):
+        self.assertEqual(set(dl.LIVE_ONLY), set(LIVE_FIELDS))
+        d = self.album("Band E", "Album E")
+        p = self.plan(d, live_release(950, "Band E", "Album E"))
+        self.assertLessEqual(LIVE_TAGS, set(p["albums"][0]["files"][0]["changes"]))
+        self.assertEqual(executor.Executor(p).run()["counts"], {"done": 1})
+        written = tagio.read(d / "01.flac")
+        self.assertLessEqual(LIVE_TAGS, set(written))
+        p = self.plan(d, local_release(950, "Band E", "Album E"))
+        for f in p["albums"][0]["files"]:
+            self.assertEqual(f["changes"], {}, f["src"])
+        again = tagio.read(d / "01.flac")
+        self.assertEqual({k: again[k] for k in LIVE_TAGS}, {k: written[k] for k in LIVE_TAGS})
+
+    def test_dgloc_first_tagged_from_a_local_answer_only_the_live_fields_absent(self):
+        live_dir = self.album("Band E", "Album E", folder="live")
+        local_dir = self.album("Band E", "Album E", folder="local")
+        live = self.plan(live_dir, live_release(950, "Band E", "Album E"))["albums"][0]["files"]
+        local = self.plan(local_dir, local_release(950, "Band E", "Album E"))["albums"][0]["files"]
+        self.assertEqual(len(live), len(local))
+        for a, b in zip(live, local):
+            self.assertFalse(LIVE_TAGS & set(b["changes"]))
+            self.assertFalse([k for k in b["changes"] if "tagmender_local" in k])
+            self.assertEqual({k: v for k, v in a["changes"].items() if k not in LIVE_TAGS}, b["changes"])
 
 
 if __name__ == "__main__":

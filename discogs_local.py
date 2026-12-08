@@ -517,7 +517,7 @@ def answer(url: str, fallback=False, mark=False) -> str | None:
         return None
     if mark and "tracklist" in data:
         info = dump_info()
-        data[LOCAL_KEY] = {"dump": info[1] if info else ""}
+        marked(data, info[1] if info else "")
     _TL.answers = thread_answers() + 1
     if fallback:
         _TL.fallbacks = thread_fallbacks() + 1
@@ -530,6 +530,13 @@ def busy_only(url: str) -> bool:
     Discogs is asked first."""
     got = _parse(url)
     return bool(got) and len(got[0]) == 3 and got[0][0] == "masters" and got[0][2] == "versions"
+
+
+def marked(release: dict, dump: str) -> dict:
+    """RELEASE (a releases/<id> answer) marked as answered from the dump of that date (LOCAL_KEY:
+    a dict, so the Discogs plugin's generic discogs_<key> capture never makes a tag of it)."""
+    release[LOCAL_KEY] = {"dump": dump}
+    return release
 
 
 def _parse(url: str):

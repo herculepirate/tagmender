@@ -609,3 +609,9 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    wrong joins 0, wrong moves 0; mix unchanged (93.0 %, 5, 0, 0, idempotent 99.5 %). Open: two box
    cases change on their second run (c0370 another pressing of the group; c0100 sibling discs of one
    box joined only on the second run) - and an independent review before it counts as done.
+30. **SET-2 not done (mine, 2026-12-07):** its independent review found it can write the wrong disc
+   and titles at tier exact when a lone disc sits in a sub-folder or a partial box carries the
+   owner's own disc tags (the index's disc place never reached the tagging step), that sibling disc
+   folders of one box joined only on a second run, and that among alike holders it ignored the
+   copy's disc IDs (a pseudo-release written while the official release carries them - against 1b
+   item 4a). Fixes in progress; decision 29 counts only after them.

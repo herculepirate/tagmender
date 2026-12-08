@@ -121,5 +121,27 @@ class DglocWorkerNoteTest(DglocHookCase):
         self.assertEqual(out["reading_notes"], ["Discogs answered locally (dump 2026-12-01)"])
 
 
+class DglocUriLiveOnlyTest(DglocHookCase):
+    """L4: a release's page address is Discogs' own (its slug of the names at the time): a local
+    answer has none, and what reads it falls back to https://www.discogs.com/release/<id>."""
+
+    def test_dgloc_local_release_has_no_uri(self):
+        self.assertIn("uri", dl.LIVE_ONLY)
+        got = json.loads(dl.answer(API + "releases/101"))
+        self.assertNotIn("uri", got)
+        self.assertFalse(set(dl.LIVE_ONLY) & set(got))
+        # (a search result's own relative address stays: Discogs' search lists it so)
+        self.assertEqual(json.loads(dl.answer(API + "database/search?type=release&per_page=5&barcode=012345678905"))
+                         ["results"][0]["uri"], "/release/101-Ann-Bo-Ce-Songs-One")
+
+    def test_dgloc_local_release_url_falls_back_to_the_id(self):
+        sys.path.insert(0, str(HERE.parent / "plugins_builtin" / "discogs"))
+        import discogs_mapping as dm
+        det = json.loads(dl.answer(API + "releases/101"))
+        self.assertEqual(ma.discogs_candidate(det, dm)["url"], "https://www.discogs.com/release/101")
+        self.assertNotIn("discogs_uri", dm.extract_remaining_release_fields(det))
+        self.assertIn("discogs_uri", dm.extract_remaining_release_fields(dict(det, uri="https://x.invalid/r")))
+
+
 if __name__ == "__main__":
     unittest.main()

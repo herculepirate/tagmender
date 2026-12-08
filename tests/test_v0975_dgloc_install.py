@@ -143,14 +143,15 @@ LIVE_FIELDS = {"date_added": "2010-01-02T03:04:05-08:00", "date_changed": "2020-
                "estimated_weight": 85, "blocked_from_sale": False, "is_offensive": False,
                "num_for_sale": 11, "lowest_price": 51.75, "thumb": "https://i.discogs.com/t.jpg",
                "images": [{"type": "primary", "uri": COVER}], "videos": [{"uri": "https://youtu.be/x"}],
-               "community": {"have": 297, "want": 189, "rating": {"average": 4.52, "count": 27}}}
+               "community": {"have": 297, "want": 189, "rating": {"average": 4.52, "count": 27}},
+               "uri": "https://www.discogs.com/release/<id>-Band-Album"}     # (its page address: L4)
 LIVE_TAGS = {"discogs_date_added", "discogs_date_changed", "discogs_estimated_weight", "discogs_blocked_from_sale",
              "discogs_is_offensive", "discogs_num_for_sale", "discogs_lowest_price", "discogs_community_have",
-             "discogs_community_want", "discogs_community_rating", "discogs_community_rating_count"}
+             "discogs_community_want", "discogs_community_rating", "discogs_community_rating_count", "discogs_uri"}
 
 
 def live_release(rid, artist, title):
-    return dict(dg_release(rid, artist, title), **LIVE_FIELDS)
+    return dict(dg_release(rid, artist, title), **dict(LIVE_FIELDS, uri=f"https://www.discogs.com/release/{rid}-Band-Album"))
 
 
 def local_release(rid, artist, title):

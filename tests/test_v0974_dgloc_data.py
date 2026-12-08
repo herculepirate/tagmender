@@ -82,7 +82,7 @@ class DglocCase(unittest.TestCase):
 RELEASE_101 = {
     "id": 101, "status": "Accepted", "year": 1999,
     "resource_url": API + "releases/101",
-    "uri": "https://www.discogs.com/release/101-Ann-Bo-Ce-Songs-One",           # (as credited: the ANV)
+    # (no "uri": live only - DGL-LOC review L4; discogs_local.page_uri below)
     "artists": [
         {"name": "Ann & Bo", "anv": "", "join": "=", "role": "", "tracks": "", "id": 11,
          "resource_url": API + "artists/11"},
@@ -133,6 +133,9 @@ RELEASE_101 = {
 class DglocReleaseTest(DglocCase):
     def test_dgloc_release_every_field_as_discogs(self):
         self.assertEqual(self.get(API + "releases/101"), RELEASE_101)
+        # (its page address as the dump's names make it - as credited: the ANV)
+        self.assertEqual(dl.page_uri(dl._record(dl._conn(), 101)),
+                         "https://www.discogs.com/release/101-Ann-Bo-Ce-Songs-One")
 
     def test_dgloc_release_without_master_or_date(self):
         got = self.get(API + "releases/103")

@@ -61,9 +61,12 @@ LOCAL_KEY = "_tagmender_local"
 #: figures, the dates the release was added and changed, its estimated weight, the sale flags,
 #: videos (tools/discogs_local_oracle.py IGNORED; the Discogs plugin writes discogs_date_added,
 #: discogs_date_changed, discogs_estimated_weight, discogs_blocked_from_sale, discogs_is_offensive,
-#: discogs_num_for_sale, discogs_lowest_price and discogs_community_* from them).
+#: discogs_num_for_sale, discogs_lowest_price and discogs_community_* from them) - and its page
+#: address ("uri": Discogs' slug of the names as they are now, so a local answer would change
+#: discogs_uri whenever a name was edited since the dump; what reads it falls back to
+#: https://www.discogs.com/release/<id>).
 LIVE_ONLY = ("images", "thumb", "community", "date_added", "date_changed", "num_for_sale", "lowest_price",
-             "estimated_weight", "blocked_from_sale", "is_offensive", "videos")
+             "estimated_weight", "blocked_from_sale", "is_offensive", "videos", "uri")
 
 # kinds of the code table
 K_BARCODE, K_CATNO = 0, 1
@@ -753,14 +756,14 @@ def _identifier(i):
 
 
 def api_release(rec) -> dict:
-    """GET /releases/<id> for a record, in Discogs' shape, for the fields the dump gives."""
+    """GET /releases/<id> for a record, in Discogs' shape, for the fields the dump gives (none of
+    LIVE_ONLY: no "uri" either - :func:`page_uri` is what it was at the dump's date)."""
     rid = rec["id"]
     artists = rec.get("artists") or []
     out = {
         "id": rid, "status": rec.get("status") or "Accepted",
         "year": _year(rec.get("released")),
         "resource_url": f"{API}releases/{rid}",
-        "uri": f"{SITE}release/{rid}-{slug(_credit_names(artists, shown=True) + ' ' + rec.get('title', ''))}",
         "artists": [_api_artist(a) for a in artists],
         "artists_sort": _credit_names(artists, sort=True),
         "labels": [_entity(x, "1", "Label") for x in rec.get("labels") or ()],
@@ -788,6 +791,12 @@ def api_release(rec) -> dict:
     if rec.get("extraartists"):
         out["extraartists"] = [_api_artist(a) for a in rec["extraartists"]]
     return out
+
+
+def page_uri(rec) -> str:
+    """The release's page address as Discogs made it from the dump's names - not in api_release
+    (LIVE_ONLY): Discogs' own may have changed since."""
+    return f"{SITE}release/{rec['id']}-{slug(_credit_names(rec.get('artists') or [], shown=True) + ' ' + rec.get('title', ''))}"
 
 
 def _format_words(rec) -> list:

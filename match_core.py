@@ -6709,6 +6709,19 @@ def classify(scored, cfg):
             best, scan_pick, audio_split = fits_audio[0], None, [s for s in barcoded if s is not fits_audio[0]]
         if audio_split or barcode_split:
             ranked = [best] + [s for s in ranked if s is not best]
+    # REL-2 (owner, ARCHITECTURE_V2 1b item 4a): the one pressing of the tie your copy's barcode,
+    # disc ID or matrix proves (on it alone - a code several pressings carry proves none of them:
+    # pressing_proven) leads it, whatever the year or country put ahead (Radiohead - I Might Be
+    # Wrong: your title's barcode on the 2007 box, your disc ID on three standalone CDs of 2001)
+    if not kept_choice and not pressing_proven(best, scored):
+        sole = [s for s in tied if s is not best and s.get("tracks_ok") and not s.get("conflict")
+                and pressing_proven(s, scored) >= 2]
+        if len(sole) == 1:
+            best = sole[0]
+            ranked = [best] + [s for s in ranked if s is not best]
+            best["notes"] = list(best.get("notes") or []) + [
+                f"your copy's {'disc ID' if copy_proves(best) == 3 else 'barcode'} is on this pressing alone: "
+                "it leads the pressings that fit as well (REL-2)"]
     # TIE-5: no runner-up your copy rules out holds the pick back - a bootleg TIE-4 set aside
     # (Egberto Gismonti - Orfeo Novo: a Brazilian CD-R), a vinyl or download release against a
     # CD rip (whole CD sectors, a rip log: the 1971 LP) - unless the pick is ruled out as well
@@ -8882,6 +8895,14 @@ def pressing_proven(best, scored=(), twin=None) -> int:
         rivals = [y for y in pool or () if y is not x
                   and (str((y.get("cand") or {}).get("source")), str((y.get("cand") or {}).get("id"))) != key
                   and y.get("tracks_ok") and copy_proves(y) >= rank]
+        # REL-2 (owner, ARCHITECTURE_V2 1b item 4a): a stronger code several pressings carry proves
+        # none of them, so it is no rival to a code on one release (Radiohead - I Might Be Wrong:
+        # your disc ID on three standalone CDs, your barcode on the 2007 box alone). A stronger code
+        # on one other release still contradicts it.
+        stronger = {}
+        for y in rivals:
+            stronger.setdefault(copy_proves(y), []).append(y)
+        rivals = [y for y in rivals if copy_proves(y) == rank or len(stronger[copy_proves(y)]) < 2]
         if rivals and only_unopposed([x] + rivals) is not x:
             # (PRF-3: your copy's own evidence - its country - leaving x the only one is proof)
             return 0

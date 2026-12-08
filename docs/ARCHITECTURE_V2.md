@@ -857,3 +857,17 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    ID (supports decision 45, BAR-19). tools/real_test.py takes the owner's correction of a folder's
    ground truth from the pick file's "truth" entry (`corrected_truth`), so this folder is now judged
    against 1216703 / 5fdd4427.
+
+47. **A code on one release proves it over a stronger code several pressings carry (REL-2) (mine,
+   2026-12-08, open to the owner):** live, case 20 still lost the box after BAR-19: the title's barcode
+   was read and searched, and the box (Discogs 1216703 / MB 5fdd4427) was scored as disc 6, "barcode
+   agrees" - but your disc ID on three standalone MusicBrainz CDs (two Discogs entries through them)
+   counted as the box's rivals (`mc.pressing_proven`: any candidate proven as strongly or more), so the
+   box was proven by nothing, and being 2007 against the album's 2001 it scored 95.8 behind them in the
+   tie. Now a stronger code that several pressings carry is no rival (it proves none of them, REL-2's own
+   words); a stronger code on one other release still contradicts. And in a tie, the one pressing your
+   copy's barcode, disc ID or matrix proves leads it, whatever the year or country put ahead
+   (`mc.classify`). Rank 1 (a catalogue number) is not promoted so. The live re-run gives Discogs
+   1216703 in both variants. Also: tools/real_test.py judged a soundboard pick's folder by the pick's
+   kind, so "no release" counted right for an album whose files name one; each album is now judged as
+   the kind it is.

@@ -8,6 +8,7 @@ that release over a disc ID shared by several pressings.
 
 Synthetic folders (ffmpeg) and a stand-in for MusicBrainz and Discogs; nothing outside reached."""
 import sys
+import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -286,6 +287,82 @@ class BAR19_AsTheMatcherReadIt(BAR19_Base):
         d = self.guessed(f"Alpha Sessions [{BOX_EAN}]")
         a, _http = self.plan(d, [dg_box(9001), dg_box(9002)])
         self.assertNotEqual(a["files"][0]["changes"].get("tagmender"), ["Resolved"], a.get("notes"))
+
+
+def dg_alpha(rid):
+    """A Discogs standalone "Alpha", its lengths listed (the album's own CD)."""
+    return {"id": rid, "title": "Alpha", "year": 2001, "released": "2001", "uri": f"https://www.discogs.com/release/{rid}",
+            "artists": [{"name": "Band J", "id": 77}], "labels": [{"name": "L", "catno": f"DG-{rid}"}],
+            "identifiers": [{"type": "Barcode", "value": "0123456789012"}], "country": "UK",
+            "genres": ["Rock"], "styles": ["Rock"], "formats": [{"name": "CD", "qty": "1", "descriptions": ["Album"]}],
+            "tracklist": [{"type_": "track", "position": str(i + 1), "title": f"Alpha {i}", "duration": f"0:{s:02d}"}
+                          for i, s in enumerate(LENS[1])]}
+
+
+def dg_box_timed(rid=9001):
+    """The box as Discogs lists it: a heading row per disc, every length listed; disc 2 is "Alpha"."""
+    box = dg_box(rid)
+    for t in box["tracklist"]:
+        if t["type_"] == "track":
+            d, n = map(int, t["position"].split("-"))
+            t["duration"] = f"0:{(LENS[1][n - 1] if d == 2 else 40 + n):02d}"
+    return box
+
+
+class BAR19_LiveShape(BAR19_Base):
+    """Case 20 as it is live (2026-12-08): the disc ID on several standalone CDs on MusicBrainz, each
+    linking its Discogs entry (so the Discogs standalones carry the disc ID too), and the box on both
+    databases with your title's barcode. A disc ID several pressings carry proves none (REL-2): the
+    box, the one release your barcode is on, is your pressing."""
+
+    def http(self):
+        mb = []
+        for rid, dg in (("mb-a1", 801), ("mb-a2", 802)):
+            r = carriers()[0 if rid == "mb-a1" else 1]
+            r["relations"] = [{"type": "discogs", "url": {"resource": f"https://www.discogs.com/release/{dg}"}}]
+            r["date"] = "2001"          # (the album's own year, as your files': they score ahead of the 2007 box)
+            mb.append(r)
+        hbox = release("mb-hbox", "Heart Box", [3, 1], barcode=BOX_EAN)
+        hbox["date"], hbox["country"] = "2007-12-10", "XE"
+        hbox["relations"] = [{"type": "discogs", "url": {"resource": "https://www.discogs.com/release/9001"}}]
+        mb.append(hbox)
+        return Http(mb=mb, dg=[dg_alpha(801), dg_alpha(802), dg_box_timed()])
+
+    def test_BAR19_your_barcode_on_the_box_alone_beats_a_disc_id_on_several_pressings(self):
+        d = self.folder(f"I Might Be Alpha [7CD LTD Edn 2007 Box Set #{BOX_EAN}]".replace("I Might Be ", ""))
+        a = self.engine(self.http()).plan(d)["albums"][0]
+        self.assertIn(str(a["identification"]["release_id"]), ("9001", "mb-hbox"), a["identification"])
+        ch = a["files"][0]["changes"]
+        self.assertEqual(ch.get("tagmender"), ["Resolved"], a["identification"])
+        self.assertNotIn("catalogue", ch.get("tagmender_pressing") or [], ch)
+
+
+def scored(i, src="mb", clue=None, code="", box=None):
+    return {"cand": {"source": src, "id": i, "box_disc": box}, "clues": {clue: "x"} if clue else {}, "code": code,
+            "tracks_ok": True, "conflict": False, "confidence": 100.0}
+
+
+class REL2_BarcodeOnOneOverSharedDiscId(unittest.TestCase):
+    """Case 20 live (2026-12-08): your copy's disc ID on three standalone MusicBrainz releases (two
+    Discogs entries through them), your title's barcode on the box alone - the box was proven by
+    nothing, the disc ID's carriers counted as its rivals. REL-2: a code several pressings carry
+    proves none of them, so it is no rival to a code on one release."""
+
+    def test_REL2_a_barcode_on_one_release_is_proof_over_a_disc_id_on_several(self):
+        box = scored("box", code="barcode", box=6)
+        pool = [scored(f"cd{i}", clue="disc TOC") for i in range(3)] + [scored("other")] + [box]
+        self.assertEqual(mc.copy_proves(box), 2)
+        self.assertEqual(mc.pressing_proven(box, pool), 2)
+        self.assertEqual(mc.pressing_proven(pool[0], pool), 0, "the disc ID on three proves none")
+
+    def test_REL2_a_disc_id_on_one_other_release_still_contradicts_it(self):
+        box = scored("box", code="barcode", box=6)
+        self.assertEqual(mc.pressing_proven(box, [scored("cd0", clue="disc TOC"), box]), 0)
+
+    def test_REL2_a_barcode_on_two_releases_proves_neither(self):
+        a, b = scored("box", code="barcode"), scored("box2", code="barcode")
+        pool = [scored("cd0", clue="disc TOC"), scored("cd1", clue="disc TOC"), a, b]
+        self.assertEqual(mc.pressing_proven(a, pool), 0)
 
 
 if __name__ == "__main__":

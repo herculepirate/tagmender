@@ -20,8 +20,24 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
+from unittest import mock  # noqa: E402
+
 import match_core as mc  # noqa: E402
+from test_partial import MB_BEST, FakeHttp, dg_master, dg_release, ma, mb_release  # noqa: E402
+from test_v0907_proven_mb import _Proven  # noqa: E402
 from test_v0972_dgl1 import BARCODE, cand, mb_by_barcode, res, run, written  # noqa: E402
+
+# (Mr. Big - Bump Ahead, 2009 remaster: your lossless files are not whole CD sectors - said of every CD)
+NOT_THIS_CD = "lossless tracks are not whole CD sectors, so not ripped from this CD"
+
+
+def not_cd_read(real):
+    def read(*a, **k):
+        alb = real(*a, **k)
+        alb["audio"] = dict(alb.get("audio") or {}, not_cd=True, lossless=True)
+        alb["media_hint"] = ""
+        return alb
+    return read
 
 
 class DGL1_RepressOfAnotherYear(unittest.TestCase):
@@ -70,6 +86,45 @@ class DGL1_RepressOfAnotherYear(unittest.TestCase):
         self.assertFalse(mc.years_agree(a, dict(a, year=2014)))
         self.assertFalse(mc.years_agree(a, dict(a, year=2006, catnos=["XYZ-9"])))
         self.assertFalse(mc.years_agree(a, dict(a, year=2006, barcodes=[], label="Other")))
+
+
+class DGL1_PRF6_BothLayersAgree(_Proven):
+    """A clue against the MusicBrainz pick too says nothing against its linked twin - in decide
+    (match_core.discogs_beside) and in Engine._discogs_twin (PRF-6) alike."""
+    def twin(self, http, album):
+        eng = self.engine(http)
+        against = []
+        got = eng._discogs_twin({"source": "mb", "id": "mb-a", "discogs_ids": ["900"]}, http.mb["mb-a"], "900",
+                                album, against)
+        return got, against
+
+    def test_DGL1_PRF6_a_clue_against_the_pick_too_keeps_the_twin_in_both_layers(self):
+        mb = mb_by_barcode(links=["900"])
+        mb["clues_against"] = [NOT_THIS_CD]
+        dg = cand("900", source="discogs", code="barcode", barcodes=[BARCODE])
+        dg["clues_against"] = [NOT_THIS_CD]
+        self.assertEqual(mc.discogs_beside(mb, [dg], 2), "900")
+        http = FakeHttp(mb=[mb_release("mb-a", discogs=900)], dg=[dg_release(900)], masters=[dg_master(500)])
+        album = {"audio": {"not_cd": True, "lossless": True}, "tracks": [{}, {}, {}]}
+        self.assertTrue(mc.format_against_copy(album, ma.mb_candidate(http.mb["mb-a"])))   # (the pick's too)
+        self.assertEqual(self.twin(http, album), ("900", []))
+
+    def test_DGL1_PRF6_mr_big_through_identify_writes_the_linked_twin(self):
+        best = dict(MB_BEST, confidence=100.0, discogs_id="900", discogs_ids=["900"])    # (decide: DGL-1 gave 900)
+        with mock.patch.object(ma, "read_album", side_effect=not_cd_read(ma.read_album)):
+            p, _plan = self.identify(self.setup_http(with_mb=True), self.proven_out(best))
+        self.assertEqual(p.tier, "exact")
+        self.assertEqual(p.targets[0].get("discogs_release_id"), ["900"])
+        self.assertFalse([w for w in p.why if "PRF-6" in w], p.why)
+
+    def test_PRF6_a_clue_against_the_twin_alone_still_refuses_it(self):
+        # (the MusicBrainz pick a CD, its Discogs twin an MP3 download, your files lossless: PRF-6 as ever)
+        http = FakeHttp(mb=[mb_release("mb-a", discogs=900)], dg=[dg_release(900)], masters=[dg_master(500)])
+        http.dg[900]["formats"] = [{"name": "File", "qty": "1", "descriptions": ["MP3", "Album"]}]
+        album = {"audio": {"lossless": True}, "tracks": [{}, {}, {}]}
+        got, against = self.twin(http, album)
+        self.assertEqual(got, "")
+        self.assertEqual([x for x, _bad in against], ["900"])
 
 
 if __name__ == "__main__":

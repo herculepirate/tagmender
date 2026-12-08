@@ -4914,8 +4914,9 @@ class Engine:
         (fetched), else the match's own when it is the whole release (not one disc of it,
         BOX-2). Unknown shapes keep dgid. PRF-6: one whose format your copy (ALBUM) contradicts -
         an MP3-only download for lossless files, another medium than your copy's - is no twin
-        either: its reasons appended to AGAINST."""
-        mine, fmts = [], []
+        either (a clue against the MusicBrainz release too counts for neither: DGL-1, as PRF-7): its
+        reasons appended to AGAINST."""
+        mine, fmts, c = [], [], None
         if rel:
             try:
                 c = ma.mb_candidate(rel)
@@ -4923,9 +4924,14 @@ class Engine:
             except Exception:
                 mine = []
         elif not best.get("box_disc") and not best.get("slots") and isinstance(best.get("tracks"), list):
+            c = best
             mine, fmts = _disc_shape(best), list(best.get("media_formats") or [])
         if not mine:
             return dgid
+        # (DGL-1 / PRF-7: a clue against the MusicBrainz pick too - "not ripped from this CD" on both
+        # CDs your barcode names, Mr. Big - Bump Ahead - says nothing against its twin: only what is
+        # against the Discogs entry alone counts, as match_core.discogs_beside counts it)
+        pick_bad = set(mc.format_against_copy(album, c)) if album and c else set()
         ids = [str(dgid)] + [str(x) for x in best.get("discogs_ids") or () if str(x) != str(dgid)]
         for x in ids:
             try:
@@ -4948,7 +4954,8 @@ class Engine:
                 # PRF-6: the same discs, but a format your copy cannot be (Low Roar - ross.: MusicBrainz's
                 # release proven by your barcode links Discogs 14378803, an MP3-only download, beside
                 # your FLAC files) - no twin of your pressing: the album's tags only (_identified)
-                bad = mc.format_against_copy(album, ma.discogs_candidate(det, self.dm)) if album else []
+                bad = [b for b in (mc.format_against_copy(album, ma.discogs_candidate(det, self.dm)) if album else [])
+                       if b not in pick_bad]
                 if not bad:
                     return x
                 self.log.info("Discogs %s linked by MusicBrainz %s is not your copy's pressing: %s", x,

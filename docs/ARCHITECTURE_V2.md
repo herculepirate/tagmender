@@ -581,3 +581,11 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    open). Accepted and the floor re-based on these numbers rather than loosening the review's two
    wrong-album guards (a disc placed on a medium without lengths; one of three discs missing on
    drift): the cases lost are unresolved, none written wrong.
+27. **Correction to decision 26 (mine, 2026-12-07):** its "never moved apart" held for a whole plan
+   (the app, the CLI, the benchmark) but NOT for the watcher, which plans one album at a time - an
+   original-albums box dropped in a watched folder could still be filed apart (independent review,
+   reproduced). Also from the review: a duplicate rip in "CD1"/"CD1 (copy)" read as two discs; an
+   artist's own folder of originals some box also holds no longer filed; a disc placed by name
+   missing the whole-disc bound; c0864's layers split by TagMender's own tags on a second run.
+   All five are being fixed with the watcher path driven in the tests; decision 26 counts as done
+   only after that.

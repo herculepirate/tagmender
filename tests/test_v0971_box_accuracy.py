@@ -6,6 +6,7 @@ N of M, album = the box). A rival release of another album, or a disc that is an
 leaves them as they were (a wrong album is worse than none).
 Synthetic albums, mocked providers, a FakeDump index."""
 import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -97,6 +98,169 @@ class SET2PartialBox(SET2Base):
         _top, gid, (other,), props = self.plan([1, 3], [("Elsewhere", [BOX8[1], BOX8[3]] + FILLER)])
         self.assertFalse(any(p.status == "identified" and p.release_id in (gid, other) for p in props),
                          [(p.source_dir, p.status, p.release_id) for p in props])
+
+
+class SET2WrittenDisc(SET2Base):
+    """Review of SET-2 (S1, 2026-12-07): the disc the index proved is the disc written, wherever the
+    files sit and whatever disc numbers the owner's own tags carry - or nothing is written."""
+
+    def test_SET2_one_disc_in_a_sub_folder_is_written_as_the_box_disc_it_is(self):
+        top = self.lib / "Stuff" / "rip"
+        self.untagged_disc(top / "CD 1", 2)            # (box disc 3, in a folder named as disc 1)
+        gid, = self.build([("Gathered", BOX8)])
+        props = self.engine(t10.DiscHttp(mb=[box_release(gid)])).proposals(self.lib)
+        got = [p for p in props if p.status == "identified" and p.release_id == gid]
+        for p in got:
+            self.assertEqual({_disc_of(t) for t in p.targets}, {("3", "5")}, p.reason)
+            self.assertEqual({(t.get("title") or [""])[0].split()[0] for t in p.targets}, {WORDS[2]})
+        self.assertEqual(len(got), 1, [(p.source_dir, p.status, p.release_id, p.reason) for p in props])
+
+    def test_SET2_discs_tagged_with_the_owners_own_numbers_in_one_folder_never_take_those_numbers(self):
+        # (box discs 2 and 4 in one folder, the owner's tags numbering them discs 1 and 2: never box
+        # discs 1 and 2's titles on them)
+        top = self.lib / "Stuff" / "rip"
+        for own, k in ((1, 1), (2, 3)):
+            for i, s in enumerate(BOX8[k]):
+                flac(top, f"{'ab'[own - 1]}{i + 1:02d}.flac", s, freq=300 + 40 * k + 9 * i,
+                     discnumber=str(own), tracknumber=str(i + 1))
+        gid, = self.build([("Gathered", BOX8)])
+        props = self.engine(t10.DiscHttp(mb=[box_release(gid)])).proposals(self.lib)
+        want = {"a": (("2", "5"), WORDS[1]), "b": (("4", "5"), WORDS[3])}
+        for p in props:
+            if p.status != "identified" or not p.release_id:
+                continue
+            for f, t in zip(p.files, p.targets):
+                disc, word = want[Path(f).name[0]]
+                self.assertEqual((_disc_of(t), (t.get("title") or [""])[0].split()[0]), (disc, word), f)
+
+
+class SET2SetOfUntaggedFolders(SET2Base):
+    """Review of SET-2 (S2, c0100): two untagged sibling folders, "Track 01.flac" .., discs 1 and 2 of
+    a four-disc release - SET-1 joins them as one album on the first run (each file numbered by the
+    place the index proved), not each folder alone, and the plan of its own output is the same."""
+
+    def test_SET2_untagged_sibling_folders_are_one_album_on_the_first_run_and_again(self):
+        import executor
+        import plan as pl
+        top = self.lib / "Stuff"
+        for k in (0, 1):
+            self.untagged_disc(top / f"GatheredDisc{k + 1}", k)
+        gid, = self.build([("Gathered", BOX8[:4])])
+
+        def run():
+            eng = self.engine(t10.DiscHttp(mb=[box_release(gid, media=BOX8[:4])]))
+            return eng, [p for p in eng.proposals(self.lib) if p.files]
+
+        eng, props = run()
+        self.assertEqual([(p.status, p.release_id, len(p.files)) for p in props], [("identified", gid, 16)],
+                         [(p.source_dir, p.status, p.release_id, p.reason) for p in props])
+        by = {(Path(f).parent.name, Path(f).name): _disc_of(t) + ((t.get("tracknumber") or [""])[0],)
+              for f, t in zip(props[0].files, props[0].targets)}
+        self.assertEqual(by[("GatheredDisc2", "Track 03.flac")], ("2", "4", "3"))
+        plan = pl.build(props, eng.profile)
+        executor.Executor(plan).run()
+        eng, again = run()
+        self.assertEqual([(p.status, p.release_id, len(p.files)) for p in again], [("identified", gid, 16)],
+                         [(p.source_dir, p.status, p.release_id, p.reason) for p in again])
+        changes = [fe["changes"] for a in pl.build(again, eng.profile)["albums"] for fe in a["files"]]
+        self.assertEqual(changes, [{}] * len(changes), "re-planned, the set writes nothing")
+
+
+class SET2PickAmongPressings(SET2Base):
+    """Review of SET-2 (S3, c0370; REL-2 1b item 4a): box disc 3 alone, two releases of the box's own
+    release group holding it alike - the one whose medium carries the copy's disc ID (its TOC rebuilt
+    from a CD rip's exact lengths) is written, as proven, no guess; else an Official release over a
+    Pseudo-Release; else the closest."""
+
+    def cd_disc(self, folder, k):
+        folder.mkdir(parents=True, exist_ok=True)
+        for i, s in enumerate(BOX8[k]):          # (44.1 kHz, whole seconds: whole CD sectors - a TOC)
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                            f"sine=frequency={300 + 40 * k + 9 * i}:duration={s}", "-ar", "44100", "-ac", "1",
+                            str(folder / f"Track {i + 1:02d}.flac"), "-y"], check=True)
+        return folder
+
+    def two_pressings(self, discids=None, first_pseudo=False, media=BOX8, both=False):
+        """The index of two releases of MEDIA, one release group; the second's media carrying DISCIDS
+        {medium index: disc ID} (BOTH: the first's too); the first a Pseudo-Release when FIRST_PSEUDO.
+        Their gids."""
+        import release_index as ri
+        from test_release_index import FakeDump, _quiet
+        d = FakeDump(seed=11)
+        d.add("release_status", id=4, name="Pseudo-Release")
+        _r1, g1 = d.add_release("Gathered", [dict(lengths=[s * 1000 for s in m],
+                                                  discid=(discids or {}).get(n) if both else None)
+                                             for n, m in enumerate(media)])
+        _r2, g2 = d.add_release("Gathered", [dict(lengths=[s * 1000 for s in m], discid=(discids or {}).get(n))
+                                             for n, m in enumerate(media)])
+        rows = d.rows["release"]
+        rows[1][ri._COLS["release"]["release_group"]] = rows[0][ri._COLS["release"]["release_group"]]
+        if first_pseudo:
+            rows[0][ri._COLS["release"]["status"]] = 4
+        dump = self.tmp / "dump.tar.bz2"
+        d.write(dump)
+        ri.build_index(dump, ri.default_index_path(), progress=_quiet, decompressor="python")
+        return g1, g2
+
+    def disc_id(self, folder):
+        import match_albums as ma
+        fs = sorted(folder.glob("*.flac"))
+        toc = ma.disc_tocs([(f, dict(ma.read_file(f), disc_eff=1)) for f in fs])[1]
+        return ma.mb_discid(toc)
+
+    def plan_twice(self, gids, want, discs=(("3", "5"),), media=BOX8):
+        import executor
+        import plan as pl
+
+        def run():
+            eng = self.engine(t10.DiscHttp(mb=[box_release(g, media=media) for g in gids]))
+            return eng, [p for p in eng.proposals(self.lib) if p.files]
+
+        eng, props = run()
+        self.assertEqual([(p.status, p.release_id) for p in props], [("identified", want)],
+                         [(p.source_dir, p.status, p.release_id, p.reason, p.notes) for p in props])
+        self.assertEqual({_disc_of(t) for t in props[0].targets}, set(discs))
+        executor.Executor(pl.build(props, eng.profile)).run()
+        eng, again = run()
+        self.assertEqual([(p.status, p.release_id) for p in again], [("identified", want)],
+                         [(p.source_dir, p.status, p.release_id, p.reason) for p in again])
+        changes = [fe["changes"] for a in pl.build(again, eng.profile)["albums"] for fe in a["files"]]
+        self.assertEqual(changes, [{}] * len(changes), "re-planned, the pick writes nothing")
+        return props[0]
+
+    def test_SET2_the_pressing_carrying_the_copys_disc_id_is_written_proven(self):
+        import plan as pl
+        top = self.cd_disc(self.lib / "Stuff" / "rip", 2)
+        g1, g2 = self.two_pressings({2: self.disc_id(top)})
+        p = self.plan_twice((g1, g2), g2)
+        self.assertFalse(p.guessed_pick, p.notes)
+        self.assertEqual(pl.pressing_tier_of(p), "proven")
+        self.assertFalse(any("nothing of your copy names one" in n for n in p.notes), p.notes)
+        self.assertTrue(any("disc ID" in n for n in p.notes), p.notes)
+
+    def test_SET2_a_disc_id_on_several_pressings_proves_none_of_them(self):
+        # (c0463: one TOC on several pressings - the closest of them written, a guess, and kept from the
+        # files' own release ID on the next run)
+        top = self.cd_disc(self.lib / "Stuff" / "rip", 2)
+        g1, g2 = self.two_pressings({2: self.disc_id(top)}, both=True)
+        p = self.plan_twice((g1, g2), g1)
+        self.assertTrue(p.guessed_pick, p.notes)
+        self.assertFalse(any("disc IDs are on" in n for n in p.notes), p.notes)
+
+    def test_SET2_an_official_release_over_a_pseudo_release_still_a_guess(self):
+        self.untagged_disc(self.lib / "Stuff" / "rip", 2)    # (8 kHz: no TOC, no disc ID)
+        g1, g2 = self.two_pressings(first_pseudo=True)
+        p = self.plan_twice((g1, g2), g2)
+        self.assertTrue(p.guessed_pick, p.notes)
+
+    def test_SET2_set1_sibling_discs_take_the_pressing_carrying_their_disc_ids(self):
+        import plan as pl
+        tops = [self.cd_disc(self.lib / "Stuff" / f"GatheredDisc{k + 1}", k) for k in (0, 1)]
+        g1, g2 = self.two_pressings({k: self.disc_id(t) for k, t in enumerate(tops)}, media=BOX8[:4])
+        p = self.plan_twice((g1, g2), g2, discs=(("1", "4"), ("2", "4")), media=BOX8[:4])
+        self.assertFalse(p.guessed_pick, p.notes)
+        self.assertEqual(pl.pressing_tier_of(p), "proven")
+        self.assertTrue(any("disc ID" in n for n in p.notes), p.notes)
 
 
 if __name__ == "__main__":

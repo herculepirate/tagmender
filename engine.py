@@ -1682,6 +1682,51 @@ def _box_part(conn, h, hyps, lengths) -> bool:
     return not all(_disc_standalone(conn, ls) for ls in lengths)
 
 
+def _disc_id_media(conn, discs) -> list:
+    """REL-2 (1b item 4a; review S3, c0370): for each disc of DISCS [(folder, its files in order)] the
+    media {(release gid, position)} of the local release index carrying the disc ID of its TOC,
+    rebuilt from a CD rip's exact lengths (match_albums.disc_tocs); an empty set for a disc that is
+    no CD rip (no TOC) or whose disc ID no medium carries."""
+    out = []
+    for _d, fs in discs:
+        try:
+            toc = ma.disc_tocs([(Path(f), dict(ma.read_file(Path(f)), disc_eff=1)) for f in fs]).get(1)
+        except Exception:                                # noqa: BLE001 - unreadable: no TOC
+            toc = None
+        out.append({(str(g), int(p)) for g, p in conn.execute(
+            "SELECT r.gid, m.position FROM medium_discid d JOIN medium m ON m.id = d.medium "
+            "JOIN release r ON r.id = m.release WHERE d.discid = ?", (ma.mb_discid(toc),))} if toc else set())
+    return out
+
+
+def _holders_ranked(conn, discs, holders) -> tuple:
+    """REL-2 (1b item 4a; review S3, c0370): the pick among HOLDERS [(gid, {disc index: position})],
+    the releases holding every disc of DISCS alike, the closest first: (gid, proven, carriers) - the one
+    whose media carry the copy's disc ID of every disc there, when it is the only one (proven: the
+    pressing, no guess); else among the carriers (several pressings of one TOC: c0463) or, none, all
+    of them, the closest - but for a Pseudo-Release (a translation's entry of the same discs): the
+    first Official release then, else the first that is no Pseudo-Release; proven False then.
+    CARRIERS: the gids carrying the disc IDs (a release the files name is taken among them only)."""
+    if len(holders) < 2:
+        return (holders[0][0] if holders else None), False, set()
+    media = _disc_id_media(conn, discs)
+    carriers = [(gid, mapping) for gid, mapping in holders
+                if mapping and all((str(gid), int(mapping.get(i, mapping.get(str(i), -1)))) in media[i]
+                                   for i in range(len(discs)))]
+    if len(carriers) == 1:
+        return carriers[0][0], True, {carriers[0][0]}
+    holders = carriers or holders
+    status = {}
+    for gid, _m in holders:
+        row = conn.execute("SELECT status FROM release WHERE gid = ?", (gid,)).fetchone()
+        status[gid] = str((row or [""])[0] or "")
+    if status[holders[0][0]] == "Pseudo-Release":
+        return next((g for g, _m in holders if status[g] == "Official"),
+                    next((g for g, _m in holders if status[g] != "Pseudo-Release"), holders[0][0])), False, \
+            {g for g, _m in carriers}
+    return holders[0][0], False, {g for g, _m in carriers}
+
+
 def _few_missing(n, missing) -> bool:
     """F1 (R2, wave C review; decision 23): a box with a few discs missing - up to a fifth of its N
     discs, N five at least (one of 3 or 4 missing is a third or a quarter: a partial box)."""
@@ -1846,8 +1891,11 @@ def _index_set_groups(eng, groups, found, path) -> list:
         h, mine = pick
         joined = [members[gi] for gi in mine]
         mapping = {discs[i][0]: int(pos) for i, pos in h["mapping"].items()}
-        alts = [x["gid"] for x in hyps if x is not h and x["matched"] == h["matched"] and x["covers"] == h["covers"]
-                and set(x["mapping"]) == set(h["mapping"]) and len(x["missing"]) == len(h["missing"])][:5]
+        alike = [x for x in hyps if x is not h and x["matched"] == h["matched"] and x["covers"] == h["covers"]
+                 and set(x["mapping"]) == set(h["mapping"]) and len(x["missing"]) == len(h["missing"])][:5]
+        alts = [x["gid"] for x in alike]
+        # (review S3: each holder's own disc places, for Engine._index_set's pick among them)
+        holders = {x["gid"]: {discs[i][0]: int(pos) for i, pos in x["mapping"].items()} for x in [h] + alike}
         # (a disc matched aligned with a file too many - a hidden track after its last, the pregap
         # split off before its first: that file rides with the album, tagged from its disc)
         extras = [[str(discs[i][1][al["extra"]]), "first" if al["extra"] == 0 else "last"]
@@ -1856,9 +1904,13 @@ def _index_set_groups(eng, groups, found, path) -> list:
         # discs of the release are missing)
         present = [(lengths[i], int(pos), {"named": True} if i in (h.get("named") or ()) else
                     (h.get("aligned") or {}).get(i) or {}) for i, pos in h["mapping"].items()]
+        # (review S2, c0100: each file of a disc matched track for track numbered by the place the index
+        # proved it holds - "Track 01.flac" gives none - never a disc aligned or placed by its name)
+        lined = {int(i) for i in (h.get("aligned") or {})} | {int(i) for i in (h.get("named") or ())}
+        numbered = {str(f): j + 1 for i in h["mapping"] if int(i) not in lined for j, f in enumerate(discs[int(i)][1])}
         info = {"gid": h["gid"], "title": h.get("title", ""), "mapping": mapping, "alts": alts,
                 "discs": len(mapping), "missing": list(h["missing"]), "extras": extras, "present": present,
-                "audio": len(h["audio_positions"])}
+                "audio": len(h["audio_positions"]), "numbered": numbered, "holders": holders}
         for g in members:
             if g.siblings:                               # (a set by names only: content decides)
                 g.siblings, g.set_folder, g.set_shape = [], None, ""
@@ -3917,11 +3969,18 @@ class Engine:
             part = _box_part(conn, h, hyps, lengths)
             if not part:
                 return None
-        alike = [x["gid"] for x in hyps[1:] if part or (x["covers"] == h["covers"] and len(x["missing"]) == len(h["missing"]))]
+        alike_h = [x for x in hyps[1:] if part or (x["covers"] == h["covers"] and len(x["missing"]) == len(h["missing"]))]
+        alike = [x["gid"] for x in alike_h]
         alts = alike[:5]
-        # (the pressing the files name, wherever it ranks among those alike)
-        gid = next((x for x in [h["gid"]] + alike if x in named), h["gid"])
-        if prop.status == "identified" and prop.tier == "album_only" and gid not in named and not own:
+        # (REL-2 1b item 4a, review S3: among those alike, the one whose media carry the copy's disc
+        # IDs is its pressing, proven; else an Official release over a Pseudo-Release; else the closest)
+        guess, proven, carriers = _holders_ranked(conn, discs, [(x["gid"], x["mapping"]) for x in [h] + alike_h]) \
+            if alike_h else (h["gid"], False, set())
+        # (else the pressing the files name, wherever it ranks among those alike - among those carrying
+        # the copy's disc IDs, when several do)
+        gid = guess if proven else next((x for x in [h["gid"]] + alike if x in named and (not carriers or x in carriers)),
+                                        guess)
+        if prop.status == "identified" and prop.tier == "album_only" and gid not in named and not own and not proven:
             return None                                  # (album known; the files name no pressing of these)
         if own and gid not in named and not self._names_agree(g, h):
             # (an album your own tags name: the release its lengths find must be named by them too -
@@ -3958,10 +4017,15 @@ class Engine:
             return None
         extras = {str(discs[i][1][al["extra"]]): ("first" if al["extra"] == 0 else "last")
                   for i, al in (h.get("aligned") or {}).items() if "extra" in al}
+        hg = next((x for x in hyps if x["gid"] == gid), h)
         by_dir = len({d for d, _fs in discs if d is not None}) == len(discs) and len(discs) > 1
-        mapping = {discs[i][0]: int(p) for i, p in h["mapping"].items()} if by_dir else None
-        if part and len(discs) == 1 and all(Path(f).parent == Path(g.folder) for f in g.files):
-            mapping = {Path(g.folder): int(h["mapping"][0])}   # (SET-2: one disc alone, read as its disc)
+        mapping = {discs[i][0]: int(p) for i, p in hg["mapping"].items()} if by_dir else None
+        parents = [{Path(f).parent for f in fs} for _d, fs in discs]
+        if part and all(len(x) == 1 for x in parents) and len(set().union(*parents)) == len(discs):
+            # (SET-2: each disc read as the disc of the box the index proved, from the folder its
+            # files are in - "rip", "rip/CD 1" - never the disc its folder's name or tags say;
+            # discs told apart in one folder by tags only: the check below, else nothing; review S1)
+            mapping = {next(iter(parents[int(i)])): int(p) for i, p in hg["mapping"].items()}
         files = [f for f in g.files if str(f) not in extras]
         # (the album's discs side by side - "X (Disc 1)", "X (Disc 2)": read from the folder holding them)
         where = Path(os.path.commonpath([str(Path(f).parent) for f in files])) if mapping else Path(g.folder)
@@ -3982,13 +4046,18 @@ class Engine:
         # them by its own reading of those names, which may put "10-01" on another disc: its track tags
         # only when every file lands on the disc and place its name and the index give it)
         by_names = len(discs) > 1 and mapping is None and bool(_name_discs(g.files))
-        if by_names and got.status == "identified" and not aligned and \
-                not _numbered_as_discs(got, discs, h.get("mapping") or {}):
+        # (SET-2, review S1: some discs of a box - each file written on the disc and at the place the
+        # index proved, its discs matched track for track - else the tags the files' own disc numbers
+        # or folders gave, another disc's titles: nothing written. Not every hit: a hybrid SACD's two
+        # layers are two media in the index, written as one disc - mb_tags.one_layer, c0864)
+        lined = {int(i) for i in (hg.get("aligned") or {})}
+        if (part or by_names) and got.status == "identified" and not _numbered_as_discs(
+                got, [(d, [] if i in lined else fs) for i, (d, fs) in enumerate(discs)], hg.get("mapping") or {}):
             got = planmod.Proposal(source_dir=str(g.folder), files=list(got.files), status="unresolved",
-                                   reason="its discs as the file names number them are not the release's numbering")
+                                   reason="its discs as the file names number them are not the release's numbering"
+                                   if by_names else "its discs as read are not the discs its lengths are of the release")
         # (discs of the release missing: every disc there agrees with its medium within the index's own
         # tolerance - F1, 2026-12-07: _present_discs_agree, not the matcher's few seconds)
-        hg = next((x for x in hyps if x["gid"] == gid), h)
         # (R2: only a box with a few discs missing - a fifth at most, decision 23; a partial box needs
         # every length agreeing)
         if got.status != "identified" or (h["missing"] and not getattr(got, "all_lengths", False) and
@@ -4012,14 +4081,20 @@ class Engine:
         if extras:
             _ride_extras(got, extras)
         floor = planmod._threshold(self.profile, "organize_min_confidence")
-        if alts and gid == h["gid"]:
+        others = [x for x in [h["gid"]] + alike if x != gid][:5]
+        if proven:
+            got.notes = list(got.notes or []) + [
+                f"{len(alike) + 1} pressings hold these discs alike: your copy's disc IDs are on MusicBrainz release "
+                f"{gid}'s discs - that pressing; the others: {', '.join(others)}"]
+        elif alts and (gid == guess or gid not in named):
             got.notes = list(got.notes or []) + [
                 f"{len(alike) + 1} pressings hold these discs alike and nothing of your copy names one: written as "
-                f"the closest, MusicBrainz release {gid}; the others: {', '.join(alts)}"]
+                f"the closest{' official release' if gid != h['gid'] else ''}, MusicBrainz release {gid}; "
+                f"the others: {', '.join(others)}"]
             got.guessed_pick = True
             got.confidence = min(float(got.confidence or 0), max(0.0, float(floor) - 0.1))
-        if float(got.confidence or 0) < float(planmod._threshold(self.profile, "auto_min_confidence")):
-            got.guessed_pick = True                      # (below auto: the closest, never a proof)
+        if not proven and float(got.confidence or 0) < float(planmod._threshold(self.profile, "auto_min_confidence")):
+            got.guessed_pick = True                      # (below auto: the closest, never a proof - a disc ID is)
         if aligned:
             # (a file too many or a track missing: another edition's tracks, perhaps - the album is
             # known, its pressing is not: album level, no pressing's IDs, never filed on it)
@@ -4637,9 +4712,23 @@ class Engine:
         mapping = info["mapping"]
         gids = [info["gid"]] + list(info.get("alts") or [])
         named = _files_albumids([f for q in parts for f in q.files[:1]])
-        pick = next((x for x in gids if x in named), None)
+        # (REL-2 1b item 4a, review S3: the holder whose media carry the copy's disc IDs is its
+        # pressing, proven; else an Official release over a Pseudo-Release; else the closest - as IDX-1)
+        holders = info.get("holders") or {}
+        guess, proven, carriers = info["gid"], False, set()
+        conn = _index_conn() if len(gids) > 1 and holders else None
+        if conn is not None:
+            order = sorted(mapping, key=lambda d: mapping[d])
+            mine = {str(f): f for q in parts for f in q.files}
+            discs = [(d, sorted((f for f in mine.values() if Path(f).parent == d), key=_track_order)) for d in order]
+            guess, proven, carriers = _holders_ranked(conn, discs, [(x, {i: (holders.get(x) or {}).get(d, -1)
+                                                                          for i, d in enumerate(order)}) for x in gids])
+        pick = guess if proven else next((x for x in gids if x in named and (not carriers or x in carriers)), None)
+        if pick is None and guess != info["gid"]:
+            pick = guess
         if pick:
             info = dict(info, gid=pick, alts=[x for x in gids if x != pick])
+            mapping = holders.get(pick) or mapping
         extras = {p: where for p, where in info.get("extras") or ()}
         files = sorted((f for q in parts for f in q.files if str(f) not in extras),
                        key=lambda f: (mapping.get(Path(f).parent, 0), _track_order(f)))
@@ -4650,7 +4739,7 @@ class Engine:
             from types import SimpleNamespace
             prop = self._forced(joined, f"https://musicbrainz.org/release/{info['gid']}", discs=dict(mapping),
                                 claimed=SimpleNamespace(margin=None), release=("mb", info["gid"]),
-                                missing_discs=info.get("missing") or ())
+                                missing_discs=info.get("missing") or (), numbered=info.get("numbered") or None)
         except Exception as exc:                         # noqa: BLE001 - as before, each alone
             self.log.info("%s: the release the index found could not be read: %s", folder, exc)
             return None
@@ -4666,7 +4755,11 @@ class Engine:
             self.log.info("%s: '%s' (%s), found by the discs' lengths, not confirmed: %s", folder,
                           info.get("title"), info["gid"], prop.reason or "its track lengths do not all agree")
             return None
-        if info.get("alts") and not pick:
+        if proven:
+            prop.notes = list(prop.notes or []) + [
+                f"{len(info['alts']) + 1} pressings hold these discs alike: your copy's disc IDs are on MusicBrainz "
+                f"release {info['gid']}'s discs - that pressing; the others: {', '.join(info['alts'])}"]
+        elif info.get("alts") and (pick is None or pick not in named):
             # (several pressings hold these discs alike and nothing of your copy names one: written as
             # the closest - the index's best by lengths - without a tick (ARCHITECTURE_V2 1b), the
             # others named in its notes; never filed on it unasked: a guess is no proven pressing)

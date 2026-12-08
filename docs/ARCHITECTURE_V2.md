@@ -776,3 +776,8 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    decision 36). It stays a claim; only its tier changes.
    Gate (fd99ece, new scorer): no case changed on either run - c0503's carrier was already written
    as a guess there (another holder lists no disc ID: TOC-3); kept for the case the test describes.
+   Gates for 39 (narrowed), 40, 41 and 43 together (3f38f4a, --real, seed 11, n=1000, new scorer,
+   against 31877ab): boxes 85.4 % (85.6), false identifications 9 (11; c0639, c0685), contained 6,
+   wrong joins 0, wrong moves 69, idempotent 99.0 %; mix 93.0 %, 11, contained 3, 0, 0, idempotent
+   99.5 % (unchanged). Lost: c0645 and c0799, bad_tags cases tagged as another album (41, by design).
+   On the old scorer, 39 narrowed (b6f3649): boxes 85.6 %, 9, 0, 69; mix 93.0 %, 5, 0, 0.

@@ -511,6 +511,15 @@ def thread_fallbacks() -> int:
     return getattr(_TL, "fallbacks", 0)
 
 
+def add_thread_answers(answers: int, fallbacks: int = 0) -> None:
+    """Count on this thread ANSWERS (FALLBACKS of them from a too-old dump) another thread was
+    given for the same album (match_albums._DiscogsAhead: the search runs on a worker)."""
+    if answers > 0:
+        _TL.answers = thread_answers() + answers
+    if fallbacks > 0:
+        _TL.fallbacks = thread_fallbacks() + fallbacks
+
+
 # --------------------------------------------------------------------------
 # URL -> answer
 # --------------------------------------------------------------------------

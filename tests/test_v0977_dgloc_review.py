@@ -79,5 +79,47 @@ class DglocLeadingZerosTest(_Data):
         self.assertIsNone(dl.answer(SEARCH % (15, "0000")))            # (all zeros: no digits left)
 
 
+from test_v0974_dgloc_hook import DglocHookCase, URL  # noqa: E402
+import match_albums as ma  # noqa: E402
+
+
+class DglocWorkerNoteTest(DglocHookCase):
+    """L2: Discogs is searched on _DiscogsAhead's thread (CONCURRENT_SOURCES); the local answers
+    given there are the album's too."""
+
+    def album_from_worker(self, refuse, too_old):
+        from unittest import mock
+        import sqlite3
+        clone = self.http(refuse=refuse)
+        clone.db = sqlite3.connect(":memory:", check_same_thread=False)      # (its own, as thread_clone's)
+        clone.db.execute("CREATE TABLE http_cache (url TEXT PRIMARY KEY, body TEXT, ts REAL)")
+        if too_old:
+            clone.max_age = self.dump_age() - 3600
+
+        def search(http_, album, cfg, dm):
+            return http_.get_json(URL, "discogs")
+
+        def fake_process(row, http_, *a, **k):
+            ahead = ma._DiscogsAhead(clone, {}, {}, None)
+            try:
+                self.assertEqual(ahead.result()["id"], 101)
+            finally:
+                ahead.close()
+            return {"reading_notes": []}
+        with mock.patch.object(ma, "discogs_search", search), \
+                mock.patch.object(ma, "_process", fake_process), \
+                mock.patch.object(ma, "_process_other_reading", lambda out, *a, **k: out):
+            return ma.process({"FullPath": "/x", "AlbumFolder": "x"}, self.http(), {}, None, None)
+
+    def test_dgloc_worker_fallback_note_on_the_album(self):
+        out = self.album_from_worker("outage", too_old=True)
+        self.assertEqual(out["reading_notes"], ["Discogs answered locally (dump 2026-12-01): Discogs did not "
+                                                "answer and the dump is older than the refresh window"])
+
+    def test_dgloc_worker_answer_note_on_the_album(self):
+        out = self.album_from_worker(None, too_old=False)
+        self.assertEqual(out["reading_notes"], ["Discogs answered locally (dump 2026-12-01)"])
+
+
 if __name__ == "__main__":
     unittest.main()

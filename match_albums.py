@@ -7851,7 +7851,9 @@ class _ScanReads:
 class _DiscogsAhead:
     """discogs_search(http, album, ...) on one worker thread, with a clone of the Http
     (Http.thread_clone: the pacing, down and breaker state shared, its own connection to the
-    cache). result() waits for it and returns its candidates or raises what it raised."""
+    cache). result() waits for it and returns its candidates or raises what it raised; the
+    local Discogs answers the worker was given are counted on the thread calling it (DGL-LOC:
+    the album's notes, process)."""
 
     @classmethod
     def start(cls, http, album, cfg, dm):
@@ -7861,17 +7863,29 @@ class _DiscogsAhead:
 
     def __init__(self, clone, album, cfg, dm):
         self.clone, self.value, self.error = clone, None, None
+        self.local = (0, 0)                            # (the worker's local answers, fallbacks)
         self.thread = threading.Thread(target=self._run, args=(album, cfg, dm), name="discogs-search", daemon=True)
         self.thread.start()
 
     def _run(self, album, cfg, dm):
+        before = (_discogs_local_answers(), _discogs_local_answers(fallbacks=True))
         try:
             self.value = discogs_search(self.clone, album, cfg, dm)
         except BaseException as exc:
             self.error = exc
+        finally:
+            self.local = (_discogs_local_answers() - before[0],
+                          _discogs_local_answers(fallbacks=True) - before[1])
 
     def result(self):
         self.thread.join()
+        local, self.local = self.local, (0, 0)         # (carried once)
+        if any(local):
+            try:
+                import discogs_local
+                discogs_local.add_thread_answers(*local)
+            except Exception:                          # noqa: BLE001 - a note, never a failure
+                pass
         if self.error is not None:
             raise self.error
         return self.value

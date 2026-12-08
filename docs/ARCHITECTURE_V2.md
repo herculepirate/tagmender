@@ -626,3 +626,13 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    identifications 4, wrong joins 0, wrong moves 0; mix identical (93.0 %, 5, 0, 0, 99.5 %). Open:
    SET-1's second run saw one disc's files twice (deduplicated, cause not found); the disc-ID proof
    is new release-certainty logic - reviewed with DGL-1.
+32. **DGL-1 and the disc-ID proof not done (mine, 2026-12-07):** DGL-1 (merged 04a312a: beside a
+   proven MusicBrainz pick its Discogs release only by MusicBrainz's single link or the copy's own
+   code) left the plugin-only disagreements at 47 (they are albums TagMender holds at album level
+   or leaves unresolved - step 5 part 4's work). Its independent review found the rule bypassed on
+   every path through _forced (a chosen release, index and set picks: the first of several linked
+   Discogs releases written), a repress of another year accepted, the twin's format clues judged
+   differently in two layers, a disc ID taken as proof while another pressing of the album simply
+   lists no disc IDs (MusicBrainz lists only submitted ones), and a proven index pick leaving the
+   files' old release ID beside the new one's tags. Being fixed; both count only after that. The
+   Discogs monthly dump (2026-12-01) is downloading for step 6.

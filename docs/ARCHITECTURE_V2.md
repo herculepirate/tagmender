@@ -636,3 +636,14 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    lists no disc IDs (MusicBrainz lists only submitted ones), and a proven index pick leaving the
    files' old release ID beside the new one's tags. Being fixed; both count only after that. The
    Discogs monthly dump (2026-12-01) is downloading for step 6.
+33. **Local Discogs data, slice 1 (mine, 2026-12-07, open to the owner; DGL-LOC, step 6):** built from
+   the 2026-12-01 monthly dump (19,658,112 releases, 19.7 GB, 16 minutes), same rules as LOC-1:
+   answered locally only when complete, never cached as live, a stale dump used only when Discogs
+   is busy or down. Local: release look-ups (1,769 of 1,811 recorded agree; the rest data changed
+   since), barcode-only searches (the same releases in 102 of 104). Online: catalogue-number search
+   (Discogs matches its words loosely - 76 of 132 differed), masters (the dump has no tracklist),
+   free text. Not yet installed, decided first: covers are asked of the network whenever a local
+   answer has none (the dump has no pictures); a field only a live answer carries (date added or
+   changed, estimated weight, sale flags) is never removed or changed by a local answer, so a run
+   gives the same tags whichever answered; a master's versions are answered locally only when
+   Discogs is busy (its order among equals is its own). Then an independent review, then install.

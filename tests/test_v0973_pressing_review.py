@@ -20,9 +20,13 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import os  # noqa: E402
 from unittest import mock  # noqa: E402
 
+import test_engine as _te  # noqa: E402,F401  (isolates XDG dirs first)
 import match_core as mc  # noqa: E402
+import plan as pl  # noqa: E402
+import test_v0971_box_accuracy as box  # noqa: E402
 from test_partial import MB_BEST, FakeHttp, dg_master, dg_release, ma, mb_release  # noqa: E402
 from test_v0907_proven_mb import _Proven  # noqa: E402
 from test_v0972_dgl1 import BARCODE, cand, mb_by_barcode, res, run, written  # noqa: E402
@@ -125,6 +129,127 @@ class DGL1_PRF6_BothLayersAgree(_Proven):
         got, against = self.twin(http, album)
         self.assertEqual(got, "")
         self.assertEqual([x for x, _bad in against], ["900"])
+
+
+def two_linked_http():
+    """MusicBrainz mb-a linking two Discogs CDs of its shape - 904 (listed first) a Japanese pressing
+    of another barcode and number, 900 the German one of mb-a's barcode."""
+    a = mb_release("mb-a", date="2005-03-01", discogs=900)
+    a["relations"].insert(0, {"type": "discogs", "target-type": "url",
+                              "url": {"resource": "https://www.discogs.com/release/904"}})
+    d900, d904 = dg_release(900), dg_release(904)
+    d904["country"] = "Japan"
+    d904["identifiers"] = [{"type": "Barcode", "value": "4988000000000"}]
+    d904["labels"] = [{"name": "Label JP", "catno": "JP-1"}]
+    master = dict(dg_master(500), main_release=900)
+    versions = {500: {"versions": [{"id": 900, "major_formats": ["CD"], "released": "2005"},
+                                   {"id": 904, "major_formats": ["CD"], "released": "2005"}],
+                      "pagination": {"pages": 1}}}
+    return FakeHttp(mb=[a], dg=[d900, d904], masters=[master], versions=versions)
+
+
+class DGL1_Forced(_Proven):
+    """DGL-1 where Engine._forced builds the MusicBrainz pick (a release you chose, TagMender's own
+    index or version pick): never the first of several linked Discogs releases."""
+    def forced(self, http=None, d=None, **kw):
+        http = http or two_linked_http()
+        d = d or self.album()
+        eng = self.engine(http)
+        g = eng.albums_in(d)[0]
+        p = eng._forced(g, "https://musicbrainz.org/release/mb-a", release=("mb", "mb-a"), **kw)
+        self.assertEqual((p.status, p.tier), ("identified", "exact"), p.reason)
+        return p
+
+    def assertNoDiscogsPressing(self, p):
+        for t in p.targets:
+            self.assertFalse(t.get("discogs_release_id"), t.get("discogs_release_id"))
+            self.assertNotIn("4988000000000", list(t.get("barcode") or ()) + list(t.get("discogs_identifier_barcode")
+                                                                                  or ()))
+            self.assertEqual(t.get("musicbrainz_albumid"), ["mb-a"])
+
+    def test_DGL1_forced_a_release_you_chose_linking_two_discogs_writes_none(self):
+        self.assertNoDiscogsPressing(self.forced(chosen_by_you=True))
+
+    def test_DGL1_forced_tagmenders_own_pick_linking_two_discogs_writes_none(self):
+        self.assertNoDiscogsPressing(self.forced())
+
+    def test_DGL1_forced_your_barcode_proving_one_of_the_linked_writes_it(self):
+        p = self.forced(d=self.album(barcode=BARCODE), chosen_by_you=True)
+        self.assertEqual({str((t.get("discogs_release_id") or [""])[0]) for t in p.targets}, {"900"})
+
+    def test_DGL1_forced_one_linked_is_kept_a_guess_writes_none(self):
+        http = FakeHttp(mb=[mb_release("mb-a", discogs=900)], dg=[dg_release(900)], masters=[dg_master(500)])
+        p = self.forced(http=http, chosen_by_you=True)
+        self.assertEqual({str((t.get("discogs_release_id") or [""])[0]) for t in p.targets}, {"900"})
+        http = FakeHttp(mb=[mb_release("mb-a", discogs=900)], dg=[dg_release(900)], masters=[dg_master(500)])
+        self.assertNoDiscogsPressing(self.forced(http=http, guessed=True))
+        http = FakeHttp(mb=[mb_release("mb-a", discogs=900)], dg=[dg_release(900)], masters=[dg_master(500)])
+        self.assertNoDiscogsPressing(self.forced(http=http, guess_below=101.0))
+
+
+def dg_box(rid, country):
+    """A Discogs entry of the 5-CD box (BOX8)."""
+    tl = [{"type_": "track", "position": f"{n + 1}-{i + 1}", "title": f"{box.WORDS[n]} {i}",
+           "duration": f"{s // 60}:{s % 60:02d}"} for n, m in enumerate(box.BOX8) for i, s in enumerate(m)]
+    return {"id": rid, "title": "Gathered", "year": 2005, "released": "2005-03-01",
+            "uri": f"https://www.discogs.com/release/{rid}", "artists": [{"name": box.t10.ARTIST, "id": 77}],
+            "labels": [{"name": "Label DG", "catno": f"CAT-{rid}"}], "identifiers": [], "country": country,
+            "genres": ["Rock"], "styles": [], "formats": [{"name": "CD", "qty": "5", "descriptions": ["Album"]}],
+            "tracklist": tl}
+
+
+def links(rel, *ids):
+    rel["relations"] = [{"type": "discogs", "target-type": "url",
+                         "url": {"resource": f"https://www.discogs.com/release/{x}"}} for x in ids]
+    return rel
+
+
+class _Box(box.SET2PickAmongPressings):
+    """SET-2's box disc 3 alone among pressings alike (tests/test_v0971_box_accuracy.py's fixture)."""
+    def setUp(self):
+        super().setUp()
+        self._was = os.environ.get("TAGMENDER_TESTS_UNPROVEN_EXACT")
+        os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = "1"      # (as test_v0971: picks tested as exact)
+
+    def tearDown(self):
+        if self._was is None:
+            os.environ.pop("TAGMENDER_TESTS_UNPROVEN_EXACT", None)
+        else:
+            os.environ["TAGMENDER_TESTS_UNPROVEN_EXACT"] = self._was
+        super().tearDown()
+
+    def props(self, rels, dg=()):
+        eng = self.engine(box.t10.DiscHttp(mb=rels, dg=list(dg)))
+        return eng, [p for p in eng.proposals(self.lib) if p.files]
+
+    def discogs_written(self, p):
+        return {str((t.get("discogs_release_id") or [""])[0]) for t in p.targets} - {""}
+
+    # (each test is run by the fixture's own tests too: only this file's are named here)
+    test_SET2_a_disc_id_on_several_pressings_proves_none_of_them = None
+    test_SET2_an_official_release_over_a_pseudo_release_still_a_guess = None
+    test_SET2_set1_sibling_discs_take_the_pressing_carrying_their_disc_ids = None
+    test_SET2_the_pressing_carrying_the_copys_disc_id_is_written_proven = None
+
+
+class DGL1_IndexPicks(_Box):
+    def test_DGL1_SET2_proven_index_pick_linking_two_discogs_writes_none(self):
+        top = self.cd_disc(self.lib / "Stuff" / "rip", 2)
+        g1, g2 = self.two_pressings({2: self.disc_id(top)})
+        rels = [box.box_release(g1), links(box.box_release(g2), 501, 502)]
+        _eng, props = self.props(rels, [dg_box(501, "Germany"), dg_box(502, "UK")])
+        p = props[0]
+        self.assertEqual((p.status, p.release_id, pl.pressing_tier_of(p)), ("identified", g2, "proven"), p.notes)
+        self.assertEqual(self.discogs_written(p), set())
+
+    def test_DGL1_SET2_guessed_index_pick_writes_no_discogs_pressing(self):
+        self.untagged_disc(self.lib / "Stuff" / "rip", 2)      # (no TOC: nothing proves a pressing)
+        g1, g2 = self.two_pressings()
+        rels = [links(box.box_release(g1), 601), links(box.box_release(g2), 602)]
+        _eng, props = self.props(rels, [dg_box(601, "Germany"), dg_box(602, "UK")])
+        p = props[0]
+        self.assertEqual((p.status, pl.pressing_tier_of(p)), ("identified", "inferred"), p.notes)
+        self.assertEqual(self.discogs_written(p), set())
 
 
 if __name__ == "__main__":

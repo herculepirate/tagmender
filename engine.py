@@ -4036,7 +4036,12 @@ class Engine:
             got = self._forced(Group(where, files, []), f"https://musicbrainz.org/release/{gid}", discs=mapping,
                                claimed=SimpleNamespace(margin=None), release=("mb", gid),
                                missing_discs=h["missing"] or (),
-                               numbered={str(f): j + 1 for _d, fs in discs for j, f in enumerate(fs)} if part else None)
+                               numbered={str(f): j + 1 for _d, fs in discs for j, f in enumerate(fs)} if part else None,
+                               # (DGL-1: a guess - the closest of those alike, or below auto - writes
+                               # no Discogs pressing beside it; as guessed_pick is set below)
+                               guessed=bool(aligned or (not proven and alts and (gid == guess or gid not in named))),
+                               guess_below=None if proven else
+                               planmod._threshold(self.profile, "auto_min_confidence"))
         except Exception as exc:                         # noqa: BLE001 - as identified
             self.log.info("%s: the release the index found could not be read: %s", g.folder, exc)
             return None
@@ -4739,7 +4744,10 @@ class Engine:
             from types import SimpleNamespace
             prop = self._forced(joined, f"https://musicbrainz.org/release/{info['gid']}", discs=dict(mapping),
                                 claimed=SimpleNamespace(margin=None), release=("mb", info["gid"]),
-                                missing_discs=info.get("missing") or (), numbered=info.get("numbered") or None)
+                                missing_discs=info.get("missing") or (), numbered=info.get("numbered") or None,
+                                # (DGL-1: the closest of those alike is a guess - no Discogs pressing
+                                # beside it; as guessed_pick is set below)
+                                guessed=bool(not proven and info.get("alts") and (pick is None or pick not in named)))
         except Exception as exc:                         # noqa: BLE001 - as before, each alone
             self.log.info("%s: the release the index found could not be read: %s", folder, exc)
             return None
@@ -5275,6 +5283,11 @@ class Engine:
                 return unproven.get(d) or "not proven by its copy"
             why = "; ".join(f"'{d.name}' (disc {mapping[d]}): {said(d)}"
                             for d in sorted(set(mapping) - set(proven), key=lambda d: mapping[d]))
+            if kind == "mb" and any(t.get("discogs_release_id") for t in prop.targets or ()):
+                # (DGL-1: a guess writes no Discogs pressing beside it - read again without)
+                again = self._forced(joined, ref, discs=mapping, claimed=claimer, release=(kind, rid), guessed=True)
+                if again.status == "identified" and planmod.tier_of(again) == "exact":
+                    prop = again
             # (ARCHITECTURE_V2 1b: the closest, tagged without a tick, marked Partial, never filed on it)
             note = (f"One album of '{c.get('title') or rid}' ({len(mapping)} discs), but not every disc is proven "
                     f"by your copy: {why}. The folder is tagged as this release where it is.")
@@ -6675,7 +6688,8 @@ class Engine:
         return self.profile.provider_on("web", "partial")
 
     def _forced(self, g: Group, ref: str, discs=None, claimed=None, release=None,
-                chosen_by_you=False, missing_discs=(), numbered=None) -> planmod.Proposal:
+                chosen_by_you=False, missing_discs=(), numbered=None, guessed=False,
+                guess_below=None) -> planmod.Proposal:
         """The release the user chose for this album (Picard's "Other versions", or a pasted
         MusicBrainz or Discogs link): no search; the matcher's score of it is shown, and the
         tags are written as for any match - when its tracks line up with the files.
@@ -6688,7 +6702,9 @@ class Engine:
         missing_discs: SET-1's discs of the release the index found no folder for - those discs'
         tracks missing, and only those, still let every length agree. numbered ({path: track number},
         SET-2): the place on its disc the index proved each file holds, for a file whose tags and name
-        give none ("Track 01.flac" of a box's disc alone)."""
+        give none ("Track 01.flac" of a box's disc alone). guessed, guess_below (TagMender's own pick
+        that is a guess, known before or by its score below GUESS_BELOW): no Discogs pressing beside a
+        MusicBrainz release (DGL-1: _forced_discogs otherwise)."""
         kind, rid = release or parse_release_ref(ref)
         outside = self._outside(g)
         album = ma.read_album(g.folder, g.folder.parent.name, g.folder.name, exclude={str(x) for x in outside},
@@ -6757,6 +6773,11 @@ class Engine:
             best.update(_slots_of(album, cand, sc))
         if kind == "mb":
             best["mb_id"] = cand["id"]
+            # DGL-1: the Discogs release beside a MusicBrainz release taken here (yours, or TagMender's
+            # own index or version pick) - never the first of several it links by order alone
+            guess = guessed or (guess_below is not None and float(best.get("confidence") or 0) < float(guess_below))
+            dgid = "" if guess else self._forced_discogs(album, cand, sc)
+            best["discogs_id"], best["discogs_ids"] = dgid, [dgid] if dgid else []
         else:
             best["discogs_id"] = cand["id"]
             twin = release_twin(ref)
@@ -6820,6 +6841,35 @@ class Engine:
             return False
         mb = ma.mb_candidate(det) if det else None
         return bool(mb) and bool(mc.same_pressing(mb, dg_cand))
+
+    def _forced_discogs(self, album, cand, sc) -> str:
+        """DGL-1 for a MusicBrainz release taken without decide (Engine._forced: a release you chose,
+        TagMender's index or version pick): the Discogs release written beside it. The one it links,
+        when it links exactly one (TAG-4's shape and PRF-6 still checked: _discogs_twin). Of several
+        linked, none - not the first by order, nor the only one left by its shape - unless your copy's
+        own code (barcode, disc ID, matrix, shop UPC: SC's rank, match_core.copy_proves) proves exactly
+        one of them as strongly (match_core.discogs_beside, each linked release fetched and scored)."""
+        links = list(dict.fromkeys(str(x) for x in [cand.get("discogs_id")] + list(cand.get("discogs_ids") or ())
+                                   if x))
+        if len(links) <= 1:
+            return links[0] if links else ""
+        rank = mc.copy_proves(sc)
+        if rank < 2 or self.dm is None or not (self.use_discogs or self.token):
+            return ""
+        scored = []
+        for x in links:
+            try:
+                det = self.http.get_json(f"https://api.discogs.com/releases/{x}", "discogs")
+            except ma.AuthError:
+                raise
+            except Exception:                            # noqa: BLE001 - not known: none written
+                return ""
+            if det:
+                scored.append(mc.score_candidate(album, ma.discogs_candidate(det, self.dm), self.cfg))
+        got = mc.discogs_beside(dict(sc, cand=cand), scored, rank)
+        self.log.info("MusicBrainz %s links %d Discogs releases (%s): %s (DGL-1)", cand.get("id"), len(links),
+                      ", ".join(links), f"your copy's code proves {got}" if got else "none written")
+        return got
 
     CODE_TWIN_VERSIONS = 20         # (BAR-13, a hand-chosen release: its master's versions read at most)
 

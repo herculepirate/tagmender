@@ -530,6 +530,49 @@ class REL2_ClassifyPromotion(unittest.TestCase):
         self.assertFalse([n for n in r["best"]["notes"] if "country order" in str(n)], r["best"]["notes"])
 
 
+class TAG6_DiscogsReleaseJudgedByItsMusicBrainzRelease(unittest.TestCase):
+    """Review of 24d7226 (decide.files_release_over_shared_code's unknown_here): your files' Discogs
+    release is kept over a disc ID several pressings carry only where your disc ID is unknown on it -
+    the MusicBrainz release linking it listing no disc ID there (looked up), or none scored."""
+
+    def run_with_twin(self, **twin_kw):
+        import test_v0973_files_release_over_shared_code as t6
+        a, b = t6.carrier("mb-a"), t6.carrier("mb-b")
+        twin = t6.carrier("mb-twin")
+        twin["cand"] = dict(twin["cand"], discogs_ids=["2412294"])
+        twin.update(clues={}, **twin_kw)
+        mbr, dgr = t6.res(a, b, twin), t6.res(t6.files_box(), status="review", source="discogs")
+        return t6.run(dict(t6.res(a, b)), mbr, dgr)
+
+    def test_TAG6_a_discogs_release_whose_musicbrainz_release_lists_other_disc_ids_is_not_kept(self):
+        out = self.run_with_twin()
+        self.assertIn(str(out["best"]["id"]), ("mb-a", "mb-b"), out["why"])
+
+    def test_TAG6_one_whose_musicbrainz_release_lists_none_is_kept(self):
+        out = self.run_with_twin(discid_less=True)
+        self.assertEqual(str(out["best"]["id"]), "2412294", out["why"])
+
+    def test_TAG6_the_musicbrainz_release_of_your_files_discogs_release_is_looked_up(self):
+        import match_albums as ma
+        import test_v0973_files_release_over_shared_code as t6
+
+        class H:
+            def __init__(self):
+                self.urls = []
+
+            def get_json(self, url, host):
+                self.urls.append(url)
+                return {"media": [{"position": 1, "format": "CD", "discs": []}]}
+        twin = t6.carrier("mb-twin")
+        twin["cand"] = dict(twin["cand"], discogs_ids=["2412294"])
+        twin.update(clues={})
+        alb = t6.album(exact_toc_releases={"mb-a", "mb-b"})
+        h = H()
+        ma.tagged_discid_less(h, alb, t6.res(t6.carrier("mb-a"), twin))
+        self.assertTrue(twin.get("discid_less"), h.urls)
+        self.assertIn("mb-twin?inc=discids", " ".join(h.urls))
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

@@ -9935,7 +9935,11 @@ def tagged_discid_less(http, album, res, at_most=2):
     marked."""
     if not res or not album.get("exact_toc_releases"):
         return res
-    pool = [s for s in res.get("scored") or () if s.get("tagged") and s["cand"].get("source") == "mb"
+    # (and the MusicBrainz release linking your files' own Discogs release: its disc IDs are that
+    # entry's - decide.files_release_over_shared_code; review of 24d7226)
+    dg_own = {str(x) for x in album.get("tag_release_discogs") or ()}
+    pool = [s for s in res.get("scored") or () if (s.get("tagged") or mc.linked_discogs(s["cand"]) & dg_own)
+            and s["cand"].get("source") == "mb"
             and s.get("tracks_ok") and not mc._exact_toc(s) and not s.get("discid_less")]
     for s in pool[:at_most]:
         rid = str(s["cand"]["id"])

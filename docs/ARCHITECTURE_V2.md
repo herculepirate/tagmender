@@ -880,3 +880,14 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    set aside), your disc ID is unknown on X (a Discogs entry, or a MusicBrainz release known to list
    none there), and it is on two or more distinct MusicBrainz releases. Only such a pressing is promoted
    in the tie (never by a disc ID), as proven: the country order's guess and its note are dropped.
+   *Across both databases (mine, 2026-12-08, open to the owner), after the review of 24d7226:* a
+   Discogs entry's disc ID was taken as unknown always, so a MusicBrainz release listing other disc IDs
+   was proven through its Discogs twin; and the rival check saw one database. Now
+   `match_albums.sole_code_lookup` (before the two results are combined) marks the pressings
+   `mc.mark_sole_codes` allows - no pressing of either database (its own twins aside) carrying your
+   code or one as strong, and the MusicBrainz release of that pressing (the release itself, or the
+   scored ones linking the Discogs entry) looked up (inc=discids, at most three, cached) as listing no
+   disc ID on your files' medium; a failed look-up proves nothing, a Discogs entry no scored
+   MusicBrainz release links is unknown - and scores both again. TAG-6's keeping of your files' Discogs
+   release likewise asks its MusicBrainz release (looked up by `tagged_discid_less`). Radiohead's box,
+   MusicBrainz 5fdd4427: its disc 6 lists no disc ID (disc 7 lists one), so the barcode proves it.

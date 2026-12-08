@@ -687,7 +687,12 @@ def files_release_over_shared_code(final, results, cfg):
     def unknown_here(s):
         """The code is unknown on S, not another (review 2026-12-08)."""
         if rank >= 3:
-            return s["cand"].get("source") == "discogs" or bool(s.get("discid_less"))
+            if s["cand"].get("source") != "discogs":
+                return bool(s.get("discid_less"))
+            # (a Discogs entry: as its MusicBrainz release has it - every one scored linking it known
+            # to list no disc ID there, looked up by match_albums.tagged_discid_less; review of 24d7226)
+            return all(t.get("discid_less") for t in scored_all if t["cand"].get("source") == "mb"
+                       and str(s["cand"].get("id")) in mc.linked_discogs(t["cand"]))
         if rank == 1:
             return not (s.get("own_catno_absent") or s.get("folder_catno_absent"))
         return True                                   # (a barcode that differs: a conflict already)

@@ -599,3 +599,13 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    right album 93.0 %, false identifications 5, wrong joins 0, wrong moves 0, idempotent 99.5 %.
    Accepted limits: an inbox holding exactly a twofer's albums is kept in place; an album whose
    tied sibling is not due waits in place until it is.
+29. **Wave D part 2, some discs of a box (mine, 2026-12-07, open to the owner; SET-2, 3.6b):** one
+   disc of a box alone, or a partial box, is that box's discs when every present disc matches one
+   medium of the release track for track (never aligned, never placed by a folder's name), no
+   release of another group holds them, and the discs are not each an album of their own; tagged as
+   disc N of M with the box as the album, below the filing score (kept in place). Random albums of
+   real lengths passed the check 0 of 4,000 times. Box focus (--real, seed 11, n=500): right album
+   78.3 -> 86.5 % (one disc alone 41.3 -> 73.9 %, partial 69.8 -> 80.2 %), false identifications 4,
+   wrong joins 0, wrong moves 0; mix unchanged (93.0 %, 5, 0, 0, idempotent 99.5 %). Open: two box
+   cases change on their second run (c0370 another pressing of the group; c0100 sibling discs of one
+   box joined only on the second run) - and an independent review before it counts as done.

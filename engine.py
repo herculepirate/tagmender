@@ -2442,9 +2442,14 @@ VINYL_EDGE_S = 6.0      # (F5: a record side's run-in or run-out silence on its 
 def _vinyl_edges(det) -> set:
     """F5: the tracks (0-based, in the release's order) that are a record side's first or last -
     sides told by the tracks' numbers' letters ("A1", "B3"), else each vinyl medium's first and
-    last - of MusicBrainz release DET's vinyl media; empty when it has none."""
+    last - of MusicBrainz release DET's vinyl media; empty when it has none. Numbered over the tracks
+    the lengths compared are (ma.mb_candidate's, R4): a hybrid SACD's CD layer only (mb_tags.one_layer),
+    no video medium, no video recording."""
     out, k = set(), 0
-    for m in (det or {}).get("media") or ():
+    rel = mb_tags.one_layer(det or {}, "cd") if det else {}
+    for m in (rel or {}).get("media") or ():
+        if str(m.get("format") or "").lower() in ma._MB_VIDEO_FORMATS:
+            continue
         tracks = [t for t in m.get("tracks") or () if not (t.get("recording") or {}).get("video")]
         if mc.media_kind(m.get("format")) == "vinyl" and tracks:
             sides = [re.match(r"\s*([A-Za-z]+)", str(t.get("number") or "")) for t in tracks]

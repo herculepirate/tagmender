@@ -55,6 +55,26 @@ class F4NamedDiscUnit(unittest.TestCase):
         self.assertFalse(engine._few_missing(10, []))
 
 
+class F5VinylEdgesNumbering(unittest.TestCase):
+    """R4: _vinyl_edges numbered tracks over every medium - a DVD-Video's, a hybrid SACD's SACD layer -
+    while the lengths compared (ma.mb_candidate) leave those out: the edges shifted."""
+
+    def test_F5_edges_count_only_the_compared_tracks(self):
+        import match_albums as ma
+        vinyl = {"format": '12" Vinyl', "tracks": [{"number": n, "length": 200000, "title": n}
+                                                   for n in ("A1", "A2", "B1", "B2")]}
+        dvd = {"format": "DVD-Video", "tracks": [{"number": str(i), "length": 300000, "title": f"v{i}"}
+                                                 for i in range(1, 4)]}
+        det = {"media": [dict(dvd, position=1), dict(vinyl, position=2)]}
+        self.assertEqual(engine._vinyl_edges(det), {0, 1, 2, 3})
+        self.assertEqual(len(ma.mb_candidate(dict(det, id="x", title="t", **{"artist-credit": []}))["tracks"]), 4)
+        cd = {"format": "Hybrid SACD (CD layer)", "tracks": [{"number": str(i), "title": f"s{i}", "length": 100000}
+                                                             for i in range(1, 3)]}
+        sacd = dict(cd, format="Hybrid SACD (SACD layer, 2 channels)")
+        det = {"media": [dict(cd, position=1), dict(sacd, position=2), dict(vinyl, position=3)]}
+        self.assertEqual(engine._vinyl_edges(det), {2, 3, 4, 5})
+
+
 class F4WrongDisc(s.F1Base):
     def other_disc(self, folder, **tags):
         meta = dict(album="Live Somewhere", albumartist="Somebody", artist="Somebody")

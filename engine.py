@@ -1533,22 +1533,32 @@ def _named_disc_agrees(mine, ref) -> bool:
     """F4 (R1, wave C review): a disc placed by its folder's name agrees with the release's medium
     track by track - as many tracks, enough of them listed with a length (a medium listing none is
     never placed: its track count says nothing), every track within the index's own per-track
-    tolerance, only the disc's first and last track (a record side's run-in and run-out) allowed
-    VINYL_EDGE_S longer, and the running time within NAMED_DISC_TOTAL. Never the running time alone:
-    another recording of as many tracks, its lengths permuted, has the same total."""
+    tolerance but for a record's run-in and run-out - VINYL_EDGE_S longer - on the disc's first and
+    last track and on one side's edge inside it (two tracks side by side: side A's last, side B's
+    first), and, on a disc of four tracks or more, one track a tenth of itself off at most (a timing
+    from another source, as release_index._compare allows); the running time within NAMED_DISC_TOTAL.
+    Never the running time alone: another recording of as many tracks, its lengths permuted, has
+    the same total."""
     import release_index
     if not ref or len(ref) != len(mine):
         return False
     known = [(k, q, r) for k, (q, r) in enumerate(zip(mine, ref)) if q > 0 and r > 0]
     if not release_index._known_enough(len(known), len(mine)):
         return False
-    last = len(mine) - 1
+    last, n = len(mine) - 1, len(mine)
+    off = {}
     for k, q, r in known:
-        tol = release_index._track_tol(release_index.DEFAULT_TOL_MS, r, len(mine))
-        if abs(q - r) <= tol:
-            continue
-        if k in (0, last) and -tol <= q - r <= VINYL_EDGE_S * 1000 + tol:
-            continue
+        # (each track within the index's tolerance for a disc of four tracks or more - 3 % of itself -
+        # whatever the disc's count: a record's speed shortens or lengthens every track alike)
+        tol = release_index._track_tol(release_index.DEFAULT_TOL_MS, r, max(n, 4))
+        if abs(q - r) > tol:
+            off[k] = (q, r, -tol <= q - r <= VINYL_EDGE_S * 1000 + tol)
+    rest = {k: v for k, v in off.items() if not (k in (0, last) and v[2])}
+    # (one side's edge inside the disc: two tracks side by side, each a run-in or run-out longer)
+    pair = next(((k, k + 1) for k in sorted(rest) if k + 1 in rest and rest[k][2] and rest[k + 1][2]), None)
+    for k in pair or ():
+        rest.pop(k)
+    if len(rest) > 1 or (rest and (n < 4 or any(abs(q - r) > r // 10 for q, r, _e in rest.values()))):
         return False
     return abs(sum(q for _k, q, _r in known) - sum(r for _k, _q, r in known)) <= \
         NAMED_DISC_TOTAL * sum(r for _k, _q, r in known)
@@ -3853,7 +3863,8 @@ class Engine:
             return None
         # (F4, R1: a disc placed by its folder's name is no exact hit either - its lengths did not
         # match: decision 17's names check, as an aligned one)
-        if (aligned or h.get("named")) and gid not in named and not self._names_agree(g, h):
+        if (aligned or h.get("named")) and gid not in named and not self._names_agree(g, h) and \
+                not (h.get("named") and not aligned and self._folder_names_agree(g, h)):
             # (IDX-1, decision 17: a track missing or a file too many - no length tolerance tells a
             # rip of the release from another performance of its tracklist: the files' or folder's
             # names agreeing, or the files carrying its release ID, on every path - _forced, album
@@ -4017,6 +4028,19 @@ class Engine:
         title, who = str(h.get("title") or ""), str(h.get("artist") or "")
         return bool(album and artist and title and who) and mc.title_sim(album, title) >= ORN_MIN_SIM and \
             mc.artist_sim(artist, who) >= ORN_MIN_SIM
+
+    @staticmethod
+    def _folder_names_agree(g: Group, h) -> bool:
+        """IDX-1 (decision 17: "the files' or folder's names agree"): the album's folder names release
+        H's title (_names_release) and its artist - the folder's own name or its parent's, the artist's
+        folder. Never Various Artists, never a title of one word under four letters."""
+        folder = Path(g.folder)
+        title, who = str(h.get("title") or ""), str(h.get("artist") or "")
+        if not title or not who or ma._VARIOUS_HEAD.fullmatch(who.strip()) or len(_title_fold(title)) < 4:
+            return False
+        if not _names_release(folder.name, title):
+            return False
+        return _artist_folder(folder.parent, who) or f" {_title_fold(who)} " in f" {_title_fold(folder.name)} "
 
     @classmethod
     def _names_disagree(cls, g: Group, h) -> bool:

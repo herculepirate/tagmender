@@ -41,7 +41,12 @@ class F4NamedDiscUnit(unittest.TestCase):
         self.assertFalse(engine._named_disc_agrees(list(reversed(ref)), ref))      # (same total)
         # (a record side's run-in and run-out on its first and last track only)
         self.assertTrue(engine._named_disc_agrees([81_000, 107_000, 138_000, 174_000], ref))
-        self.assertFalse(engine._named_disc_agrees([76_000, 113_000, 138_000, 169_000], ref))
+        # (a record's two sides: side A's run-out and side B's run-in, side by side inside the disc)
+        self.assertTrue(engine._named_disc_agrees([76_000, 113_500, 144_000, 169_000], ref))
+        # (one timing from elsewhere, a tenth of itself at most - as the index's own comparison)
+        self.assertTrue(engine._named_disc_agrees([76_000, 99_000, 138_000, 169_000], ref))
+        # (two inner tracks short: another recording)
+        self.assertFalse(engine._named_disc_agrees([76_000, 99_000, 130_000, 169_000], ref))
         # (a medium listing no lengths: never placed on its track count)
         self.assertFalse(engine._named_disc_agrees([76_000, 107_000, 138_000, 169_000], [0, 0, 0, 0]))
         self.assertFalse(engine._named_disc_agrees([76_000, 107_000, 138_000], ref))
@@ -81,6 +86,23 @@ class F4WrongDisc(s.F1Base):
         meta.update(tags)
         for i, sec in enumerate(OTHER):
             flac(folder, f"{i + 1:02d}.flac", sec, freq=1200 + 37 * i, title=f"Other {i}", track=str(i + 1), **meta)
+
+    def test_F4_IDX1_a_record_rip_placed_by_name_its_folder_naming_the_release(self):
+        # (c0610: a box's record rip, disc 4 off by its run-in and run-out; the files' tags name
+        # another album, the folders name the release and its artist: decision 17's folder's names)
+        top = self.lib / "Miles Davis" / "1988 - Gathered"
+        for k in range(4):
+            self.box_disc(top, f"Disc {k + 1}", k, 7.0 if k == 3 else 0.0, (0, 3),
+                          album="The Best Of", artist="Miles Davis", albumartist="Miles Davis")
+        (gid,) = self.build([("Gathered", BOX4)])
+        props = self.engine(s.t10.DiscHttp(mb=[s.box_release(gid, "Gathered", BOX4)])).proposals(self.lib)
+        self.assertEqual([(p.status, p.release_id, len(p.files)) for p in props], [("identified", gid, 16)],
+                         [(p.reason, p.why) for p in props])
+
+    def test_F4_three_track_record_side_speed_agrees(self):
+        # (c0541: a record's three long tracks, its speed 0.8 % slow and a run-out: the index's 3 %)
+        self.assertTrue(engine._named_disc_agrees([631_394, 815_503, 1_541_815], [632_000, 809_000, 1_554_000]))
+        self.assertFalse(engine._named_disc_agrees([815_503, 631_394, 1_541_815], [632_000, 809_000, 1_554_000]))
 
     def test_F4_IDX1_a_disc_4_of_another_recording_is_never_placed(self):
         top = self.lib / "Stuff" / "1988 - Gathered"

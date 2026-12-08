@@ -101,7 +101,7 @@ def ground_truth(skel: dict) -> list[dict]:
         if dg:
             g["discogs"].add(dg)
         g["rg"].update(x.lower() for x in _vals(t.get("musicbrainz_releasegroupid")))
-        g["master"].update(_vals(t.get("discogs_master_id")))
+        g["master"].update(_vals(t.get("discogs_master_id")) + _vals(t.get("discogs_master_release_id")))
         mark = next((_first(v) for k, v in t.items() if k.lower() == "tagmender"), "")
         g["marks"].append(mark)
     out = []
@@ -184,7 +184,9 @@ def _claims(album: dict, fe: dict, now: dict, variant: str) -> set:
         else:
             vals = []
         out.update((prov, (v.lower() if prov == "mb" else v)) for v in vals[:1])
-    if album.get("release_id"):
+    # (an unresolved album's release_id is its closest candidate, shown for review - not written,
+    # not claimed; what it writes is in its files' changes)
+    if album.get("release_id") and album.get("tier") != "unresolved":
         prov = "discogs" if str(album.get("provider") or "").lower().startswith("discogs") else "mb"
         rid = album["release_id"]
         out.add((prov, rid.lower() if prov == "mb" else rid))
@@ -234,15 +236,22 @@ def score_group(g: dict, kind: str, brief: dict, tags_now: dict, variant: str, a
     if any(a.get("tier") in ("unresolved", None) and a.get("status") not in ("ignored", "skipped") for a in albums):
         flags.append("unresolved")
     want = {("mb", x) for x in g["mb"]} | {("discogs", x) for x in g["discogs"]}
+
+    def desc(p, x):
+        """'prov id' and, when looked up, the release's title and barcode."""
+        got = album_keys(p, x) if album_keys else set()
+        info = [k.split(":", 1)[1] for k in sorted(got) if k.startswith(("title:", "barcode:"))]
+        return f"{p} {x}" + (f" ({', '.join(info)})" if info else "")
     claim_v = None
     if kind == "soundboard" and not g["named"]:
         claim_v = "WRONG" if claims else "no_release"
         if claims:
-            detail.append("a soundboard given a release")
+            detail.append("a soundboard given a release: " + "; ".join(desc(p, x) for p, x in sorted(claims)))
     elif not claims:
         claim_v = "no_release"
     elif not g["named"]:
         claim_v = "claimed_unverified"
+        detail.append("the files name no release; claimed " + "; ".join(desc(p, x) for p, x in sorted(claims)))
     else:
         # each release claimed is judged on its own and the worst counts (a box half of which
         # names another album is WRONG even when its other half is right)
@@ -265,16 +274,16 @@ def score_group(g: dict, kind: str, brief: dict, tags_now: dict, variant: str, a
                 each.append("right_release")           # (the claim's twin on the other database)
             elif {k for k in got if k.startswith(("rg:", "master:"))} & named_albums:
                 each.append("right_album")
-                detail.append(f"another pressing of the album: claimed {p} {x}")
+                detail.append(f"another pressing of the album: claimed {desc(p, x)}")
             elif any(k.startswith("error:") for k in got):
                 each.append("claimed_unverified")
                 detail.append(f"claimed {p} {x}: its album could not be looked up")
             else:
                 each.append("WRONG")
-                detail.append(f"a different album: claimed {p} {x}")
+                detail.append(f"a different album: claimed {desc(p, x)}")
         claim_v = min(each, key=ORDER.index)
         if claim_v != "right_release":
-            detail.append("files name " + ", ".join(f"{p} {x}" for p, x in sorted(want)))
+            detail.append("files name " + ", ".join(desc(p, x) for p, x in sorted(want)))
     cands = [claim_v] + [f for f in flags if f in ORDER]
     verdict = min(cands, key=ORDER.index)
     return {"verdict": verdict, "flags": flags, "claimed": sorted(f"{p}:{x}" for p, x in claims),
@@ -295,7 +304,13 @@ def score_folder(kind: str, truth: list, brief: dict | None, tags_now: dict, var
     for g in truth:
         ok_kind = kind if not (kind == "soundboard" and g["named"]) else "box"   # (an official live release)
         gs.append(score_group(g, ok_kind, brief, tags_now, variant, album_keys))
-    return {"right": folder_right(kind, [x["verdict"] for x in gs]), "groups": gs}
+    # the folder as a whole: how many releases its plan names (a box planned as several: its
+    # discs planned apart - right when its files were several albums to begin with)
+    rels = {(a.get("provider"), a.get("release_id")) for a in brief.get("albums") or ()
+            if a.get("release_id") and a.get("tier") != "unresolved"}
+    return {"right": folder_right(kind, [x["verdict"] for x in gs]), "groups": gs,
+            "plan_albums": len(brief.get("albums") or ()), "plan_releases": len(rels),
+            "box_split": kind == "box" and len(rels) > max(1, len(truth))}
 
 
 # --------------------------------------------------------------------------
@@ -316,6 +331,10 @@ class AlbumKeys:
                 import match_albums as ma
                 rel = self.http.get_json(f"https://musicbrainz.org/ws/2/release/{rid}"
                                          f"?inc=release-groups+url-rels&fmt=json", "mb") or {}
+                if rel.get("title"):
+                    out.add(f"title:{rel['title']}")
+                if rel.get("barcode"):
+                    out.add(f"barcode:{rel['barcode']}")
                 rg = (rel.get("release-group") or {}).get("id")
                 if rg:
                     out.add(f"rg:{rg.lower()}")
@@ -333,6 +352,12 @@ class AlbumKeys:
                 det = self.http.get_json(f"https://api.discogs.com/releases/{rid}", "discogs") or {}
                 if det.get("master_id"):
                     out.add(f"master:{det['master_id']}")
+                if det.get("title"):
+                    out.add(f"title:{det['title']}")
+                for i in det.get("identifiers") or ():
+                    if str(i.get("type") or "").lower() == "barcode" and i.get("value"):
+                        out.add(f"barcode:{i['value']}")
+                        break
         except Exception as exc:                           # noqa: BLE001 - an unknown album, said
             out.add(f"error:{type(exc).__name__}")
         self.memo[k] = out
@@ -516,7 +541,8 @@ def report(results: list[dict], started: str, wall: float | None) -> str:
             sc = vv.get("score") or {}
             if sc.get("right"):
                 tot[kind][v] += 1
-            res = []
+            splits[v] += bool(sc.get("box_split"))
+            res = [f"{sc.get('plan_releases', '?')} release(s) in {sc.get('plan_albums', '?')} plan album(s):"]
             for gi, gs in enumerate(sc.get("groups") or ()):
                 vd = gs.get("verdict")
                 wrong[v] += vd == "WRONG"
@@ -530,18 +556,23 @@ def report(results: list[dict], started: str, wall: float | None) -> str:
                     fails.append((n, name, kind, truth_text(r["truth"][gi]) if gi < len(r["truth"]) else "-", v, gs,
                                   vv.get("brief")))
             cells[v] = ("RIGHT" if sc.get("right") else "not right")
-            verd.append("; ".join(res))
+            verd.append(res[0] + " " + "; ".join(res[1:]))
             secs.append(str(vv.get("seconds")))
             reqs.append(str(vv.get("requests")))
         L.append(f"| {n} | {_cell(name)} | {kind} | {truth} | {cells['as_is']} | {cells['no_ids']} | "
                  f"{_cell(' / '.join(verd))} | {' / '.join(secs)} | {' / '.join(reqs)} |")
     L += ["", "## Totals", "", "| | as_is | no_ids |", "|---|---|---|"]
     L.append(f"| boxes right (right release) | {tot['box']['as_is']}/{cnt['box']} | {tot['box']['no_ids']}/{cnt['box']} |")
+    unnamed = sum(1 for r in results if r.get("kind") == "box" and r.get("status") == "ok"
+                  and not any(g["named"] for g in r.get("truth") or ()))
+    if unnamed:
+        L.append(f"| (of the boxes: files naming no release, not judgeable) | {unnamed} | {unnamed} |")
     L.append(f"| soundboards right | {tot['soundboard']['as_is']}/{cnt['soundboard']} | "
              f"{tot['soundboard']['no_ids']}/{cnt['soundboard']} |")
     L.append(f"| right album (another pressing) | {right_album['as_is']} | {right_album['no_ids']} |")
     L.append(f"| wrong albums | {wrong['as_is']} | {wrong['no_ids']} |")
-    L.append(f"| splits | {splits['as_is']} | {splits['no_ids']} |")
+    L.append(f"| splits (an album planned as several; a box as more releases than it has albums) | "
+             f"{splits['as_is']} | {splits['no_ids']} |")
     L.append(f"| wrong moves | {moves['as_is']} | {moves['no_ids']} |")
     secs = [float((r.get("variants") or {}).get(v, {}).get("seconds") or 0) for r in results for v in VARIANTS]
     reqs = [int((r.get("variants") or {}).get(v, {}).get("requests") or 0) for r in results for v in VARIANTS]
@@ -578,6 +609,32 @@ def report(results: list[dict], started: str, wall: float | None) -> str:
     return "\n".join(L) + "\n"
 
 
+def rescore(todo, out: Path, roots) -> None:
+    """Each saved result scored again from its saved plans and skeleton (no planning)."""
+    import engine
+    import profiles as pf
+    keys = None
+    for folder, kind in todo:
+        cdir = out / rl.case_id(folder)
+        rp, sp = cdir / "result.json", cdir / "skeleton.json"
+        if not rp.is_file() or not sp.is_file():
+            continue
+        r = rl.read_json(rp)
+        if r.get("status") != "ok":
+            continue
+        if keys is None:
+            keys = AlbumKeys(engine.Engine(pf.load(r["profile"])).http)
+        skel = rl.read_json(sp)
+        tags_now = {e["rel"]: e.get("tags") or {} for e in skel["files"] if e.get("kind") == "audio"}
+        r["truth"] = ground_truth(skel)
+        for variant, v in r["variants"].items():
+            v["score"] = score_folder(kind, r["truth"], v["brief"], tags_now, variant, keys)
+        r["album_keys"] = {f"{p}:{x}": sorted(k) for (p, x), k in keys.memo.items()}
+        r["rescored"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        rl.write_json(rp, r)
+        say(f"rescored {cdir.name}: " + " ".join(f"{v}:{r['variants'][v]['score']['right']}" for v in r["variants"]))
+
+
 # --------------------------------------------------------------------------
 
 def main(argv=None):
@@ -587,6 +644,8 @@ def main(argv=None):
     ap.add_argument("--only", default="", help="only folders whose path contains TEXT")
     ap.add_argument("--redo", action="store_true", help="plan again folders with a result")
     ap.add_argument("--report-only", action="store_true", help="write REPORT.md from the results there")
+    ap.add_argument("--rescore", action="store_true",
+                    help="score the saved plans again (no planning; the release lookups through TagMender's Http)")
     a = ap.parse_args(argv)
     out = Path(a.out).resolve()
     for lib in ("/media", "/mnt"):
@@ -597,16 +656,20 @@ def main(argv=None):
     todo = [(f, "box") for f in pick.get("boxes") or ()] + [(f, "soundboard") for f in pick.get("soundboards") or ()]
     started = time.strftime("%Y-%m-%d %H:%M:%S")
     t0 = time.time()
-    if not a.report_only:
-        # TagMender's state apart (its cache is read from the user's, never written); the rest is
-        # this computer's: settings, credentials, profiles, the local MusicBrainz/Discogs data
-        user_cache = Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "tagmender" / "cache.sqlite"
-        os.environ["XDG_STATE_HOME"] = str(out / "_state")
-        os.environ["TAGMENDER_NO_PLUGINS"] = "1"
-        os.environ.setdefault("TAGMENDER_DISCOGS_PLUGIN", str(_ROOT / "plugins_builtin" / "discogs"))
-        os.environ.pop("TAGMENDER_PACE_ALONE", None)
-        cfg_p = rl.HOME / "config.json"
-        roots = json.loads(cfg_p.read_text(encoding="utf-8"))["roots"] if cfg_p.is_file() else []
+    # TagMender's state apart (its cache is read from the user's, never written); the rest is
+    # this computer's: settings, credentials, profiles, the local MusicBrainz/Discogs data
+    user_cache = Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser() / "tagmender" / "cache.sqlite"
+    os.environ["XDG_STATE_HOME"] = str(out / "_state")
+    os.environ["TAGMENDER_NO_PLUGINS"] = "1"
+    os.environ.setdefault("TAGMENDER_DISCOGS_PLUGIN", str(_ROOT / "plugins_builtin" / "discogs"))
+    os.environ.pop("TAGMENDER_PACE_ALONE", None)
+    cfg_p = rl.HOME / "config.json"
+    roots = json.loads(cfg_p.read_text(encoding="utf-8"))["roots"] if cfg_p.is_file() else []
+    meta_p = out / "run.json"
+    meta = rl.read_json(meta_p) if meta_p.is_file() else {}
+    if a.rescore:
+        rescore(todo, out, roots)
+    elif not a.report_only:
         fps = seed_fp(user_cache)
         counter = Counter()
         undo = counter.install()
@@ -634,6 +697,8 @@ def main(argv=None):
                                for v in VARIANTS))
         finally:
             undo()
+        meta = {"started": started, "wall": round(time.time() - t0, 1)}
+        rl.write_json(meta_p, meta)
     results = []
     for folder, kind in todo:
         rp = out / rl.case_id(folder) / "result.json"
@@ -641,7 +706,7 @@ def main(argv=None):
             results.append(rl.read_json(rp))
         else:
             results.append({"status": "not run", "kind": kind, "folder": folder})
-    (out / "REPORT.md").write_text(report(results, started, None if a.report_only else time.time() - t0),
+    (out / "REPORT.md").write_text(report(results, meta.get("started", started), meta.get("wall")),
                                    encoding="utf-8")
     say(f"report: {out / 'REPORT.md'}")
     return 0

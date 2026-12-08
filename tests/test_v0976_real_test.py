@@ -119,6 +119,10 @@ class RealTestScoring(unittest.TestCase):
         self.assertEqual(r["groups"][0]["verdict"], "held")
         r = self.score(self.box_skel, "box", self.plan(self.box_rels, "", tier="unresolved", dst="SRC"))
         self.assertEqual(r["groups"][0]["verdict"], "unresolved")
+        # an unresolved album's closest candidate (shown for review, not written) is no claim
+        r = self.score(self.box_skel, "box", self.plan(self.box_rels, OTHER_ALBUM, tier="unresolved", dst="SRC"))
+        self.assertEqual(r["groups"][0]["verdict"], "unresolved")
+        self.assertEqual(r["groups"][0]["claimed"], [])
         # no release claimed (no_ids); in as_is the files' own IDs, kept, still name the release
         r = self.score(self.box_skel, "box", self.plan(self.box_rels, "", tier="album_only"))
         self.assertEqual(r["groups"][0]["verdict"], "no_release")
@@ -128,6 +132,30 @@ class RealTestScoring(unittest.TestCase):
         brief = self.plan(self.box_rels, "", tier="album_only", ids={"musicbrainz_albumid": []})
         r = self.score(self.box_skel, "box", brief, variant="as_is")
         self.assertEqual(r["groups"][0]["verdict"], "no_release")
+
+    def test_box_of_albums_planned_as_releases(self):
+        # a box folder whose files are four albums: four releases is no split, five would be
+        skel = {"files": [{"rel": f"{d}/0{t}.flac", "kind": "audio",
+                           "tags": {"album": f"Album {d}", "albumartist": "Band",
+                                    "discogs_master_release_id": "55" if d == 1 else ""}}
+                          for d in range(1, 5) for t in (1, 2)]}
+        truth = rt.ground_truth(skel)
+        self.assertEqual(len(truth), 4)
+        self.assertEqual(truth[0]["master"], ["55"])            # (the Discogs plugin's master tag)
+        brief = {"albums": [{"tier": "exact", "provider": "musicbrainz", "release_id": f"r{d}", "files":
+                             [{"rel": f"{d}/0{t}.flac", "dst": f"DEST/Band/Album {d}/0{t}.flac", "ids": {}}
+                              for t in (1, 2)]} for d in range(1, 5)]}
+        sc = rt.score_folder("box", truth, brief, {}, "no_ids", None)
+        self.assertEqual(sc["plan_releases"], 4)
+        self.assertFalse(sc["box_split"])
+        self.assertEqual({g["verdict"] for g in sc["groups"]}, {"claimed_unverified"})
+        self.assertFalse(sc["right"])
+        brief["albums"][0]["files"][1]["dst"] = "DEST/Band/Other/02.flac"
+        brief["albums"].append({"tier": "exact", "provider": "musicbrainz", "release_id": "r9",
+                                "files": [brief["albums"][0]["files"].pop()]})
+        sc = rt.score_folder("box", truth, brief, {}, "no_ids", None)
+        self.assertTrue(sc["box_split"])
+        self.assertIn("split", sc["groups"][0]["flags"])
 
     def test_soundboard_verdicts(self):
         r = self.score(self.sbd_skel, "soundboard", self.plan(self.sbd_rels, "", tier="album_only"))

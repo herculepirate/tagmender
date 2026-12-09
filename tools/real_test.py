@@ -123,16 +123,25 @@ def corrected_truth(truth: list[dict], fix: dict | None) -> list[dict]:
     if not fix:
         return truth
     out = []
+    why = fix.get("why") or "corrected by the owner"
     for g in truth:
-        if g["named"]:
-            g = dict(g, mb=sorted(x.lower() for x in fix.get("mb") or ()),
-                     discogs=sorted(str(x) for x in fix.get("discogs") or ()),
-                     resolved=False, corrected=fix.get("why") or "corrected by the owner")
+        # ("researched": the right release looked up for files naming none, as the owner asked
+        # 2026-12-09; "none": no database lists the copy's release, or nothing of it proves one,
+        # so no release written is right and any release claimed is not)
+        if g["named"] or fix.get("researched"):
+            if fix.get("none"):
+                g = dict(g, named=False, mb=[], discogs=[], resolved=False, expect_none=True, corrected=why)
+            else:
+                g = dict(g, named=True, mb=sorted(x.lower() for x in fix.get("mb") or ()),
+                         discogs=sorted(str(x) for x in fix.get("discogs") or ()),
+                         resolved=False, corrected=why)
         out.append(g)
     return out
 
 
 def truth_text(g: dict) -> str:
+    if g.get("expect_none"):
+        return f"no release (researched: {g['corrected']})"
     if not g["named"]:
         return "none named"
     ids = [f"MB {x}" for x in g["mb"]] + [f"Discogs {x}" for x in g["discogs"]]
@@ -321,6 +330,8 @@ def score_folder(kind: str, truth: list, brief: dict | None, tags_now: dict, var
     gs, kinds = [], []
     for g in truth:
         ok_kind = kind if not (kind == "soundboard" and g["named"]) else "box"   # (an official live release)
+        if g.get("expect_none"):
+            ok_kind = "soundboard"                    # (researched: no release is the right answer)
         kinds.append(ok_kind)
         gs.append(score_group(g, ok_kind, brief, tags_now, variant, album_keys))
     # the folder as a whole: how many releases its plan names (a box planned as several: its
@@ -573,8 +584,9 @@ def report(results: list[dict], started: str, wall: float | None) -> str:
                 moves[v] += "wrong_move" in (gs.get("flags") or ())
                 right_album[v] += vd == "right_album"
                 res.append(f"{vd}" + (f" [{','.join(gs['claimed'])}]" if gs.get("claimed") else ""))
-                ok = (RIGHT_BOX if kind == "box" or (r["truth"][gi]["named"] if gi < len(r["truth"]) else False)
-                      else RIGHT_SOUNDBOARD | RIGHT_BOX)
+                tg = r["truth"][gi] if gi < len(r["truth"]) else {}
+                ok = (RIGHT_SOUNDBOARD if tg.get("expect_none")
+                      else RIGHT_BOX if kind == "box" or tg.get("named") else RIGHT_SOUNDBOARD | RIGHT_BOX)
                 if vd not in ok:
                     fails.append((n, name, kind, truth_text(r["truth"][gi]) if gi < len(r["truth"]) else "-", v, gs,
                                   vv.get("brief")))
@@ -587,7 +599,7 @@ def report(results: list[dict], started: str, wall: float | None) -> str:
     L += ["", "## Totals", "", "| | as_is | no_ids |", "|---|---|---|"]
     L.append(f"| boxes right (right release) | {tot['box']['as_is']}/{cnt['box']} | {tot['box']['no_ids']}/{cnt['box']} |")
     unnamed = sum(1 for r in results if r.get("kind") == "box" and r.get("status") == "ok"
-                  and not any(g["named"] for g in r.get("truth") or ()))
+                  and not any(g["named"] or g.get("expect_none") for g in r.get("truth") or ()))
     if unnamed:
         L.append(f"| (of the boxes: files naming no release, not judgeable) | {unnamed} | {unnamed} |")
     L.append(f"| soundboards right | {tot['soundboard']['as_is']}/{cnt['soundboard']} | "

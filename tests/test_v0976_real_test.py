@@ -105,6 +105,21 @@ class RealTestScoring(unittest.TestCase):
         self.assertEqual([g["named"] for g in sbd], [False])          # (a folder naming none stays none)
         self.assertEqual(rt.corrected_truth(rt.ground_truth(self.box_skel), None)[0]["mb"], [BOX])
 
+    def test_researched_truth_for_files_naming_none(self):
+        # the owner 2026-12-09: look the right release up; a researched answer judges files naming none
+        tags = self.tags(self.sbd_skel)
+        truth = rt.corrected_truth(rt.ground_truth(self.sbd_skel), {"mb": [BOX], "researched": True, "why": "DGM"})
+        self.assertEqual((truth[0]["named"], truth[0]["mb"]), (True, [BOX]))
+        self.assertTrue(rt.score_folder("soundboard", truth, self.plan(self.sbd_rels, BOX), tags, "as_is", keys)["right"])
+        self.assertFalse(rt.score_folder("soundboard", truth, self.plan(self.sbd_rels, "", tier="album_only"), tags, "as_is", keys)["right"])
+        # researched "none": no release written is right, a release claimed is not - for a box too
+        none = rt.corrected_truth(rt.ground_truth(self.box_skel), {"none": True, "researched": True, "why": "download"})
+        self.assertTrue(none[0]["expect_none"])
+        self.assertIn("no release (researched: download)", rt.truth_text(none[0]))
+        btags = self.tags(self.box_skel)
+        self.assertTrue(rt.score_folder("box", none, self.plan(self.box_rels, "", tier="album_only"), btags, "no_ids", keys)["right"])
+        self.assertFalse(rt.score_folder("box", none, self.plan(self.box_rels, BOX), btags, "no_ids", keys)["right"])
+
     def test_box_verdicts(self):
         r = self.score(self.box_skel, "box", self.plan(self.box_rels, BOX))
         self.assertTrue(r["right"])

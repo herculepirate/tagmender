@@ -1978,7 +1978,7 @@ def _folder_code_pick(conn, album, holders, guess, carriers=()) -> dict | None:
     return None
 
 
-def _proven_over_named(prop, files, named, gid) -> None:
+def _proven_over_named(prop, files, named, gid, by="your copy's disc IDs prove") -> None:
     """TAG-3 (review P5, 2026-12-07): an index pick your copy's disc IDs prove (_holders_ranked) over the
     MusicBrainz release your FILES name (NAMED, their IDs): its release ID replaces theirs whatever
     the score (release_proven_over: the plan writes at the replace threshold) - never the old ID left
@@ -1999,7 +1999,7 @@ def _proven_over_named(prop, files, named, gid) -> None:
     names = " and ".join(planmod.RELEASE_ID_WORDS[f] for f in sorted(clash))
     ids = "; ".join(", ".join(clash[k]) for k in sorted(clash))
     prop.notes = list(prop.notes or []) + [
-        f"your files' {names} names another pressing ({ids}); your copy's disc IDs prove MusicBrainz release "
+        f"your files' {names} names another pressing ({ids}); {by} MusicBrainz release "
         f"{gid}, so this release's tags replace that pressing's (TAG-3)"]
 
 
@@ -4421,7 +4421,7 @@ class Engine:
                 f"MusicBrainz release {gid} alone - that pressing"
                 f"{', by its catalogue number (REL-2)' if by_code == 1 else ''}; the others: {', '.join(others)}"]
             if by_code == 2:
-                _proven_over_named(got, g.files[:1], named, gid)
+                _proven_over_named(got, g.files[:1], named, gid, by="your folder's barcode proves")
             else:
                 got.pressing_tier = "catalogue"
                 got.pressing_notes = catalogue_note({"code": code["code"], "pick": code["pick"]})

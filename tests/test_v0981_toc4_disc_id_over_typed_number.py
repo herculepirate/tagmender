@@ -1,0 +1,123 @@
+"""TOC-4 (mine, 2026-12-09, open to the owner): your copy's exact disc ID outranks a catalogue
+number typed into the folder name or the rip log's paths. Found on the owner's real test: Blank &
+Jones - So80s (So Eighties) Vol. 3 [3CD], three EAC logs with full TOCs whose disc IDs are all on
+MusicBrainz e5d3936d (Soulfood SCD 0317), while the logs' output path says "(SC 0317)" - the
+number MusicBrainz lists on b2ef9865, a later entry sharing the barcode and the lengths that lists
+no disc ID. The typed number left the release carrying your disc IDs out ("folder catalogue number
+is not on it") and the album was tagged album only. Synthetic candidates only."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import match_core as mc  # noqa: E402
+
+UPC = "814281010050"
+TITLES = ["Need You Tonight", "Fade To Grey", "I Don't Want Your Love", "Big Love", "Lost Again", "Major Tom"]
+SECS = (261.0, 359.0, 231.4, 213.0, 352.8, 281.3)
+TYPED = mc.norm_code("SC 0317")
+LEFT_OUT = "folder catalogue number is not on it"
+
+
+def _cand(id_, catno, **kw):
+    c = {"source": "mb", "id": id_, "url": "", "artist": "Blank & Jones", "title": "So80s (So Eighties) 3",
+         "year": 2010, "date": "2010-09-03", "country": "DE", "label": "Soulfood",
+         "catnos": {mc.norm_code(catno)}, "barcodes": {UPC}, "disc_count": 1, "formats": {"cd"},
+         "release_group": "rg", "tracks": [{"disc": 1, "title": t, "secs": s} for t, s in zip(TITLES, SECS)]}
+    c.update(kw)
+    return c
+
+
+def _album(proven=("mb-scd",), **kw):
+    # the number is the log's (CAT-13: its output folder, read as the folder name's - R3), no barcode
+    a = {"artist": "Blank & Jones", "title": "So80s (So Eighties) Vol. 3", "year": 2010, "discs": 1,
+         "folder": "2010 - Blank & Jones pres. So80s (So Eighties) Vol. 3 [3CD]",
+         "tracks": [{"disc": 1, "num": i + 1, "title": t, "secs": s} for i, (t, s) in enumerate(zip(TITLES, SECS))],
+         "barcodes": set(), "ocr_barcodes": [], "catnos": {TYPED}, "catnos_from_folder": {TYPED},
+         "catnos_typed": {TYPED}, "catnos_from_logs": [TYPED], "rip_log_toc": True,
+         "toc_releases": set(proven), "exact_toc_releases": set(proven)}
+    a.update(kw)
+    return a
+
+
+CFG = dict(mc.DEFAULT_CFG, preferred_countries=["DE"])
+
+
+def _res(album, *cands):
+    scored = [mc.score_candidate(album, c, CFG) for c in cands]
+    return dict(mc.classify(scored, CFG), scored=scored)
+
+
+def _left_out(res):
+    """How many releases classify's note on its pick says the typed number left out (0: none)."""
+    for n in res["best"]["notes"]:
+        if n.endswith(f"release(s) left out: {LEFT_OUT}"):
+            return int(n.split()[0])
+    return 0
+
+
+class TOC4DiscIdOverTypedNumber(unittest.TestCase):
+    def cands(self):
+        # e5d3936d (SCD 0317, your disc IDs), b2ef9865 (SC 0317, the typed number, no disc ID), and a
+        # rival pressing of the same album with the same lengths, another barcode and other disc IDs
+        return (_cand("mb-sc", "SC 0317", year=2010, date="2010"),
+                _cand("mb-scd", "SCD 0317"),
+                _cand("mb-rival", "EDEL 0042", barcodes={"4029759000001"}, country="AT"))
+
+    def test_TOC4_your_disc_id_is_not_left_out_for_a_typed_number(self):
+        # conflicting clues and nothing else: your disc IDs on one, the number typed on the other.
+        # The release carrying your disc IDs stays a candidate (nothing left out); the matcher's
+        # weights (EVI-1) still rank the number's release first, and PRF-1 proves neither - the
+        # album only, the conflict never settled silently
+        # (the rival, with neither your disc IDs nor the number, is left out as before)
+        res = _res(_album(), *self.cands())
+        self.assertEqual(_left_out(res), 1, res["best"]["notes"])
+        self.assertEqual((res["best"]["cand"]["id"], res["runner_up"]["cand"]["id"]), ("mb-sc", "mb-scd"), res["why"])
+        self.assertEqual(mc.pressing_proven(res["best"], res["scored"]), 0)
+
+    def test_TOC4_the_typed_numbers_release_is_no_proof_over_your_disc_id(self):
+        res = _res(_album(), *self.cands())
+        sc, scd = (next(s for s in res["scored"] if s["cand"]["id"] == i) for i in ("mb-sc", "mb-scd"))
+        self.assertEqual((mc.copy_proves(sc), mc.copy_proves(scd)), (1, 3))
+        self.assertEqual(mc.pressing_proven(scd, res["scored"]), 3)
+
+    def test_TOC4_with_the_rip_logs_date_the_later_entry_goes(self):
+        # (the real case: b2ef9865 dated 2015, the logs 2011 - DAT-3 leaves it out now that the
+        # release carrying your disc IDs is there to take its place)
+        res = _res(_album(rip_log_year=2011), _cand("mb-sc", "SC 0317", year=2015, date="2015"),
+                   _cand("mb-scd", "SCD 0317"), _cand("mb-rival", "EDEL 0042", barcodes={"4029759000001"}))
+        self.assertEqual((res["status"], res["best"]["cand"]["id"]), ("auto", "mb-scd"), res["why"])
+        self.assertEqual(mc.pressing_proven(res["best"], res["scored"]), 3)
+
+    def test_TOC4_with_discogs_beside_it(self):
+        # (Discogs lists SC 0317 on both its entries: 2499803 of 2010, which e5d3936d links - your
+        # disc IDs through it - and the 2015 repress 8554591; combined, MusicBrainz's release
+        # carrying your disc IDs and its Discogs twin, proven)
+        a = _album(rip_log_year=2011, toc_discogs={"2499803"})
+        mb = _res(a, _cand("mb-sc", "SC 0317", year=2015, date="2015", discogs_ids=["8554591"]),
+                  _cand("mb-scd", "SCD 0317", discogs_ids=["2499803"]))
+        dg = _res(a, _cand("8554591", "SC 0317", source="discogs", year=2015, date="2015-11"),
+                  _cand("2499803", "SC 0317", source="discogs"))
+        self.assertEqual((dg["status"], dg["best"]["cand"]["id"]), ("auto", "2499803"), dg["why"])
+        self.assertEqual((mb["status"], mb["best"]["cand"]["id"]), ("auto", "mb-scd"), mb["why"])
+        self.assertEqual(mc.pressing_proven(mb["best"], mb["scored"], twin=(dg["best"], dg["scored"])), 3)
+        out = mc.combine(mb, dg, ["DE"])                # (the one pressing, from either database)
+        self.assertIn(out["best"]["cand"]["id"], ("mb-scd", "2499803"), out["why"])
+
+    def test_TOC4_conflict_your_disc_id_on_the_numbers_release_too(self):
+        # conflicting clue: your disc IDs on both, the typed number on one: the number decides
+        # between the proven ones, as before (the folder name picks among pressings your copy proves)
+        res = _res(_album(proven=("mb-scd", "mb-sc")), *self.cands())
+        self.assertEqual(res["best"]["cand"]["id"], "mb-sc", res["why"])
+        self.assertEqual(_left_out(res), 2, res["best"]["notes"])
+        self.assertEqual(mc.pressing_proven(res["best"], [res["best"]]), 3)
+
+    def test_TOC4_no_disc_id_the_number_still_leaves_the_other_out(self):
+        # without your disc IDs (a lossy rip, no log): the typed number is the copy's code, as before
+        res = _res(_album(proven=()), *self.cands())
+        self.assertEqual(res["best"]["cand"]["id"], "mb-sc", res["why"])
+        self.assertEqual(_left_out(res), 2, res["best"]["notes"])
+
+
+if __name__ == "__main__":
+    unittest.main()

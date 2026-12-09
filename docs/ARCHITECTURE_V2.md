@@ -968,3 +968,11 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    Left as it is: a copy mixing CD-ripped discs with downloaded ones loses its rebuilt disc IDs (album
    only rather than a pressing - never a false one); the folder's "4CD" still leaves the digital
    release out of the search's candidates. Tests: tests/test_v0981_toc4_digital_not_cd.py.
+   *Amended (mine, 2026-12-09), after review:* TOC-4 was judged per folder read, so in a set of disc
+   folders each planned alone first (DSC-10 / DSC-14 / DSC-22 / SET-1: `_release_set_groups`,
+   `identify_all`) a download's whole-sector disc folder still got its rebuilt disc ID and the box
+   (exact, its barcode). Now the copy is judged whole: every file of the set the folder is part of
+   (`Group.siblings`, `engine._copy_files`, handed to the matcher as `copy_files`: `read_album` ->
+   `copy_not_cd` -> `merge_tocs(no_cd=...)`; `_disc_ids` on the content path likewise). No second
+   notion of a set: the grouping the set code already made. Left as it is (refuted in review): a folder
+   holding only whole-sector discs is indistinguishable from a CD rip without a log.

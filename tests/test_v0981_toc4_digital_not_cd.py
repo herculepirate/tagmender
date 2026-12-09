@@ -165,6 +165,52 @@ class TOC4_DigitalCopyIsNoCD(_Copy, te.Base):
         self.assertEqual(sorted(ma.merge_tocs(infos)), [1, 2])
 
 
+class TOC4_DigitalSetJudgedWhole(_Copy, IDXBase):
+    """Review 2026-12-09: a set of disc folders each planned alone first (DSC-10 "discs":
+    Engine._release_set_groups, identify_all) - the download's whole-sector disc folder read alone
+    looked like a CD rip, got its rebuilt disc ID and the box. TOC-4 is judged over the whole copy:
+    every sibling disc folder of the set (Group.siblings). (IDXBase: no release index left behind.)"""
+
+    def set_copy(self, own_id=None):
+        parent = self.lib / ARTIST / f"{ARTIST} - 1973 - {TITLE} [FLAC]"
+        for n, (lens, part) in enumerate(zip((DISC1, DISC2), ("Part One", "Part Two")), 1):
+            for i, s in enumerate(lens):
+                meta = {"title": f"S{n}{i}", "album": part, "albumartist": ARTIST, "artist": ARTIST,
+                        "track": str(i + 1), "media": "Digital Media", "date": "2023-11-24"}
+                if own_id:
+                    meta["musicbrainz_albumid"] = own_id
+                _flac(parent / f"Disc {n} - {part}" / f"{n}{i + 1:02d}.flac", s, 300 + 40 * n + 10 * i, **meta)
+        self.did2 = disc_id(parent / "Disc 2 - Part Two")
+        self.assertTrue(self.did2)
+        return parent
+
+    def plan_set(self):
+        http = _Http(mb=[_release(self.dig, "Digital Media", "", "[none]", (None, None)),
+                         _release(self.box, "CD", BOX_BARCODE, "ECLEC 1", (OTHER_DISCID, self.did2))])
+        engine._INDEX_CONN.__dict__.clear()
+        eng = self.engine(http)
+        groups = eng.albums_in(self.lib)
+        self.assertEqual({g.set_shape for g in groups}, {"discs"}, [(str(g.folder), g.set_shape, len(g.files)) for g in groups])
+        self.assertEqual([engine._copy_files(g) for g in groups][0], [f for g in groups for f in g.files])
+        props = [p for p in eng.proposals(self.lib) if p.files]
+        build = pl.build(props, eng.profile)
+        written = {k: {v for a in build["albums"] for fe in a["files"]
+                       for v in ((fe.get("changes") or {}).get(k) or ())} for k in ("musicbrainz_albumid", "barcode")}
+        for p in props:
+            self.assertNotTheBox(p, written)
+        self.assertFalse([u for _h, u in http.calls if "/ws/2/discid/" in u], "no disc ID of a download looked up")
+        return props, written
+
+    def test_TOC4_set_of_disc_folders_no_ids_never_the_box(self):
+        self.set_copy()
+        self.plan_set()
+
+    def test_TOC4_set_of_disc_folders_as_is_keeps_the_files_own_release_id(self):
+        self.set_copy(own_id=DIG)
+        _props, written = self.plan_set()
+        self.assertEqual(written["musicbrainz_albumid"] - {DIG}, set())
+
+
 class TOC4_DigitalCopyIsNoCDIndexed(_Copy, IDXBase):
     """The local release index holding both (the real case): the box's disc 2 carries the disc ID."""
 

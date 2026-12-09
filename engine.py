@@ -1867,10 +1867,17 @@ def _box_part(conn, h, hyps, lengths) -> bool:
     return not all(_disc_standalone(conn, ls) for ls in lengths)
 
 
-def _disc_ids(discs) -> list:
+def _copy_files(g) -> list:
+    """TOC-4: every audio file of the copy G is a part of - its set's sibling disc folders'
+    (Group.siblings: DSC-10, DSC-14, SET-1 "index", DSC-11 "albums"), else its own."""
+    return [f for s in (g.siblings or [g]) for f in s.files] if g.siblings else list(g.files)
+
+
+def _disc_ids(discs, copy=()) -> list:
     """REL-2: the disc ID of each disc of DISCS [(folder, its files in order)] - its TOC rebuilt from a
     CD rip's exact lengths (match_albums.disc_tocs) - or None for a disc that is no CD rip, and
-    for every disc of a copy that is none (TOC-4: match_albums.not_cd_rip)."""
+    for every disc of a copy that is none (TOC-4: match_albums.not_cd_rip, judged over DISCS and
+    COPY - every file of the copy they are part of, _copy_files)."""
     out = []
     for _d, fs in discs:
         try:
@@ -1878,7 +1885,7 @@ def _disc_ids(discs) -> list:
         except Exception:                                # noqa: BLE001 - unreadable: no TOC
             infos = None
         out.append(infos)
-    if ma.not_cd_rip([i for infos in out if infos for _p, i in infos]):
+    if ma.copy_not_cd([x for infos in out if infos for x in infos], copy):
         return [None] * len(out)
     return [_toc_id(infos) for infos in out]
 
@@ -4317,7 +4324,7 @@ class Engine:
         alts = alike[:5]
         # (REL-2 1b item 4a, review S3: among those alike, the one whose media carry the copy's disc
         # IDs is its pressing, proven; else an Official release over a Pseudo-Release; else the closest)
-        ids = _disc_ids(discs) if alike_h else []
+        ids = _disc_ids(discs, _copy_files(g)) if alike_h else []
         guess, proven, carriers = _holders_ranked(conn, discs, [(x["gid"], x["mapping"]) for x in [h] + alike_h],
                                                   ids) if alike_h else (h["gid"], False, set())
         # (decision 48, owner 2026-12-08: else your folder's own barcode or catalogue number on one of
@@ -6366,6 +6373,7 @@ class Engine:
         args = argparse.Namespace(ocr=self.ocr, max_images=getattr(self, "ocr_images", 15), process_anyway=False,
                                   use_mb=self.use_mb, rules=self.rules,
                                   use_discogs=self.use_discogs, provider_errors=errors, exclude_files=outside,
+                                  copy_files=_copy_files(g),
                                   use_shops=self.profile.provider_on("web", "shops"),
                                   use_gnudb=self.profile.provider_on("web", "gnudb"),
                                   ai=getattr(self, "ai", None),

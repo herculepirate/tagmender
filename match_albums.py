@@ -2621,14 +2621,17 @@ def flat_layout(album_dir, artist_folder):
     return flat
 
 
-def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, disc_dirs=None):
+def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, disc_dirs=None, copy_files=None):
     """blind=True (validate.py): the files were tagged already, so their release IDs,
     ISRCs, label, catalogue number, barcode, country, date and year came FROM a release
     and would only confirm it. They are ignored; what is left is what an untagged copy
     has: names, track lengths, the audio, the disc TOC, the scans and the folder name.
     disc_dirs ({folder: disc}): folders already shown to be a release's discs (SET-1, DSC-10:
     by every disc's lengths) - a file in one is never a copy of a file in another ("Track
-    04" of two untagged discs, alike in length)."""
+    04" of two untagged discs, alike in length).
+    copy_files: every audio file of the copy this folder is a part of (a DSC-10 / DSC-14 set's
+    sibling disc folders: Engine Group.siblings) - TOC-4 judges whether the copy is a CD rip over
+    all of them, not over this folder alone."""
     files = []
     exclude = {str(x) for x in exclude}
     album_dir = Path(album_dir)
@@ -2925,7 +2928,7 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
     log_year, log_year_from = rip_log_year(album_dir, logs)
     cdtocs = tag_tocs(infos)
     cue_toc = cue_tocs(album_dir, infos)
-    tocs = merge_tocs(infos, log_toc, cue_toc, cdtocs)
+    tocs = merge_tocs(infos, log_toc, cue_toc, cdtocs, no_cd=copy_not_cd(infos, copy_files))   # (TOC-4)
     # TOC-1: the discs whose TOC fits their files to the sector (a log made of another rip or
     # pressing does not): only their disc ID speaks for the files' own lengths
     tocs_fit = sorted(d for d, t in tocs.items()
@@ -3715,6 +3718,21 @@ def not_cd_rip(infos) -> bool:
     return off >= 2
 
 
+def copy_not_cd(infos, copy_files=()) -> bool:
+    """TOC-4 over the whole copy: INFOS (the facts of the files read) and every other file of
+    COPY_FILES (the copy's other parts: a set's sibling disc folders); a file that cannot be read
+    counts as nothing."""
+    mine = {str(p) for p, _i in infos}
+    rest = []
+    for f in copy_files or ():
+        if str(f) not in mine:
+            try:
+                rest.append(read_file(Path(f)))
+            except Exception:                            # noqa: BLE001 - unreadable: no evidence
+                pass
+    return not_cd_rip([i for _p, i in infos] + rest)
+
+
 def disc_tocs(infos):
     """The table of contents of each disc, rebuilt from the tracks' exact
     lengths (as freeDB/MusicBrainz disc IDs are), for CD rips only:
@@ -3742,20 +3760,23 @@ def disc_tocs(infos):
     return out
 
 
-def merge_tocs(infos, *sources):
+def merge_tocs(infos, *sources, no_cd=None):
     """One table of contents per disc: those of the rip logs and cue sheets (in the order
     given, the first wins) where they fit a disc, the ones rebuilt from the tracks'
     lengths for the other discs. A log or cue TOC goes to the disc with as many tracks
     (logs and cue sheets do not say which disc they are; of discs with as many, the one
     closest in length), else to a disc that has no TOC yet. One that fits no disc is left
-    out: that disc's own TOC stands."""
+    out: that disc's own TOC stands. NO_CD (TOC-4): the whole copy is no CD rip, judged by the
+    caller over every part of it (None: over INFOS) - no TOC rebuilt from the lengths."""
     counts, sectors, per_disc = {}, {}, {}
     for _p, i in infos:
         d = i.get("disc_eff", 1)
         counts[d] = counts.get(d, 0) + 1
         per_disc.setdefault(d, []).append(i)
         sectors[d] = sectors.get(d, 0) + (i.get("secs") or 0) * 75
-    out = {} if not_cd_rip([i for _p, i in infos]) else dict(disc_tocs(infos))      # (TOC-4)
+    if no_cd is None:
+        no_cd = not_cd_rip([i for _p, i in infos])
+    out = {} if no_cd else dict(disc_tocs(infos))      # (TOC-4)
     taken = set()
     for source in sources:
         for toc in (source or {}).values():
@@ -10674,7 +10695,8 @@ def _process_album(row, http, cfg, dm, args, full_cfg, started):
     # a mixed folder is matched one album at a time: the engine names the other files
     others = {str(x) for x in getattr(args, "exclude_files", ()) or ()}
     album = read_album(base, row["AlbumArtistFolder"], row["AlbumFolder"],
-                       exclude={str(x) for x in dec.excluded} | others, blind=getattr(args, "blind", False))
+                       exclude={str(x) for x in dec.excluded} | others, blind=getattr(args, "blind", False),
+                       copy_files=getattr(args, "copy_files", None))
     # FLD-2: looked up under the folder name's "Artist - Album" reading when process asks for it
     # (row "FolderReading"); either way process is told a second reading exists
     reading = album.get("folder_reading")

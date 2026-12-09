@@ -936,4 +936,16 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    counts (`decide.copy_barcode`), and a code is counted over every tied pressing listing it before
    any is ruled out: shared, it only narrows; on one that is ruled out, nothing changes. Left as it is:
    an album the search found album-only, whose files name another tied pressing, is not taken over by
-   a folder barcode (the IDX-1 gate before it is unchanged).
+   a folder barcode (the IDX-1 gate before it is unchanged). *Recheck (mine, 2026-12-09):* your own
+   barcodes disagreeing (the folder's and your own tags', or two in the folder: `decide.copy_barcode`
+   finds none) left no barcode to rule pressings out, so a catalogue number promoted a pressing of a
+   third barcode; now no folder code is used then. *The live case (mine, 2026-12-09, open to the
+   owner):* the real "PAblo HONEY" folder, its release IDs stripped (real_test's no_ids), still comes
+   out "closest" - correctly by these rules, not by a missed reading: the folder's RHEADCDX 1 is read
+   (`catnos_folder_own` = rheadcdx1) and is on 8bc2ad8e alone, but (a) your files' tags carry barcode
+   5099969360626 and catalogue number RHEADCDN 1 - MusicBrainz 509ca2da's, which Picard wrote; with the
+   IDs stripped they read as your copy's own, and 8bc2ad8e lists 5099969360428 - and (b) CD ONE's disc
+   ID rebuilt from the files is on no release, while 8bc2ad8e lists another there (CD TWO's is on it and
+   four others). Either is "stronger evidence against" under this decision. Taking 8bc2ad8e would need
+   the owner to rule the folder's number over the tags' barcode, or a rebuilt disc ID found on no
+   release to count as unknown rather than different.

@@ -927,3 +927,13 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    an aligned hit (the album only). One reader of the folder's codes and REL-2's tiers, no second
    decision path. SET-1's sibling-folder sets (`_index_set`) are not changed by this decision. Tests:
    tests/test_v0980_idx1_folder_code.py.
+   *Narrowed (mine, 2026-12-09), after review:* two defects, each found by a probe. (1) Where your copy
+   has a disc ID that no tied pressing carries, a pressing listing other disc IDs on your medium was
+   still picked by the folder's code. Now TOC-3's test (`_lists_other_disc_ids`, taken out of
+   `_holders_ranked` and shared) rules it out: unknown is fine, different never. (2) The tags' barcode
+   counted whoever wrote it, so a barcode Picard copied from its own pick ruled out the other pressing
+   sharing your folder's number and made that number "on one alone". Now only your copy's own barcode
+   counts (`decide.copy_barcode`), and a code is counted over every tied pressing listing it before
+   any is ruled out: shared, it only narrows; on one that is ruled out, nothing changes. Left as it is:
+   an album the search found album-only, whose files name another tied pressing, is not taken over by
+   a folder barcode (the IDX-1 gate before it is unchanged).

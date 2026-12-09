@@ -173,6 +173,38 @@ class IDX1_FolderCodeNoPromotion(_IDX1FolderCode):
         self.assertIn(p.release_id, (g[1], g[2]), p.notes)
         self.assertGuessed(p)
 
+    def test_IDX1_folder_barcode_on_a_pressing_listing_another_disc_id_is_not_promoted(self):
+        # (review 2026-12-09: your disc ID is on none of them; the one carrying your folder's barcode lists
+        # another disc ID on your medium - a different disc: unknown is fine, different never)
+        self.album(folder_name(barcode=BARCODE), cd=True)
+        g = self.pressings(barcodes={4: BARCODE}, discids={4: "AAAAAAAAAAAAAAAAAAAAAAAAAAA-"})
+        _eng, p = self.plan_of(g)
+        self.assertNotEqual(p.release_id, g[4], p.notes)
+        self.assertGuessed(p)
+
+    def test_IDX1_folder_catno_on_a_pressing_listing_another_disc_id_is_not_promoted(self):
+        self.album(folder_name(CATNO), cd=True)
+        g = self.pressings(catnos={4: CATNO}, discids={4: "AAAAAAAAAAAAAAAAAAAAAAAAAAA-"})
+        _eng, p = self.plan_of(g)
+        self.assertNotEqual(p.release_id, g[4], p.notes)
+        self.assertGuessed(p)
+
+    def test_IDX1_folder_catno_on_a_pressing_listing_no_disc_id_is_still_the_catalogue_tier(self):
+        # (your disc ID unknown on every one of them: the folder's number still picks its pressing)
+        self.album(folder_name(CATNO), cd=True)
+        g = self.pressings(catnos={4: CATNO})
+        _eng, p = self.plan_of(g)
+        self.assertEqual((p.release_id, pl.pressing_tier_of(p)), (g[4], "catalogue"), p.notes)
+
+    def test_IDX1_another_taggers_barcode_never_makes_a_shared_catno_one_pressings(self):
+        # (review 2026-12-09: the barcode Picard wrote came from the release it picked - TAG-2 - so it
+        # rules out no pressing: your folder's number on two of them only narrows the tie)
+        g = self.pressings(catnos={2: CATNO, 5: CATNO}, barcodes={2: BARCODE, 5: OTHER_BARCODE})
+        self.album(folder_name(CATNO), barcode=BARCODE, MUSICBRAINZ_ALBUMID=g[2])
+        _eng, p = self.plan_of(g)
+        self.assertGuessed(p)
+        self.assertFalse(any("alone - that pressing" in n for n in p.notes), p.notes)
+
 
 if __name__ == "__main__":
     unittest.main()

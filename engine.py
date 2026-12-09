@@ -1867,24 +1867,48 @@ def _box_part(conn, h, hyps, lengths) -> bool:
     return not all(_disc_standalone(conn, ls) for ls in lengths)
 
 
-def _disc_id_media(conn, discs) -> list:
-    """REL-2 (1b item 4a; review S3, c0370): for each disc of DISCS [(folder, its files in order)] the
-    media {(release gid, position)} of the local release index carrying the disc ID of its TOC,
-    rebuilt from a CD rip's exact lengths (match_albums.disc_tocs); an empty set for a disc that is
-    no CD rip (no TOC) or whose disc ID no medium carries."""
+def _disc_ids(discs) -> list:
+    """REL-2: the disc ID of each disc of DISCS [(folder, its files in order)] - its TOC rebuilt from a
+    CD rip's exact lengths (match_albums.disc_tocs) - or None for a disc that is no CD rip."""
     out = []
     for _d, fs in discs:
         try:
             toc = ma.disc_tocs([(Path(f), dict(ma.read_file(Path(f)), disc_eff=1)) for f in fs]).get(1)
         except Exception:                                # noqa: BLE001 - unreadable: no TOC
             toc = None
-        out.append({(str(g), int(p)) for g, p in conn.execute(
-            "SELECT r.gid, m.position FROM medium_discid d JOIN medium m ON m.id = d.medium "
-            "JOIN release r ON r.id = m.release WHERE d.discid = ?", (ma.mb_discid(toc),))} if toc else set())
+        out.append(ma.mb_discid(toc) if toc else None)
     return out
 
 
-def _holders_ranked(conn, discs, holders) -> tuple:
+def _disc_id_media(conn, discs, ids=None) -> list:
+    """REL-2 (1b item 4a; review S3, c0370): for each disc of DISCS [(folder, its files in order)] the
+    media {(release gid, position)} of the local release index carrying the disc ID of its TOC
+    (IDS: _disc_ids's, read when not given); an empty set for a disc that is no CD rip (no TOC) or
+    whose disc ID no medium carries."""
+    return [{(str(g), int(p)) for g, p in conn.execute(
+        "SELECT r.gid, m.position FROM medium_discid d JOIN medium m ON m.id = d.medium "
+        "JOIN release r ON r.id = m.release WHERE d.discid = ?", (did,))} if did else set()
+        for did in (_disc_ids(discs) if ids is None else ids)]
+
+
+def _mapped_pos(mapping, i) -> int:
+    return int(mapping.get(i, mapping.get(str(i), -1))) if mapping else -1
+
+
+def _lists_other_disc_ids(conn, gid, mapping, media, ids) -> bool:
+    """TOC-3 / TIE-1 (review P4): release GID, holding the copy's discs as MAPPING {disc index:
+    position}, lists disc IDs on a mapped medium, none the copy's (MEDIA: _disc_id_media's) - another
+    disc, not an unknown one; only discs the copy has a disc ID of (IDS: _disc_ids's) count."""
+    for i, did in enumerate(ids):
+        p = _mapped_pos(mapping, i)
+        if did and (str(gid), p) not in media[i] and conn.execute(
+                "SELECT 1 FROM medium_discid d JOIN medium m ON m.id = d.medium JOIN release r "
+                "ON r.id = m.release WHERE r.gid = ? AND m.position = ? LIMIT 1", (gid, p)).fetchone():
+            return True
+    return False
+
+
+def _holders_ranked(conn, discs, holders, ids=None) -> tuple:
     """REL-2 (1b item 4a; review S3, c0370): the pick among HOLDERS [(gid, {disc index: position})],
     the releases holding every disc of DISCS alike, the closest first: (gid, proven, carriers) - the one
     whose media carry the copy's disc ID of every disc there, when it is the only one (proven: the
@@ -1894,29 +1918,22 @@ def _holders_ranked(conn, discs, holders) -> tuple:
     CARRIERS: the gids carrying the disc IDs. TOC-3 / TIE-1 (review P4, 2026-12-07): a holder (no
     Pseudo-Release) whose mapped media list no disc ID is unknown, not another disc - the only carrier
     is then no proof: the closest carrier, else the closest unknown, a guess; a holder listing other
-    disc IDs there is excluded."""
+    disc IDs there is excluded (_lists_other_disc_ids). IDS: _disc_ids(DISCS), read when not given."""
     if len(holders) < 2:
         return (holders[0][0] if holders else None), False, set()
-    media = _disc_id_media(conn, discs)
-
-    def pos(mapping, i):
-        return int(mapping.get(i, mapping.get(str(i), -1))) if mapping else -1
+    ids = _disc_ids(discs) if ids is None else ids
+    media = _disc_id_media(conn, discs, ids)
     carriers = [(gid, mapping) for gid, mapping in holders
-                if mapping and all((str(gid), pos(mapping, i)) in media[i] for i in range(len(discs)))]
+                if mapping and all((str(gid), _mapped_pos(mapping, i)) in media[i] for i in range(len(discs)))]
     status = {}
     for gid, _m in holders:
         row = conn.execute("SELECT status FROM release WHERE gid = ?", (gid,)).fetchone()
         status[gid] = str((row or [""])[0] or "")
 
-    def lists_ids(gid, p):
-        return conn.execute("SELECT 1 FROM medium_discid d JOIN medium m ON m.id = d.medium JOIN release r "
-                            "ON r.id = m.release WHERE r.gid = ? AND m.position = ? LIMIT 1", (gid, p)).fetchone() \
-            is not None
     cgids = {g for g, _m in carriers}
     # (a non-carrier is excluded when one of its mapped media lists disc IDs, none the copy's; else unknown)
     unknown = [(gid, mapping) for gid, mapping in holders if gid not in cgids and
-               not any((str(gid), pos(mapping, i)) not in media[i] and lists_ids(gid, pos(mapping, i))
-                       for i in range(len(discs)))]
+               not _lists_other_disc_ids(conn, gid, mapping, media, ids)]
     if len(carriers) == 1 and not [g for g, _m in unknown if status[g] != "Pseudo-Release"]:
         return carriers[0][0], True, cgids
     if carriers:
@@ -1929,52 +1946,58 @@ def _holders_ranked(conn, discs, holders) -> tuple:
     return holders[0][0], False, {g for g, _m in carriers}
 
 
-def _folder_code_pick(conn, album, holders, guess, carriers=()) -> dict | None:
+def _folder_code_pick(conn, album, holders, guess, carriers=(), against=()) -> dict | None:
     """IDX-1 / REL-2 (owner, 2026-12-08, decision 48): among HOLDERS (gids holding the discs alike, the
     closest first) the one your folder's own code points to - ALBUM read_album's "folder_barcodes"
     (BAR-14 / BAR-19) and "catnos_folder_own" (the folder's name, as before TagMender's job: REP-1).
-    A barcode on one of them alone: {"gid", "rank": 2, "code"} (proven, as PRF-1's barcode); else a
-    catalogue number on one alone: rank 1 (REL-2's catalogue tier); a code on several: the tie narrowed
-    to those, {"gid": GUESS when among them else the closest, "rank": 0, "gids"}, no promotion; on
-    none: None. Never against stronger evidence: no code read when your tags' barcode is another than
-    your folder's; a holder listing a barcode other than your copy's (folder or tags: unknown is fine,
-    different never) is never picked, nor, where your disc IDs are on some of them (CARRIERS), one
-    they are not on."""
+    A barcode on one of them alone: {"gid", "rank": 2, "code", "pick"} (proven, as PRF-1's barcode);
+    else a catalogue number on one alone: rank 1 (REL-2's catalogue tier); a code on several: the tie
+    narrowed to those, {"gid": GUESS when among them else the closest, "rank": 0, "gids"}, no
+    promotion; on none: None. Counted over every holder listing the code; never against stronger
+    evidence (review 2026-12-09) - the one carrying it is then not picked and nothing changes: the
+    folder's barcode is not read when it is not your copy's own barcode (decide.copy_barcode: your own
+    tags' another; another tagger's barcode is never your copy's - TAG-2); a holder listing a barcode
+    other than your copy's own (unknown is fine, different never), one your disc IDs are not on where
+    they are on some of them (CARRIERS), or one listing other disc IDs than your copy's on its media
+    (AGAINST: _lists_other_disc_ids) is never picked."""
+    import decide
+    mine = mc.barcode_key(decide.copy_barcode(album))
     own_bc = {mc.barcode_key(b) for b in album.get("folder_barcodes") or ()} - {""}
-    tag_bc = {mc.barcode_key(b) for b in album.get("tag_barcodes") or ()} - {""}
+    if mine not in own_bc:
+        own_bc = set()                                   # (your own tags' another barcode, or several)
     catnos = sorted(album.get("catnos_folder_own") or ())
-    if not (own_bc or catnos) or (own_bc and tag_bc and not own_bc & tag_bc):
+    if not (own_bc or catnos):
         return None
-    copy_bc = own_bc | tag_bc
-    pool, facts, pseudo = [], {}, set()
+    cands, facts, pseudo, ok = [], {}, set(), set()
     for gid in holders:
         row = conn.execute("SELECT id, barcode, status FROM release WHERE gid = ?", (str(gid),)).fetchone()
         if not row:
             continue
         bc = mc.barcode_key(row[1])
-        if (copy_bc and bc and bc not in copy_bc) or (carriers and gid not in carriers):
-            continue
         listed = [str(r[0]) for r in conn.execute("SELECT DISTINCT catno FROM release_label WHERE release = ?",
                                                   (row[0],)) if r[0]]
         facts[gid] = {"source": "mb", "id": str(gid), "catnos": sorted(listed), "barcodes": [str(row[1])] if bc else []}
         if str(row[2] or "") == "Pseudo-Release":
             pseudo.add(gid)
-        pool.append(gid)
+        if not ((mine and bc and bc != mine) or (carriers and gid not in carriers) or gid in against):
+            ok.add(gid)
+        cands.append(gid)
     narrowed = None
     for rank, carries in ((2, lambda x: mc.barcode_key((facts[x]["barcodes"] or [""])[0]) in own_bc),
                           (1, lambda x: mc.catnos_agree(catnos, facts[x]["catnos"]))):
         if (rank == 2 and not own_bc) or (rank == 1 and not catnos):
             continue
-        on = [x for x in pool if carries(x)]
+        on = [x for x in cands if carries(x)]
         if len(on) == 1:
             return {"gid": on[0], "rank": rank, "code": "barcode" if rank == 2 else "catalogue number",
-                    "pick": facts[on[0]], "others": [facts[x] for x in holders if x != on[0] and x in facts]}
+                    "pick": facts[on[0]]} if on[0] in ok else None
         if on:
-            pool = narrowed = on
-    if narrowed:
+            cands = narrowed = on
+    fit = [x for x in narrowed or () if x in ok]
+    if fit:
         # (the closest of those - an Official release over a Pseudo-Release, as _holders_ranked's)
-        return {"gid": guess if guess in narrowed else next((x for x in narrowed if x not in pseudo), narrowed[0]),
-                "rank": 0, "gids": narrowed}
+        return {"gid": guess if guess in fit else next((x for x in fit if x not in pseudo), fit[0]),
+                "rank": 0, "gids": fit}
     return None
 
 
@@ -4278,16 +4301,21 @@ class Engine:
         alts = alike[:5]
         # (REL-2 1b item 4a, review S3: among those alike, the one whose media carry the copy's disc
         # IDs is its pressing, proven; else an Official release over a Pseudo-Release; else the closest)
-        guess, proven, carriers = _holders_ranked(conn, discs, [(x["gid"], x["mapping"]) for x in [h] + alike_h]) \
-            if alike_h else (h["gid"], False, set())
+        ids = _disc_ids(discs) if alike_h else []
+        guess, proven, carriers = _holders_ranked(conn, discs, [(x["gid"], x["mapping"]) for x in [h] + alike_h],
+                                                  ids) if alike_h else (h["gid"], False, set())
         # (decision 48, owner 2026-12-08: else your folder's own barcode or catalogue number on one of
         # them alone picks it - proven, or the catalogue tier; on several, the tie narrowed to those;
         # never an aligned hit's: the album only, no pressing)
         code = None
         if alike_h and not proven and not h.get("aligned"):
             try:
+                # (a holder listing other disc IDs than your copy's on its media: another disc - TOC-3)
+                media = _disc_id_media(conn, discs, ids)
+                against = {x["gid"] for x in [h] + alike_h
+                           if _lists_other_disc_ids(conn, x["gid"], x["mapping"], media, ids)}
                 code = _folder_code_pick(conn, ma.read_album(g.folder, g.folder.parent.name, g.folder.name),
-                                         [h["gid"]] + alike, guess, carriers)
+                                         [h["gid"]] + alike, guess, carriers, against)
             except Exception as exc:                     # noqa: BLE001 - unreadable: no code of yours
                 self.log.info("%s: its folder's codes could not be read: %s", g.folder, exc)
             if code:

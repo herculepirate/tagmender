@@ -909,3 +909,43 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    database's result after classify (promoted in its tie) - then the two are combined with the
    profile's country order and release preferences, as the country step combines them. A mark outside
    the tie leaves the country step's pick and status as they were.
+
+48. **Your folder's code decides among pressings the index holds alike (IDX-1, REL-2) (owner,
+   2026-12-08):** asked whether a catalogue number in the folder name should be used where IDX-1 finds
+   several pressings by their lengths alone, the owner answered: "if the catalogue number in the folder
+   name gives you hints towards tagging then yes". Found on "[2009.03.23, RHEADCDX 1] PAblo HONEY [2 CD +
+   DVD, box set, ltd.]" (tags stripped of IDs): the index found seven pressings alike and wrote the one
+   carrying RHEADCDX 1 only as the closest ("inferred", its confidence held below filing), the folder's
+   number never asked - the search path reads it, the content path did not. Now `Engine._content_identify`,
+   when your disc IDs prove none of them, asks `_folder_code_pick` with the folder read as the matcher
+   reads it (`read_album`: BAR-14/BAR-19 barcodes, the folder's own catalogue numbers, its name before
+   TagMender's job - REP-1): a barcode on one of the tied pressings alone proves it (proven, as REL-2
+   (1)); a catalogue number on one alone gives the catalogue tier (REL-2 (2), marked so); a code on
+   several narrows the tie to them, still a guess; on none nothing changes. It never overrides stronger
+   evidence: your tags' barcode another than the folder's (nothing read), a pressing listing another
+   barcode than your copy's (never picked; unknown is fine), your disc ID on some of them (only those),
+   an aligned hit (the album only). One reader of the folder's codes and REL-2's tiers, no second
+   decision path. SET-1's sibling-folder sets (`_index_set`) are not changed by this decision. Tests:
+   tests/test_v0980_idx1_folder_code.py.
+   *Narrowed (mine, 2026-12-09), after review:* two defects, each found by a probe. (1) Where your copy
+   has a disc ID that no tied pressing carries, a pressing listing other disc IDs on your medium was
+   still picked by the folder's code. Now TOC-3's test (`_lists_other_disc_ids`, taken out of
+   `_holders_ranked` and shared) rules it out: unknown is fine, different never. (2) The tags' barcode
+   counted whoever wrote it, so a barcode Picard copied from its own pick ruled out the other pressing
+   sharing your folder's number and made that number "on one alone". Now only your copy's own barcode
+   counts (`decide.copy_barcode`), and a code is counted over every tied pressing listing it before
+   any is ruled out: shared, it only narrows; on one that is ruled out, nothing changes. Left as it is:
+   an album the search found album-only, whose files name another tied pressing, is not taken over by
+   a folder barcode (the IDX-1 gate before it is unchanged). *Recheck (mine, 2026-12-09):* your own
+   barcodes disagreeing (the folder's and your own tags', or two in the folder: `decide.copy_barcode`
+   finds none) left no barcode to rule pressings out, so a catalogue number promoted a pressing of a
+   third barcode; now no folder code is used then. *The live case (mine, 2026-12-09, open to the
+   owner):* the real "PAblo HONEY" folder, its release IDs stripped (real_test's no_ids), still comes
+   out "closest" - correctly by these rules, not by a missed reading: the folder's RHEADCDX 1 is read
+   (`catnos_folder_own` = rheadcdx1) and is on 8bc2ad8e alone, but (a) your files' tags carry barcode
+   5099969360626 and catalogue number RHEADCDN 1 - MusicBrainz 509ca2da's, which Picard wrote; with the
+   IDs stripped they read as your copy's own, and 8bc2ad8e lists 5099969360428 - and (b) CD ONE's disc
+   ID rebuilt from the files is on no release, while 8bc2ad8e lists another there (CD TWO's is on it and
+   four others). Either is "stronger evidence against" under this decision. Taking 8bc2ad8e would need
+   the owner to rule the folder's number over the tags' barcode, or a rebuilt disc ID found on no
+   release to count as unknown rather than different.

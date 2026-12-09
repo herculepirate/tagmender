@@ -1,4 +1,4 @@
-"""TOC-4 (mine, 2026-12-09, open to the owner): your copy's exact disc ID outranks a catalogue
+"""TOC-5 (mine, 2026-12-09, open to the owner): your copy's exact disc ID outranks a catalogue
 number typed into the folder name or the rip log's paths. Found on the owner's real test: Blank &
 Jones - So80s (So Eighties) Vol. 3 [3CD], three EAC logs with full TOCs whose disc IDs are all on
 MusicBrainz e5d3936d (Soulfood SCD 0317), while the logs' output path says "(SC 0317)" - the
@@ -56,7 +56,7 @@ def _left_out(res):
     return 0
 
 
-class TOC4DiscIdOverTypedNumber(unittest.TestCase):
+class TOC5DiscIdOverTypedNumber(unittest.TestCase):
     def cands(self):
         # e5d3936d (SCD 0317, your disc IDs), b2ef9865 (SC 0317, the typed number, no disc ID), and a
         # rival pressing of the same album with the same lengths, another barcode and other disc IDs
@@ -64,7 +64,7 @@ class TOC4DiscIdOverTypedNumber(unittest.TestCase):
                 _cand("mb-scd", "SCD 0317"),
                 _cand("mb-rival", "EDEL 0042", barcodes={"4029759000001"}, country="AT"))
 
-    def test_TOC4_your_disc_id_is_not_left_out_for_a_typed_number(self):
+    def test_TOC5_your_disc_id_is_not_left_out_for_a_typed_number(self):
         # conflicting clues and nothing else: your disc IDs on one, the number typed on the other.
         # The release carrying your disc IDs stays a candidate (nothing left out); the matcher's
         # weights (EVI-1) still rank the number's release first, and PRF-1 proves neither - the
@@ -75,13 +75,13 @@ class TOC4DiscIdOverTypedNumber(unittest.TestCase):
         self.assertEqual((res["best"]["cand"]["id"], res["runner_up"]["cand"]["id"]), ("mb-sc", "mb-scd"), res["why"])
         self.assertEqual(mc.pressing_proven(res["best"], res["scored"]), 0)
 
-    def test_TOC4_the_typed_numbers_release_is_no_proof_over_your_disc_id(self):
+    def test_TOC5_the_typed_numbers_release_is_no_proof_over_your_disc_id(self):
         res = _res(_album(), *self.cands())
         sc, scd = (next(s for s in res["scored"] if s["cand"]["id"] == i) for i in ("mb-sc", "mb-scd"))
         self.assertEqual((mc.copy_proves(sc), mc.copy_proves(scd)), (1, 3))
         self.assertEqual(mc.pressing_proven(scd, res["scored"]), 3)
 
-    def test_TOC4_with_the_rip_logs_date_the_later_entry_goes(self):
+    def test_TOC5_with_the_rip_logs_date_the_later_entry_goes(self):
         # (the real case: b2ef9865 dated 2015, the logs 2011 - DAT-3 leaves it out now that the
         # release carrying your disc IDs is there to take its place)
         res = _res(_album(rip_log_year=2011), _cand("mb-sc", "SC 0317", year=2015, date="2015"),
@@ -89,7 +89,28 @@ class TOC4DiscIdOverTypedNumber(unittest.TestCase):
         self.assertEqual((res["status"], res["best"]["cand"]["id"]), ("auto", "mb-scd"), res["why"])
         self.assertEqual(mc.pressing_proven(res["best"], res["scored"]), 3)
 
-    def test_TOC4_with_discogs_beside_it(self):
+    def later(self):
+        return (_cand("mb-sc", "SC 0317", year=2015, date="2015"), _cand("mb-scd", "SCD 0317"),
+                _cand("mb-rival", "EDEL 0042", barcodes={"4029759000001"}))
+
+    def test_TOC5_tags_naming_the_release_your_disc_id_proves_hold_nothing(self):
+        # (review of 1020ca6: Picard wrote e5d3936d on this EAC rip - the tags agree with the pick
+        # your disc IDs prove, which the typed number did not leave out: no TAG-3 hold, as untagged)
+        a = _album(rip_log_year=2011, tags_by_tagger=True, tag_release_mb={"mb-scd"})
+        res = _res(a, *self.later())
+        self.assertTrue(next(s for s in res["scored"] if s["cand"]["id"] == "mb-scd")["tagger_tagged"])
+        self.assertEqual((res["status"], res["best"]["cand"]["id"]), ("auto", "mb-scd"), res["why"])
+        self.assertFalse(any("written by another tagger" in w for w in res["why"]), res["why"])
+
+    def test_TOC5_tags_naming_the_proven_release_the_number_outscored_keep_the_hold(self):
+        # control: no log date, so the number's release is the pick; the tags name the release your
+        # disc IDs prove - one of the two is wrong, a person decides (TAG-3, as before)
+        a = _album(tags_by_tagger=True, tag_release_mb={"mb-scd"})
+        res = _res(a, *self.cands())
+        self.assertEqual((res["status"], res["best"]["cand"]["id"]), ("review", "mb-sc"), res["why"])
+        self.assertTrue(any("written by another tagger" in w and "mb-scd" in w for w in res["why"]), res["why"])
+
+    def test_TOC5_with_discogs_beside_it(self):
         # (Discogs lists SC 0317 on both its entries: 2499803 of 2010, which e5d3936d links - your
         # disc IDs through it - and the 2015 repress 8554591; combined, MusicBrainz's release
         # carrying your disc IDs and its Discogs twin, proven)
@@ -104,7 +125,7 @@ class TOC4DiscIdOverTypedNumber(unittest.TestCase):
         out = mc.combine(mb, dg, ["DE"])                # (the one pressing, from either database)
         self.assertIn(out["best"]["cand"]["id"], ("mb-scd", "2499803"), out["why"])
 
-    def test_TOC4_conflict_your_disc_id_on_the_numbers_release_too(self):
+    def test_TOC5_conflict_your_disc_id_on_the_numbers_release_too(self):
         # conflicting clue: your disc IDs on both, the typed number on one: the number decides
         # between the proven ones, as before (the folder name picks among pressings your copy proves)
         res = _res(_album(proven=("mb-scd", "mb-sc")), *self.cands())
@@ -112,7 +133,7 @@ class TOC4DiscIdOverTypedNumber(unittest.TestCase):
         self.assertEqual(_left_out(res), 2, res["best"]["notes"])
         self.assertEqual(mc.pressing_proven(res["best"], [res["best"]]), 3)
 
-    def test_TOC4_no_disc_id_the_number_still_leaves_the_other_out(self):
+    def test_TOC5_no_disc_id_the_number_still_leaves_the_other_out(self):
         # without your disc IDs (a lossy rip, no log): the typed number is the copy's code, as before
         res = _res(_album(proven=()), *self.cands())
         self.assertEqual(res["best"]["cand"]["id"], "mb-sc", res["why"])

@@ -950,7 +950,7 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    the owner to rule the folder's number over the tags' barcode, or a rebuilt disc ID found on no
    release to count as unknown rather than different.
 
-49. **Your disc ID is never left out for a catalogue number typed beside it (TOC-4) (mine, 2026-12-09,
+50. **Your disc ID is never left out for a catalogue number typed beside it (TOC-5) (mine, 2026-12-09,
    open to the owner):** a real miss of the owner's 99% test, Blank & Jones - So80s (So Eighties) Vol. 3
    [3CD] (Opus, three EAC logs with full TOCs, ripped February 2011). The logs were read and fit every
    disc; their three disc IDs are all on MusicBrainz e5d3936d (Soulfood, catalogue number listed there
@@ -968,4 +968,12 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    leaves the later entry out and e5d3936d is proven by its disc IDs, exact. Not changed: IDX-1's
    `_disc_ids` rebuilds disc IDs from the files' lengths only, never from the logs (a lossy rip gets
    none there); on this album it changes nothing (b2ef9865 lists no disc ID: TOC-3's unknown, still a
-   guess) and is left for a separate decision. Tests: tests/test_v0981_toc4_disc_id_over_typed_number.py.
+   guess) and is left for a separate decision. Tests: tests/test_v0982_toc5_disc_id_over_typed_number.py.
+   *Narrowed (mine, 2026-12-09), after review of 1020ca6:* TAG-3's hold (another tagger's release
+   that the folder name rules out) still counted the typed number against the release your disc IDs
+   prove when it was the pick itself, so the same album tagged by Picard with e5d3936d was held for
+   review ("the folder name rules that out") while untagged it was exact. Now a tags' release that is
+   the pick, proven by your copy and kept though the number is not on it, is not contradicted; the hold
+   stays for a tags' release that is not the pick (the number's release outscoring the one your disc
+   IDs prove: one of the two is wrong, a person decides). Renamed TOC-5 / decision 50 (TOC-4 and
+   decision 49 went to the parallel Nektar fix).

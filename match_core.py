@@ -6484,7 +6484,7 @@ def classify(scored, cfg):
                 or barcode_agrees(s))
 
     proven_fit = any(proven_by_your_copy(s) and not _says(s) and not format_contradictions(s) for s in scored)
-    # TOC-4 (mine, 2026-12-09, open to the owner): a catalogue number typed into the folder name or
+    # TOC-5 (mine, 2026-12-09, open to the owner): a catalogue number typed into the folder name or
     # the rip log's paths never leaves out the release your copy proves (its exact disc ID, its
     # barcode) when no release your copy proves carries that number: the proof outranks what was
     # typed (PRF-1's order). When one does, the number still picks between them. (Blank & Jones -
@@ -6509,7 +6509,7 @@ def classify(scored, cfg):
         return out
     # The release another tagger's tags name, which the folder name rules out: one of the two
     # is wrong, and nothing of your copy beyond those tags says which. Neither is taken
-    # automatically (a person decides; the folder's pressing still leads the list). (TOC-4: the
+    # automatically (a person decides; the folder's pressing still leads the list). (TOC-5: the
     # number against it counts here even where your disc ID keeps that release in the pool)
     tags_named = [s for s in scored if s.get("tagger_tagged") and folder_says(s, True)]
     tags_against = sorted({f"{s['cand']['id']} ({'; '.join(folder_says(s, True))})" for s in tags_named})
@@ -6775,6 +6775,11 @@ def classify(scored, cfg):
                 {k for x in unproven for k in x["cand"].get("formats") or ()})) + ", so it is taken for a CD"]
 
     why = [best["media_why"]] if best.get("media_why") else []
+    # (TOC-5: the tags' release that is the pick itself, proven by your copy and kept though the
+    # typed number is not on it, is not contradicted - the tags agree with what your copy proves)
+    if tags_named and proven_by_your_copy(best) and not folder_says(best):
+        tags_named = [s for s in tags_named if _key(s) != _key(best)]
+        tags_against = sorted({f"{s['cand']['id']} ({'; '.join(folder_says(s, True))})" for s in tags_named})
     # (not when your copy itself proves the pick and not the tags' release: your exact disc ID on
     # the pick alone says which is right; on both, it says nothing)
     if tags_against and not (proven_by_your_copy(best) and not any(proven_by_your_copy(s) for s in tags_named)):

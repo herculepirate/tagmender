@@ -949,3 +949,30 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    four others). Either is "stronger evidence against" under this decision. Taking 8bc2ad8e would need
    the owner to rule the folder's number over the tags' barcode, or a rebuilt disc ID found on no
    release to count as unknown rather than different.
+49. **A copy that is no CD rip has no disc ID rebuilt from its lengths (TOC-4) (mine, 2026-12-09, open
+   to the owner):** the owner's real test, "Nektar/1973 - Remember The Future [50th Annv 4CD]": the files
+   are the 2023 digital release (MusicBrainz 3eca5201, 4 "Digital Media", 21 tracks, no barcode or
+   catalogue number) and name it in their own tags. TagMender wrote instead the 4CD + Blu-ray box
+   (a21f8e62, barcode 5013929484696, Discogs 28996906), exact, confidence 100 - over the files' own ID
+   (TAG-3 "replace", the score at the threshold) and with the IDs stripped alike. Nothing on the copy
+   carries that barcode. Root cause: discs 3 and 4 of the download are whole CD sectors (cut from the
+   CD's master), discs 1 and 2 are not (7 of 21 tracks off the sector); `disc_tocs` rebuilt a TOC per
+   disc, so discs 3 and 4 had disc IDs - the box's CDs 3 and 4 carry exactly those (a digital release
+   carries none) - and the matcher's "disc TOC" clue (via disc_id) proved the box, REL-2 (1). A TOC
+   rebuilt from lengths proves only that the audio has the CD's lengths, which a download of the same
+   master has too. Now a copy whose CD-quality lossless tracks include two or more that are not whole
+   sectors (MED-24 lets one be trimmed) is no CD rip, and no TOC is rebuilt from its lengths on any
+   disc (`match_albums.not_cd_rip`, in `merge_tocs` and `engine._disc_ids`); a rip log's or cue
+   sheet's TOC is unchanged. The live copy now plans: IDs stripped - album only, the original release
+   (REL-2 (3)); as it is - the files' own 3eca5201 kept (IDX-1's "closest", the files naming it).
+   Left as it is: a copy mixing CD-ripped discs with downloaded ones loses its rebuilt disc IDs (album
+   only rather than a pressing - never a false one); the folder's "4CD" still leaves the digital
+   release out of the search's candidates. Tests: tests/test_v0981_toc4_digital_not_cd.py.
+   *Amended (mine, 2026-12-09), after review:* TOC-4 was judged per folder read, so in a set of disc
+   folders each planned alone first (DSC-10 / DSC-14 / DSC-22 / SET-1: `_release_set_groups`,
+   `identify_all`) a download's whole-sector disc folder still got its rebuilt disc ID and the box
+   (exact, its barcode). Now the copy is judged whole: every file of the set the folder is part of
+   (`Group.siblings`, `engine._copy_files`, handed to the matcher as `copy_files`: `read_album` ->
+   `copy_not_cd` -> `merge_tocs(no_cd=...)`; `_disc_ids` on the content path likewise). No second
+   notion of a set: the grouping the set code already made. Left as it is (refuted in review): a folder
+   holding only whole-sector discs is indistinguishable from a CD rip without a log.

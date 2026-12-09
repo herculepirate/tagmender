@@ -976,3 +976,14 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    `copy_not_cd` -> `merge_tocs(no_cd=...)`; `_disc_ids` on the content path likewise). No second
    notion of a set: the grouping the set code already made. Left as it is (refuted in review): a folder
    holding only whole-sector discs is indistinguishable from a CD rip without a log.
+   *Amended again (mine, 2026-12-09), after a recheck:* (1) a cue sheet of one file per track, each
+   track at its file's start (INDEX 01 00:00:00, as foobar2000 or a download tool writes it), gave the
+   TOC the lengths give, and `merge_tocs` took it where it had dropped its own: the download was filed
+   as the box, proven. Now, for a copy that is no CD rip, `cue_tocs(bare=False)` leaves such a cue
+   out, and a cue TOC equal to the one the lengths rebuild is dropped too; a rip log's TOC, a CDTOC
+   tag and a single-file image's cue (its INDEX 01 lines are track starts) stay. (2) `_copy_files`
+   pooled DSC-11's "albums" clusters ("Album [CD]" beside "Album [WEB]", "Album" beside "Album (2015
+   Remaster)"): separate copies, so a real CD rip lost its rebuilt disc ID to a download beside it.
+   Now only the shapes whose folders are the parts of ONE copy pool (`engine.ONE_COPY_SHAPES`): DSC-10
+   "discs" and "numbered", DSC-22 "titled", DSC-14 "discids", SET-1 "index"; never "albums" (both
+   places that set it: `_one_release_groups` and the DSC-11 copies of one album folder).

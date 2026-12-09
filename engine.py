@@ -1867,10 +1867,19 @@ def _box_part(conn, h, hyps, lengths) -> bool:
     return not all(_disc_standalone(conn, ls) for ls in lengths)
 
 
+# TOC-4: the set shapes whose sibling folders are the parts of ONE copy (its discs): DSC-10 "discs" and
+# "numbered", DSC-22 "titled", DSC-14 "discids", SET-1 "index". Never DSC-11's "albums": album folders
+# whose names may be one release's ("Album [CD]" beside "Album [WEB]") are separate copies until a
+# release proves them one.
+ONE_COPY_SHAPES = ("discs", "numbered", "titled", "discids", "index")
+
+
 def _copy_files(g) -> list:
     """TOC-4: every audio file of the copy G is a part of - its set's sibling disc folders'
-    (Group.siblings: DSC-10, DSC-14, SET-1 "index", DSC-11 "albums"), else its own."""
-    return [f for s in (g.siblings or [g]) for f in s.files] if g.siblings else list(g.files)
+    (Group.siblings, a shape of ONE_COPY_SHAPES), else its own."""
+    if g.siblings and g.set_shape in ONE_COPY_SHAPES:
+        return [f for s in g.siblings for f in s.files]
+    return list(g.files)
 
 
 def _disc_ids(discs, copy=()) -> list:

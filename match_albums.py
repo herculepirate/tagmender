@@ -2927,8 +2927,14 @@ def read_album(album_dir, artist_folder, album_folder, exclude=(), blind=False, 
     # DAT-3: the year your files were ripped, from a dated EAC/XLD log that is of these files
     log_year, log_year_from = rip_log_year(album_dir, logs)
     cdtocs = tag_tocs(infos)
-    cue_toc = cue_tocs(album_dir, infos)
-    tocs = merge_tocs(infos, log_toc, cue_toc, cdtocs, no_cd=copy_not_cd(infos, copy_files))   # (TOC-4)
+    no_cd = copy_not_cd(infos, copy_files)                   # TOC-4: the whole copy judged
+    # (TOC-4: a download's cue sheet that carries nothing beyond its files' lengths - one file per
+    # track, each at its file's start, or the TOC the lengths give - proves no CD either)
+    cue_toc = cue_tocs(album_dir, infos, bare=not no_cd)
+    if no_cd:
+        rebuilt = set(disc_tocs(infos).values())
+        cue_toc = {d: t for d, t in cue_toc.items() if t not in rebuilt}
+    tocs = merge_tocs(infos, log_toc, cue_toc, cdtocs, no_cd=no_cd)
     # TOC-1: the discs whose TOC fits their files to the sector (a log made of another rip or
     # pressing does not): only their disc ID speaks for the files' own lengths
     tocs_fit = sorted(d for d, t in tocs.items()
@@ -4611,9 +4617,11 @@ def clue_failure_notes(album, provider_errors=None):
     return notes
 
 
-def cue_tocs(album_dir, infos):
+def cue_tocs(album_dir, infos, bare=True):
     """Tables of contents from cue sheets: track starts from INDEX 01, the end
-    from the length of the audio (per-track files are added up in order)."""
+    from the length of the audio (per-track files are added up in order). BARE false (TOC-4,
+    a copy that is no CD rip): a cue of one file per track, each track at its file's start
+    (INDEX 01 00:00:00), is left out - its TOC is the files' lengths and nothing more."""
     out = []
     secs_by_name = {Path(p).name.casefold(): i["secs"] for p, i in infos if p is not None}
     track_secs = [i["secs"] for _p, i in infos]
@@ -4635,6 +4643,8 @@ def cue_tocs(album_dir, infos):
         n = sum(len(f["tracks"]) for f in files)
         if not n or n > 99:
             continue
+        if not bare and all(f["tracks"] == [0] for f in files):
+            continue                                   # (TOC-4: lengths only)
         pos, offsets = 0, []
         ok = True
         for k, f in enumerate(files):

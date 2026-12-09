@@ -211,6 +211,66 @@ class TOC4_DigitalSetJudgedWhole(_Copy, IDXBase):
         self.assertEqual(written["musicbrainz_albumid"] - {DIG}, set())
 
 
+def per_track_cue(names):
+    """A cue sheet of one file per track, each track at its file's start (INDEX 01 00:00:00), as
+    foobar2000 or a download tool writes it: its TOC is nothing but the files' lengths."""
+    return 'PERFORMER "Band N"\nTITLE "Recall"\n' + "".join(
+        f'FILE "{n}" WAVE\n  TRACK {k + 1:02d} AUDIO\n    INDEX 01 00:00:00\n' for k, n in enumerate(names))
+
+
+class TOC4_LengthsOnlyCueOfADownload(_Copy, IDXBase):
+    """Recheck 2026-12-09: a per-track cue sheet beside the download's whole-sector disc gave the TOC
+    the lengths give - merge_tocs dropped its own rebuilt TOC but took the cue's, and the box was
+    written, proven. A cue sheet that carries nothing beyond the files' lengths is dropped too; one
+    with more (an image's track starts) stays."""
+
+    def test_TOC4_per_track_cue_of_a_download_proves_no_box(self):
+        top = self.copy()
+        (top / "Disc 02" / "Disc 02.cue").write_text(per_track_cue([f"2{i + 1:02d}.flac" for i in range(3)]))
+        self.assertEqual(len(ma.cue_tocs(top / "Disc 02", [(f, ma.read_file(f)) for f in
+                                                            sorted((top / "Disc 02").glob("*.flac"))])), 1)
+        self.check_no_ids(top)
+        album = ma.read_album(top, ARTIST, top.name)
+        self.assertEqual(album["tocs"], {}, "no TOC of a download from its lengths, by any source")
+
+    def test_TOC4_image_cue_with_its_track_starts_stays(self):
+        # (a single-file image's cue: its INDEX 01 lines are the CD's track starts - more than lengths)
+        infos = [(Path("/x/1.flac"), {"lossless": True, "rate": 44100, "bits": 16, "samples": 588 * 750 + 441,
+                                      "secs": 10.01, "disc_eff": 1}) for _ in range(2)]
+        infos[1] = (Path("/x/2.flac"), dict(infos[0][1]))
+        img = (Path("/x/img.flac"), {"lossless": True, "rate": 44100, "bits": 16, "samples": 588 * 4500,
+                                     "secs": 60.0, "disc_eff": 2})
+        self.lib.mkdir(parents=True, exist_ok=True)
+        (self.lib / "img.cue").write_text('FILE "img.flac" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n'
+                                          '  TRACK 02 AUDIO\n    INDEX 01 00:20:00\n  TRACK 03 AUDIO\n'
+                                          '    INDEX 01 00:40:00\n')
+        cue = ma.cue_tocs(self.lib, infos + [img], bare=False)
+        self.assertEqual(len(cue), 1, "an image's cue is no per-track cue: kept")
+        self.assertEqual(list(ma.merge_tocs(infos + [img], cue, no_cd=True).values()), [cue[1]])
+
+
+class TOC4_SeparateCopiesNotPooled(_Copy, te.Base):
+    """Recheck 2026-12-09: DSC-11's album folders whose names may be one release's ("Album [CD]" beside
+    "Album [WEB]") are separate copies, not parts of one: a CD rip keeps its rebuilt disc ID whatever
+    the download beside it is. Only the parts of one copy are pooled (discs, numbered, titled,
+    discids, index), never "albums"."""
+
+    def test_TOC4_cd_rip_beside_a_web_copy_keeps_its_disc_id(self):
+        art = self.lib / ARTIST
+        cd, web = art / "1973 - Recall [CD]", art / "1973 - Recall [WEB]"
+        for i, s in enumerate(DISC2):
+            meta = dict(title=f"S{i}", track=str(i + 1), album="Recall", albumartist=ARTIST, artist=ARTIST)
+            _flac(cd / f"{i + 1:02d}.flac", s, 300 + 10 * i, **meta)
+            _flac(web / f"{i + 1:02d}.flac", DISC1[i], 500 + 10 * i, **meta)
+        eng = self.engine(_Http(mb=[]))
+        groups = eng.albums_in(self.lib)
+        gcd = next(g for g in groups if g.folder == cd)
+        self.assertEqual(gcd.set_shape, "albums", [(g.folder.name, g.set_shape) for g in groups])
+        self.assertEqual(engine._copy_files(gcd), list(gcd.files))
+        self.assertTrue(engine._disc_ids([(cd, sorted(cd.glob("*.flac")))], engine._copy_files(gcd))[0])
+        self.assertTrue(ma.read_album(cd, ARTIST, cd.name, copy_files=engine._copy_files(gcd))["tocs"])
+
+
 class TOC4_DigitalCopyIsNoCDIndexed(_Copy, IDXBase):
     """The local release index holding both (the real case): the box's disc 2 carries the disc ID."""
 

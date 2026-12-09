@@ -6489,9 +6489,17 @@ def classify(scored, cfg):
     # barcode) when no release your copy proves carries that number: the proof outranks what was
     # typed (PRF-1's order). When one does, the number still picks between them. (Blank & Jones -
     # So80s Vol. 3: the logs' disc IDs on SCD 0317 alone, their path typing "SC 0317", a later entry's)
-    # (the number on it: a release listing no catalogue number is not "absent" but carries none)
-    numbered_proof = any(proven_by_your_copy(s) and s.get("folder_catno_agrees")
-                         and not _says(s) and not format_contradictions(s) for s in scored)
+    # (the number on it: a release listing no catalogue number is not "absent" but carries none;
+    # and proven as strongly: your exact disc ID is stronger than a barcode several pressings share -
+    # the live run's scans gave both entries the barcode, the disc IDs were on one)
+    def proof_rank(s):
+        return 2 if (s.get("clues") or {}).get("disc TOC") == EXACT_TOC_CLUE else \
+            1 if proven_by_your_copy(s) else 0
+    numbered_rank = max([proof_rank(s) for s in scored if s.get("folder_catno_agrees")
+                         and not _says(s) and not format_contradictions(s)] + [0])
+
+    def numbered_proof(s):
+        return numbered_rank >= max(proof_rank(s), 1)
 
     def folder_says(s, typed_over_proof=False):
         out = _says(s)
@@ -6505,7 +6513,7 @@ def classify(scored, cfg):
             # the folder's own number is on it: that is the pressing
             out = [x for x in out if re.match(r"(?:folder name says|your copy is) (vinyl|cd)\b", x)]
         if catno_real and s.get("folder_catno_absent") and (
-                typed_over_proof or numbered_proof or not proven_by_your_copy(s)):
+                typed_over_proof or numbered_proof(s) or not proven_by_your_copy(s)):
             out.append("folder catalogue number is not on it")
         return out
     # The release another tagger's tags name, which the folder name rules out: one of the two

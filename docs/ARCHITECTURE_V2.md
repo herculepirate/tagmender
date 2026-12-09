@@ -1024,3 +1024,13 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    reason was untrue where the tags' release is one your copy proves and TOC-5 kept (the folder name
    did not rule it out): it now says your disc ID (barcode, shop link) proves the tags' release and the
    typed number names the pick - one of them is wrong, a person decides.
+   *The live run (mine, 2026-12-09), after 45674b6:* the real folder still came out album only. With the
+   owner's settings the scans are read: the barcode 814281010050 (on both MusicBrainz entries) and
+   "SC 0317" printed on them. So b2ef9865 was proven too, by the barcode it shares with e5d3936d,
+   and as the proven release carrying the number it let the number leave e5d3936d out ("the name
+   picks among proven pressings"). DAT-3 then had no 2010 release left to prefer, b2ef9865 (2015) was
+   MusicBrainz's pick, and PRF-1 proved nothing (e5d3936d's disc IDs outrank it; on Discogs 2499803
+   tied with 13731457). Now the number leaves out a proven release only for a release carrying it that
+   is proven as strongly: your exact disc ID outranks a barcode, and a barcode both share does not tell
+   them apart - the disc ID does. Equal proof (your disc IDs on both, or the barcode only on both):
+   the number still picks. Tests: `test_TOC5_a_barcode_both_share_*`, `test_TOC5_your_disc_id_on_both_the_number_still_picks`.

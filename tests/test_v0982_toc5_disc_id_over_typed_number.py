@@ -42,6 +42,8 @@ def _album(proven=("mb-scd",), **kw):
 
 
 CFG = dict(mc.DEFAULT_CFG, preferred_countries=["DE"])
+# your scans as the live run read them (barcode, "SC 0317", label, "Made in the EU")
+SCANS = "Soundcolours SC 0317 LC 15651 814281010050 Made in the EU www.soundcolours.com"
 
 
 def _res(album, *cands):
@@ -150,6 +152,54 @@ class TOC5DiscIdOverTypedNumber(unittest.TestCase):
         self.assertEqual(res["best"]["cand"]["id"], "mb-sc", res["why"])
         self.assertEqual(_left_out(res), 2, res["best"]["notes"])
         self.assertEqual(mc.pressing_proven(res["best"], [res["best"]]), 3)
+
+    def live(self, **kw):
+        # (the live run of 2026-12-09, with your scans read: the barcode both MusicBrainz entries list
+        # and "SC 0317" printed on them, MusicBrainz's b2ef9865 listing no disc ID - TOC-3's unknown)
+        a = _album(rip_log_year=2011, barcodes={UPC}, ocr_barcodes=[UPC], discid_less={"mb-sc"}, **kw)
+        cands = (_cand("mb-sc", "SC 0317", year=2015, date="2015", discogs_ids=["8554591"]),
+                 _cand("mb-scd", "SCD 0317", discogs_ids=["2499803"]))
+        scored = [mc.score_candidate(a, c, CFG, SCANS) for c in cands]
+        return dict(mc.classify(scored, CFG), scored=scored)
+
+    def test_TOC5_a_barcode_both_share_leaves_your_disc_id_to_decide(self):
+        # the number's release is proven only by the barcode both carry; your disc IDs are on the
+        # other alone - a stronger proof the number never overrules. Nothing is left out by the
+        # number; DAT-3 then leaves the 2015 entry out, and the release your disc IDs prove is exact
+        res = self.live()
+        self.assertEqual(_left_out(res), 0, res["best"]["notes"])
+        self.assertEqual((res["status"], res["best"]["cand"]["id"]), ("auto", "mb-scd"), res["why"])
+        self.assertEqual(mc.pressing_proven(res["best"], res["scored"]), 3)
+        self.assertTrue(mc.rip_dated_out(next(s for s in res["scored"] if s["cand"]["id"] == "mb-sc")))
+
+    def test_TOC5_a_barcode_both_share_with_discogs_beside_it(self):
+        # (Discogs: 2499803 - the one e5d3936d links, your disc IDs through it -, 13731457 alike but
+        # found by CTDB's near match only, the 2015 repress 8554591; all list SC 0317 and the barcode)
+        import decide
+        kw = dict(toc_discogs={"2499803", "13731457", "8554591"}, toc_discogs_fuzzy={"13731457": 90, "8554591": 90})
+        mb = dict(self.live(**kw), source="mb")
+        # (your disc ring reads the 2010 entries' matrix, not the repress's; live, Discogs tied its two
+        # 2010 entries and MusicBrainz's pick decided the album)
+        a = _album(rip_log_year=2011, barcodes={UPC}, ocr_barcodes=[UPC], discid_less={"mb-sc"},
+                   ring_text="www.soundcolours.com / CD1", **kw)
+        ring = [("Matrix / Runout", "www.soundcolours.com / CD1")]
+        dgc = (_cand("2499803", "SC 0317", source="discogs", matrix=ring),
+               _cand("13731457", "SC 0317", source="discogs", matrix=ring),
+               _cand("8554591", "SC 0317", source="discogs", year=2015, date="2015-11",
+                     matrix=[("Matrix / Runout", "so80s Vol. 3 - CD1 - REMASTER - www.soundcolours.com")]))
+        scored = [mc.score_candidate(a, c, CFG, SCANS) for c in dgc]
+        dg = dict(mc.classify(scored, CFG), scored=scored, source="discogs")
+        self.assertEqual(dg["best"]["cand"]["id"], "2499803", dg["why"])
+        self.assertEqual((mb["status"], mb["best"]["cand"]["id"]), ("auto", "mb-scd"), mb["why"])
+        out = mc.combine(mb, dg, ["DE"])
+        self.assertIn(out["best"]["cand"]["id"], ("mb-scd", "2499803"), out["why"])
+        self.assertEqual(decide.pressing_proof(out, mb, dg)[0], 3)
+
+    def test_TOC5_your_disc_id_on_both_the_number_still_picks(self):
+        # control: your disc IDs on both entries too - equally proven, the number picks between them
+        res = self.live(toc_releases={"mb-scd", "mb-sc"}, exact_toc_releases={"mb-scd", "mb-sc"})
+        self.assertEqual(res["best"]["cand"]["id"], "mb-sc", res["why"])
+        self.assertEqual(_left_out(res), 1, res["best"]["notes"])
 
     def test_TOC5_no_disc_id_the_number_still_leaves_the_other_out(self):
         # without your disc IDs (a lossy rip, no log): the typed number is the copy's code, as before

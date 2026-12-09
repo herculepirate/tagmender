@@ -1929,6 +1929,55 @@ def _holders_ranked(conn, discs, holders) -> tuple:
     return holders[0][0], False, {g for g, _m in carriers}
 
 
+def _folder_code_pick(conn, album, holders, guess, carriers=()) -> dict | None:
+    """IDX-1 / REL-2 (owner, 2026-12-08, decision 48): among HOLDERS (gids holding the discs alike, the
+    closest first) the one your folder's own code points to - ALBUM read_album's "folder_barcodes"
+    (BAR-14 / BAR-19) and "catnos_folder_own" (the folder's name, as before TagMender's job: REP-1).
+    A barcode on one of them alone: {"gid", "rank": 2, "code"} (proven, as PRF-1's barcode); else a
+    catalogue number on one alone: rank 1 (REL-2's catalogue tier); a code on several: the tie narrowed
+    to those, {"gid": GUESS when among them else the closest, "rank": 0, "gids"}, no promotion; on
+    none: None. Never against stronger evidence: no code read when your tags' barcode is another than
+    your folder's; a holder listing a barcode other than your copy's (folder or tags: unknown is fine,
+    different never) is never picked, nor, where your disc IDs are on some of them (CARRIERS), one
+    they are not on."""
+    own_bc = {mc.barcode_key(b) for b in album.get("folder_barcodes") or ()} - {""}
+    tag_bc = {mc.barcode_key(b) for b in album.get("tag_barcodes") or ()} - {""}
+    catnos = sorted(album.get("catnos_folder_own") or ())
+    if not (own_bc or catnos) or (own_bc and tag_bc and not own_bc & tag_bc):
+        return None
+    copy_bc = own_bc | tag_bc
+    pool, facts, pseudo = [], {}, set()
+    for gid in holders:
+        row = conn.execute("SELECT id, barcode, status FROM release WHERE gid = ?", (str(gid),)).fetchone()
+        if not row:
+            continue
+        bc = mc.barcode_key(row[1])
+        if (copy_bc and bc and bc not in copy_bc) or (carriers and gid not in carriers):
+            continue
+        listed = [str(r[0]) for r in conn.execute("SELECT DISTINCT catno FROM release_label WHERE release = ?",
+                                                  (row[0],)) if r[0]]
+        facts[gid] = {"source": "mb", "id": str(gid), "catnos": sorted(listed), "barcodes": [str(row[1])] if bc else []}
+        if str(row[2] or "") == "Pseudo-Release":
+            pseudo.add(gid)
+        pool.append(gid)
+    narrowed = None
+    for rank, carries in ((2, lambda x: mc.barcode_key((facts[x]["barcodes"] or [""])[0]) in own_bc),
+                          (1, lambda x: mc.catnos_agree(catnos, facts[x]["catnos"]))):
+        if (rank == 2 and not own_bc) or (rank == 1 and not catnos):
+            continue
+        on = [x for x in pool if carries(x)]
+        if len(on) == 1:
+            return {"gid": on[0], "rank": rank, "code": "barcode" if rank == 2 else "catalogue number",
+                    "pick": facts[on[0]], "others": [facts[x] for x in holders if x != on[0] and x in facts]}
+        if on:
+            pool = narrowed = on
+    if narrowed:
+        # (the closest of those - an Official release over a Pseudo-Release, as _holders_ranked's)
+        return {"gid": guess if guess in narrowed else next((x for x in narrowed if x not in pseudo), narrowed[0]),
+                "rank": 0, "gids": narrowed}
+    return None
+
+
 def _proven_over_named(prop, files, named, gid) -> None:
     """TAG-3 (review P5, 2026-12-07): an index pick your copy's disc IDs prove (_holders_ranked) over the
     MusicBrainz release your FILES name (NAMED, their IDs): its release ID replaces theirs whatever
@@ -4231,10 +4280,27 @@ class Engine:
         # IDs is its pressing, proven; else an Official release over a Pseudo-Release; else the closest)
         guess, proven, carriers = _holders_ranked(conn, discs, [(x["gid"], x["mapping"]) for x in [h] + alike_h]) \
             if alike_h else (h["gid"], False, set())
+        # (decision 48, owner 2026-12-08: else your folder's own barcode or catalogue number on one of
+        # them alone picks it - proven, or the catalogue tier; on several, the tie narrowed to those;
+        # never an aligned hit's: the album only, no pressing)
+        code = None
+        if alike_h and not proven and not h.get("aligned"):
+            try:
+                code = _folder_code_pick(conn, ma.read_album(g.folder, g.folder.parent.name, g.folder.name),
+                                         [h["gid"]] + alike, guess, carriers)
+            except Exception as exc:                     # noqa: BLE001 - unreadable: no code of yours
+                self.log.info("%s: its folder's codes could not be read: %s", g.folder, exc)
+            if code:
+                guess = code["gid"]
+        by_code = int((code or {}).get("rank") or 0)
         # (else the pressing the files name, wherever it ranks among those alike - among those carrying
         # the copy's disc IDs, when several do)
-        # (not proven: a holder your files name is never overridden by a guess - review P5)
-        gid = guess if proven else next((x for x in [h["gid"]] + alike if x in named), guess)
+        # (not proven: a holder your files name is never overridden by a guess - review P5 - nor by a
+        # catalogue number: a barcode proves, as a disc ID)
+        gid = guess if proven or by_code == 2 else next((x for x in [h["gid"]] + alike if x in named), guess)
+        if by_code and gid != guess:
+            by_code = 0
+        sure = proven or bool(by_code)
         if prop.status == "identified" and prop.tier == "album_only" and gid not in named and not own and not proven:
             return None                                  # (album known; the files name no pressing of these)
         if own and gid not in named and not self._names_agree(g, h):
@@ -4294,8 +4360,8 @@ class Engine:
                                numbered={str(f): j + 1 for _d, fs in discs for j, f in enumerate(fs)} if part else None,
                                # (DGL-1: a guess - the closest of those alike, or below auto - writes
                                # no Discogs pressing beside it; as guessed_pick is set below)
-                               guessed=bool(aligned or (not proven and alts and (gid == guess or gid not in named))),
-                               guess_below=None if proven else
+                               guessed=bool(aligned or (not sure and alts and (gid == guess or gid not in named))),
+                               guess_below=None if sure else
                                planmod._threshold(self.profile, "auto_min_confidence"))
         except Exception as exc:                         # noqa: BLE001 - as identified
             self.log.info("%s: the release the index found could not be read: %s", g.folder, exc)
@@ -4347,6 +4413,18 @@ class Engine:
                 f"{len(alike) + 1} pressings hold these discs alike: your copy's disc IDs are on MusicBrainz release "
                 f"{gid}'s discs - that pressing; the others: {', '.join(others)}"]
             _proven_over_named(got, g.files[:1], named, gid)
+        elif by_code:
+            # (decision 48: your folder's own code on this pressing alone - a barcode proves it, as
+            # PRF-1's; a catalogue number gives REL-2's catalogue tier, marked so)
+            got.notes = list(got.notes or []) + [
+                f"{len(alike) + 1} pressings hold these discs alike: your folder's {code['code']} is on "
+                f"MusicBrainz release {gid} alone - that pressing"
+                f"{', by its catalogue number (REL-2)' if by_code == 1 else ''}; the others: {', '.join(others)}"]
+            if by_code == 2:
+                _proven_over_named(got, g.files[:1], named, gid)
+            else:
+                got.pressing_tier = "catalogue"
+                got.pressing_notes = catalogue_note({"code": code["code"], "pick": code["pick"]})
         elif alts and (gid == guess or gid not in named):
             got.notes = list(got.notes or []) + [
                 f"{len(alike) + 1} pressings hold these discs alike and {_unproven_words(carriers)}: written as "
@@ -4354,7 +4432,7 @@ class Engine:
                 f"the others: {', '.join(others)}"]
             got.guessed_pick = True
             got.confidence = min(float(got.confidence or 0), max(0.0, float(floor) - 0.1))
-        if not proven and float(got.confidence or 0) < float(planmod._threshold(self.profile, "auto_min_confidence")):
+        if not sure and float(got.confidence or 0) < float(planmod._threshold(self.profile, "auto_min_confidence")):
             got.guessed_pick = True                      # (below auto: the closest, never a proof - a disc ID is)
         if aligned:
             # (a file too many or a track missing: another edition's tracks, perhaps - the album is

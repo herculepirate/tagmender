@@ -909,3 +909,21 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    database's result after classify (promoted in its tie) - then the two are combined with the
    profile's country order and release preferences, as the country step combines them. A mark outside
    the tie leaves the country step's pick and status as they were.
+
+48. **Your folder's code decides among pressings the index holds alike (IDX-1, REL-2) (owner,
+   2026-12-08):** asked whether a catalogue number in the folder name should be used where IDX-1 finds
+   several pressings by their lengths alone, the owner answered: "if the catalogue number in the folder
+   name gives you hints towards tagging then yes". Found on "[2009.03.23, RHEADCDX 1] PAblo HONEY [2 CD +
+   DVD, box set, ltd.]" (tags stripped of IDs): the index found seven pressings alike and wrote the one
+   carrying RHEADCDX 1 only as the closest ("inferred", its confidence held below filing), the folder's
+   number never asked - the search path reads it, the content path did not. Now `Engine._content_identify`,
+   when your disc IDs prove none of them, asks `_folder_code_pick` with the folder read as the matcher
+   reads it (`read_album`: BAR-14/BAR-19 barcodes, the folder's own catalogue numbers, its name before
+   TagMender's job - REP-1): a barcode on one of the tied pressings alone proves it (proven, as REL-2
+   (1)); a catalogue number on one alone gives the catalogue tier (REL-2 (2), marked so); a code on
+   several narrows the tie to them, still a guess; on none nothing changes. It never overrides stronger
+   evidence: your tags' barcode another than the folder's (nothing read), a pressing listing another
+   barcode than your copy's (never picked; unknown is fine), your disc ID on some of them (only those),
+   an aligned hit (the album only). One reader of the folder's codes and REL-2's tiers, no second
+   decision path. SET-1's sibling-folder sets (`_index_set`) are not changed by this decision. Tests:
+   tests/test_v0980_idx1_folder_code.py.

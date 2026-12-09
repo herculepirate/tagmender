@@ -1963,6 +1963,10 @@ def _folder_code_pick(conn, album, holders, guess, carriers=(), against=()) -> d
     import decide
     mine = mc.barcode_key(decide.copy_barcode(album))
     own_bc = {mc.barcode_key(b) for b in album.get("folder_barcodes") or ()} - {""}
+    own_tags = set() if mc.tag_values_by_tagger(album) else \
+        {mc.barcode_key(b) for b in album.get("tag_barcodes") or ()} - {""}
+    if not mine and (own_bc or own_tags):
+        return None                                      # (your own barcodes disagree: your copy's unknown)
     if mine not in own_bc:
         own_bc = set()                                   # (your own tags' another barcode, or several)
     catnos = sorted(album.get("catnos_folder_own") or ())

@@ -38,6 +38,7 @@ def ean(body12):
 
 BARCODE = ean("509999640791")
 OTHER_BARCODE = ean("509999640792")
+THIRD_BARCODE = ean("509999640793")
 
 
 def folder_name(catno=None, barcode=None):
@@ -195,6 +196,21 @@ class IDX1_FolderCodeNoPromotion(_IDX1FolderCode):
         g = self.pressings(catnos={4: CATNO})
         _eng, p = self.plan_of(g)
         self.assertEqual((p.release_id, pl.pressing_tier_of(p)), (g[4], "catalogue"), p.notes)
+
+    def test_IDX1_your_barcodes_conflicting_a_catno_never_picks_a_pressing_of_a_third_barcode(self):
+        # (recheck 2026-12-09: your folder's barcode and your own tags' differ - your copy's barcode is
+        # unknown, so a pressing listing a third barcode is not ruled out by it: no code of yours is used)
+        g = self.pressings(catnos={3: CATNO}, barcodes={3: THIRD_BARCODE})
+        self.album(folder_name(CATNO, BARCODE), barcode=OTHER_BARCODE)
+        _eng, p = self.plan_of(g)
+        self.assertGuessed(p)
+
+    def test_IDX1_your_barcodes_conflicting_a_catno_never_picks_the_tags_barcodes_pressing(self):
+        # (the catalogue number on the pressing of your tags' barcode, your folder's barcode on another)
+        g = self.pressings(catnos={3: CATNO}, barcodes={3: OTHER_BARCODE, 1: BARCODE})
+        self.album(folder_name(CATNO, BARCODE), barcode=OTHER_BARCODE)
+        _eng, p = self.plan_of(g)
+        self.assertGuessed(p)
 
     def test_IDX1_another_taggers_barcode_never_makes_a_shared_catno_one_pressings(self):
         # (review 2026-12-09: the barcode Picard wrote came from the release it picked - TAG-2 - so it

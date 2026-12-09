@@ -6484,8 +6484,15 @@ def classify(scored, cfg):
                 or barcode_agrees(s))
 
     proven_fit = any(proven_by_your_copy(s) and not _says(s) and not format_contradictions(s) for s in scored)
+    # TOC-5 (mine, 2026-12-09, open to the owner): a catalogue number typed into the folder name or
+    # the rip log's paths never leaves out the release your copy proves (its exact disc ID, its
+    # barcode) when no release your copy proves carries that number: the proof outranks what was
+    # typed (PRF-1's order). When one does, the number still picks between them. (Blank & Jones -
+    # So80s Vol. 3: the logs' disc IDs on SCD 0317 alone, their path typing "SC 0317", a later entry's)
+    numbered_proof = any(proven_by_your_copy(s) and not s.get("folder_catno_absent")
+                         and not _says(s) and not format_contradictions(s) for s in scored)
 
-    def folder_says(s):
+    def folder_says(s, typed_over_proof=False):
         out = _says(s)
         if proven_by_your_copy(s) and not proven_fit:
             # what your copy itself proves (its exact disc ID, barcode - from tags as ripped or
@@ -6496,14 +6503,16 @@ def classify(scored, cfg):
         if s.get("folder_catno_agrees") and not numbered_fit:
             # the folder's own number is on it: that is the pressing
             out = [x for x in out if re.match(r"(?:folder name says|your copy is) (vinyl|cd)\b", x)]
-        if catno_real and s.get("folder_catno_absent"):
+        if catno_real and s.get("folder_catno_absent") and (
+                typed_over_proof or numbered_proof or not proven_by_your_copy(s)):
             out.append("folder catalogue number is not on it")
         return out
     # The release another tagger's tags name, which the folder name rules out: one of the two
     # is wrong, and nothing of your copy beyond those tags says which. Neither is taken
-    # automatically (a person decides; the folder's pressing still leads the list).
-    tags_named = [s for s in scored if s.get("tagger_tagged") and folder_says(s)]
-    tags_against = sorted({f"{s['cand']['id']} ({'; '.join(folder_says(s))})" for s in tags_named})
+    # automatically (a person decides; the folder's pressing still leads the list). (TOC-5: the
+    # number against it counts here even where your disc ID keeps that release in the pool)
+    tags_named = [s for s in scored if s.get("tagger_tagged") and folder_says(s, True)]
+    tags_against = sorted({f"{s['cand']['id']} ({'; '.join(folder_says(s, True))})" for s in tags_named})
     whole_pool = list(scored)                  # (VIN-9: record_guess's others, before the folder name drops any)
     if any(folder_says(s) for s in scored):
         fitting = [s for s in scored if not folder_says(s)]
@@ -6766,6 +6775,11 @@ def classify(scored, cfg):
                 {k for x in unproven for k in x["cand"].get("formats") or ()})) + ", so it is taken for a CD"]
 
     why = [best["media_why"]] if best.get("media_why") else []
+    # (TOC-5: the tags' release that is the pick itself, proven by your copy and kept though the
+    # typed number is not on it, is not contradicted - the tags agree with what your copy proves)
+    if tags_named and proven_by_your_copy(best) and not folder_says(best):
+        tags_named = [s for s in tags_named if _key(s) != _key(best)]
+        tags_against = sorted({f"{s['cand']['id']} ({'; '.join(folder_says(s, True))})" for s in tags_named})
     # (not when your copy itself proves the pick and not the tags' release: your exact disc ID on
     # the pick alone says which is right; on both, it says nothing)
     if tags_against and not (proven_by_your_copy(best) and not any(proven_by_your_copy(s) for s in tags_named)):

@@ -976,3 +976,31 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    `copy_not_cd` -> `merge_tocs(no_cd=...)`; `_disc_ids` on the content path likewise). No second
    notion of a set: the grouping the set code already made. Left as it is (refuted in review): a folder
    holding only whole-sector discs is indistinguishable from a CD rip without a log.
+
+50. **Your disc ID is never left out for a catalogue number typed beside it (TOC-5) (mine, 2026-12-09,
+   open to the owner):** a real miss of the owner's 99% test, Blank & Jones - So80s (So Eighties) Vol. 3
+   [3CD] (Opus, three EAC logs with full TOCs, ripped February 2011). The logs were read and fit every
+   disc; their three disc IDs are all on MusicBrainz e5d3936d (Soulfood, catalogue number listed there
+   "SCD 0317"). The logs' output folder types "(SC 0317)" (CAT-13), read as the folder's number - the
+   number MusicBrainz lists on b2ef9865, a 2015 entry sharing the barcode and the lengths and listing no
+   disc ID (Discogs lists "SC 0317" on both its entries, 2499803 of 2010 and the 2015 repress 8554591).
+   `classify`'s folder-name rule left e5d3936d out ("folder catalogue number is not on it"): its
+   exemption for a release your copy proves applied only when no proven release fitted the folder name,
+   and the catalogue number was not part of that fit, so the only proven release was itself the "fit"
+   and was dropped. b2ef9865 alone was left, and PRF-1 proved nothing (album only). Now the number
+   leaves out a release your copy proves (exact disc ID, barcode, the files' shop link) only when some
+   other release your copy proves carries it; then it still picks between them. Nothing else changes:
+   the matcher's weights (EVI-1) are untouched, so with nothing else the two releases are a conflict
+   PRF-1 does not settle (album only, as before); here DAT-3 (the logs' 2011 against b2ef9865's 2015)
+   leaves the later entry out and e5d3936d is proven by its disc IDs, exact. Not changed: IDX-1's
+   `_disc_ids` rebuilds disc IDs from the files' lengths only, never from the logs (a lossy rip gets
+   none there); on this album it changes nothing (b2ef9865 lists no disc ID: TOC-3's unknown, still a
+   guess) and is left for a separate decision. Tests: tests/test_v0982_toc5_disc_id_over_typed_number.py.
+   *Narrowed (mine, 2026-12-09), after review of 1020ca6:* TAG-3's hold (another tagger's release
+   that the folder name rules out) still counted the typed number against the release your disc IDs
+   prove when it was the pick itself, so the same album tagged by Picard with e5d3936d was held for
+   review ("the folder name rules that out") while untagged it was exact. Now a tags' release that is
+   the pick, proven by your copy and kept though the number is not on it, is not contradicted; the hold
+   stays for a tags' release that is not the pick (the number's release outscoring the one your disc
+   IDs prove: one of the two is wrong, a person decides). Renamed TOC-5 / decision 50 (TOC-4 and
+   decision 49 went to the parallel Nektar fix).

@@ -1869,15 +1869,27 @@ def _box_part(conn, h, hyps, lengths) -> bool:
 
 def _disc_ids(discs) -> list:
     """REL-2: the disc ID of each disc of DISCS [(folder, its files in order)] - its TOC rebuilt from a
-    CD rip's exact lengths (match_albums.disc_tocs) - or None for a disc that is no CD rip."""
+    CD rip's exact lengths (match_albums.disc_tocs) - or None for a disc that is no CD rip, and
+    for every disc of a copy that is none (TOC-4: match_albums.not_cd_rip)."""
     out = []
     for _d, fs in discs:
         try:
-            toc = ma.disc_tocs([(Path(f), dict(ma.read_file(Path(f)), disc_eff=1)) for f in fs]).get(1)
+            infos = [(Path(f), dict(ma.read_file(Path(f)), disc_eff=1)) for f in fs]
         except Exception:                                # noqa: BLE001 - unreadable: no TOC
-            toc = None
-        out.append(ma.mb_discid(toc) if toc else None)
-    return out
+            infos = None
+        out.append(infos)
+    if ma.not_cd_rip([i for infos in out if infos for _p, i in infos]):
+        return [None] * len(out)
+    return [_toc_id(infos) for infos in out]
+
+
+def _toc_id(infos):
+    """The disc ID of one disc's rebuilt TOC (_disc_ids), or None."""
+    try:
+        toc = ma.disc_tocs(infos).get(1) if infos else None
+    except Exception:                                    # noqa: BLE001 - unreadable: no TOC
+        toc = None
+    return ma.mb_discid(toc) if toc else None
 
 
 def _disc_id_media(conn, discs, ids=None) -> list:

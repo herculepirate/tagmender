@@ -3703,6 +3703,18 @@ def audio_evidence(infos):
             "pal_frames": pal_frames, "codecs": sorted(codecs)}
 
 
+def not_cd_rip(infos) -> bool:
+    """TOC-4: the copy is no CD rip - two or more of its lossless CD-quality tracks (44.1 kHz,
+    16 bits) are not whole CD sectors, which a CD rip's tracks always are (MED-24 lets one be
+    trimmed after ripping). A download made from the CD's master has the CD's lengths on some
+    discs, whole sectors there, but not the CD's disc: a TOC rebuilt from those lengths proves
+    no CD pressing (Nektar - Remember The Future, 50th anniversary: the digital release, discs
+    3 and 4 whole sectors, their disc IDs the 4CD+Blu-ray box's, discs 1 and 2 not)."""
+    off = sum(1 for i in infos if i.get("lossless") and i.get("rate") == 44100 and i.get("bits", 16) <= 16
+              and i.get("samples") and i["samples"] % CD_FRAME)
+    return off >= 2
+
+
 def disc_tocs(infos):
     """The table of contents of each disc, rebuilt from the tracks' exact
     lengths (as freeDB/MusicBrainz disc IDs are), for CD rips only:
@@ -3743,7 +3755,7 @@ def merge_tocs(infos, *sources):
         counts[d] = counts.get(d, 0) + 1
         per_disc.setdefault(d, []).append(i)
         sectors[d] = sectors.get(d, 0) + (i.get("secs") or 0) * 75
-    out = dict(disc_tocs(infos))
+    out = {} if not_cd_rip([i for _p, i in infos]) else dict(disc_tocs(infos))      # (TOC-4)
     taken = set()
     for source in sources:
         for toc in (source or {}).values():

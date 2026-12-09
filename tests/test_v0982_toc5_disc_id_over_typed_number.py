@@ -17,6 +17,7 @@ TITLES = ["Need You Tonight", "Fade To Grey", "I Don't Want Your Love", "Big Lov
 SECS = (261.0, 359.0, 231.4, 213.0, 352.8, 281.3)
 TYPED = mc.norm_code("SC 0317")
 LEFT_OUT = "folder catalogue number is not on it"
+MIXED_PROOF = ("review", "mb-scd", "mb-none")   # (two pressings your disc IDs prove: a tie, held)
 
 
 def _cand(id_, catno, **kw):
@@ -108,7 +109,24 @@ class TOC5DiscIdOverTypedNumber(unittest.TestCase):
         a = _album(tags_by_tagger=True, tag_release_mb={"mb-scd"})
         res = _res(a, *self.cands())
         self.assertEqual((res["status"], res["best"]["cand"]["id"]), ("review", "mb-sc"), res["why"])
-        self.assertTrue(any("written by another tagger" in w and "mb-scd" in w for w in res["why"]), res["why"])
+        held = [w for w in res["why"] if "written by another tagger" in w]
+        self.assertEqual(len(held), 1, res["why"])
+        # (the reason true: your disc IDs back the tags' release, the typed number the pick - never
+        # "the folder name rules that out", which it did not: TOC-5 kept it)
+        self.assertIn("mb-scd", held[0])
+        self.assertIn("your disc ID", held[0])
+        self.assertNotIn("rules that out", held[0])
+
+    def test_TOC5_a_proven_release_listing_no_number_does_not_carry_it(self):
+        # (recheck of f3404d7: your disc IDs also on a second entry listing no catalogue number - a
+        # duplicate or regional entry. It carries no number, so it never lets the typed number
+        # leave mb-scd out: nothing is left out by the number)
+        res = _res(_album(rip_log_year=2011, proven=("mb-scd", "mb-none")), *self.later()[:2],
+                   _cand("mb-none", "", catnos=set(), country="AT"))
+        self.assertEqual(_left_out(res), 0, res["best"]["notes"])
+        self.assertTrue(any("runner-up mb-none" in w for w in res["why"]), res["why"])
+        self.assertEqual(MIXED_PROOF, (res["status"], res["best"]["cand"]["id"],
+                                       (res["runner_up"] or {}).get("cand", {}).get("id")), res["why"])
 
     def test_TOC5_with_discogs_beside_it(self):
         # (Discogs lists SC 0317 on both its entries: 2499803 of 2010, which e5d3936d links - your

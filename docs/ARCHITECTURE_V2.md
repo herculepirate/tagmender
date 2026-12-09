@@ -977,3 +977,12 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    stays for a tags' release that is not the pick (the number's release outscoring the one your disc
    IDs prove: one of the two is wrong, a person decides). Renamed TOC-5 / decision 50 (TOC-4 and
    decision 49 went to the parallel Nektar fix).
+   *Recheck (mine, 2026-12-09), after f3404d7:* "some proven release carries the number" was read as
+   "the number is not absent from it", and a release listing no catalogue number is never "absent": a
+   second entry carrying your disc IDs and no number (a duplicate or regional entry) let the typed
+   number leave the numbered one out, and the number-less entry was taken unheld. Now the number must
+   be on the proven release (`folder_catno_agrees`); two proven entries neither carrying it stay side
+   by side, nothing left out by the number, and their tie is held for review as any. And the TAG-3
+   reason was untrue where the tags' release is one your copy proves and TOC-5 kept (the folder name
+   did not rule it out): it now says your disc ID (barcode, shop link) proves the tags' release and the
+   typed number names the pick - one of them is wrong, a person decides.

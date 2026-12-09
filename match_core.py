@@ -6489,7 +6489,8 @@ def classify(scored, cfg):
     # barcode) when no release your copy proves carries that number: the proof outranks what was
     # typed (PRF-1's order). When one does, the number still picks between them. (Blank & Jones -
     # So80s Vol. 3: the logs' disc IDs on SCD 0317 alone, their path typing "SC 0317", a later entry's)
-    numbered_proof = any(proven_by_your_copy(s) and not s.get("folder_catno_absent")
+    # (the number on it: a release listing no catalogue number is not "absent" but carries none)
+    numbered_proof = any(proven_by_your_copy(s) and s.get("folder_catno_agrees")
                          and not _says(s) and not format_contradictions(s) for s in scored)
 
     def folder_says(s, typed_over_proof=False):
@@ -6783,8 +6784,23 @@ def classify(scored, cfg):
     # (not when your copy itself proves the pick and not the tags' release: your exact disc ID on
     # the pick alone says which is right; on both, it says nothing)
     if tags_against and not (proven_by_your_copy(best) and not any(proven_by_your_copy(s) for s in tags_named)):
-        why.append(f"your files' tags (written by another tagger) name {', '.join(tags_against[:2])}; "
-                   "the folder name rules that out and nothing else of your copy says which is right")
+        # (TOC-5: a tags' release your copy proves, kept though the typed number is not on it, is not
+        # ruled out by the folder name: the reason says what each side has)
+        backed = [s for s in tags_named if proven_by_your_copy(s) and not folder_says(s)]
+        ruled = sorted({f"{s['cand']['id']} ({'; '.join(folder_says(s, True))})" for s in tags_named
+                        if not any(s is b for b in backed)})
+        if ruled:
+            why.append(f"your files' tags (written by another tagger) name {', '.join(ruled[:2])}; "
+                       "the folder name rules that out and nothing else of your copy says which is right")
+        for s in backed[:2]:
+            c = s.get("clues") or {}
+            what = ("your disc ID" if c.get("disc TOC") == EXACT_TOC_CLUE else
+                    "your files' shop link" if "source link" in c else "your barcode")
+            pick = (f"the catalogue number typed in your folder name or rip log is on {best['cand']['id']}, "
+                    "not on it" if best.get("folder_catno_agrees") else
+                    f"the release chosen is {best['cand']['id']}")
+            why.append(f"your files' tags (written by another tagger) name {s['cand']['id']}, which {what} "
+                       f"proves; {pick}: one of them is wrong, a person decides (TOC-5)")
     # The album is PROVEN when its disc ID, barcode, or a catalogue number from
     # its tags or folder name agrees and every track length agrees too. A title
     # or artist that differs from the folder's is then the database's own

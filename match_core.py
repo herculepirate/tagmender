@@ -6492,9 +6492,12 @@ def classify(scored, cfg):
     # (the number on it: a release listing no catalogue number is not "absent" but carries none;
     # and proven as strongly: your exact disc ID is stronger than a barcode several pressings share -
     # the live run's scans gave both entries the barcode, the disc IDs were on one)
+    # PRF-1's own ranking (copy_proves): 3 your disc ID - on a Discogs entry too, through the
+    # MusicBrainz release carrying it that links it, never CTDB's near match -, 2 your barcode, the
+    # files' shop link or your disc's matrix; a catalogue number (1) is what is weighed here, not proof
     def proof_rank(s):
-        return 2 if (s.get("clues") or {}).get("disc TOC") == EXACT_TOC_CLUE else \
-            1 if proven_by_your_copy(s) else 0
+        rank = copy_proves(s)
+        return rank if rank >= 2 else 0
     numbered_rank = max([proof_rank(s) for s in scored if s.get("folder_catno_agrees")
                          and not _says(s) and not format_contradictions(s)] + [0])
 
@@ -6513,7 +6516,7 @@ def classify(scored, cfg):
             # the folder's own number is on it: that is the pressing
             out = [x for x in out if re.match(r"(?:folder name says|your copy is) (vinyl|cd)\b", x)]
         if catno_real and s.get("folder_catno_absent") and (
-                typed_over_proof or numbered_proof(s) or not proven_by_your_copy(s)):
+                typed_over_proof or numbered_proof(s) or not proof_rank(s)):
             out.append("folder catalogue number is not on it")
         return out
     # The release another tagger's tags name, which the folder name rules out: one of the two

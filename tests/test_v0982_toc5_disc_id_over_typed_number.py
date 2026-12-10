@@ -195,6 +195,51 @@ class TOC5DiscIdOverTypedNumber(unittest.TestCase):
         self.assertIn(out["best"]["cand"]["id"], ("mb-scd", "2499803"), out["why"])
         self.assertEqual(decide.pressing_proof(out, mb, dg)[0], 3)
 
+    def linked(self, fuzzy=False, **kw):
+        # (review of 4d2049c: the Discogs entry MusicBrainz's disc-ID release links lists SCD 0317 as
+        # MusicBrainz does; the 2015 repress lists SC 0317. Both carry the barcode on your scans)
+        import decide
+        dk = dict(toc_discogs={"d-scd"}, toc_discogs_fuzzy={"d-scd": 90} if fuzzy else {})
+        a = _album(barcodes={UPC}, ocr_barcodes=[UPC], discid_less={"mb-sc"}, **dict(dk, **kw))
+        mbc = (_cand("mb-sc", "SC 0317", year=2015, date="2015"), _cand("mb-scd", "SCD 0317", discogs_ids=["d-scd"]))
+        dgc = (_cand("d-scd", "SCD 0317", source="discogs"),
+               _cand("d-sc", "SC 0317", source="discogs", year=2015, date="2015-11"))
+        res = []
+        for cands in (mbc, dgc):
+            scored = [mc.score_candidate(a, c, CFG, SCANS) for c in cands]
+            res.append(dict(mc.classify(scored, CFG), scored=scored, source=cands[0]["source"]))
+        mb, dg = res
+        out = mc.combine(mb, dg, ["DE"])
+        return mb, dg, out, decide.pressing_proof(out, mb, dg)[0]
+
+    def test_TOC5_the_discogs_entry_your_disc_id_links_is_ranked_as_proof(self):
+        # (with the logs' date: DAT-3 leaves both 2015 entries out; MusicBrainz's release and the
+        # Discogs entry it links, both proven by your disc IDs, exact)
+        mb, dg, out, proof = self.linked(rip_log_year=2011)
+        self.assertEqual((dg["status"], dg["best"]["cand"]["id"]), ("auto", "d-scd"), dg["why"])
+        self.assertEqual(mc.copy_proves(dg["best"]), 3)
+        self.assertEqual(out["status"], "auto", out["why"])
+        self.assertIn(out["best"]["cand"]["id"], ("mb-scd", "d-scd"))
+        self.assertEqual(proof, 3)
+
+    def test_TOC5_the_linked_discogs_entry_without_the_logs_date(self):
+        # (no date: the typed number leaves out neither release your disc IDs prove - each is the
+        # runner-up on its database. The matcher's weights (EVI-1) rank the number's release first,
+        # and PRF-1 proves it not over your disc IDs: the conflict is left unsettled, album only)
+        mb, dg, out, proof = self.linked()
+        self.assertEqual((_left_out(mb), _left_out(dg)), (0, 0), (mb["best"]["notes"], dg["best"]["notes"]))
+        self.assertEqual((mb["best"]["cand"]["id"], mb["runner_up"]["cand"]["id"]), ("mb-sc", "mb-scd"))
+        self.assertEqual((dg["best"]["cand"]["id"], dg["runner_up"]["cand"]["id"]), ("d-sc", "d-scd"))
+        self.assertEqual((out["best"]["cand"]["id"], proof), ("d-sc", 0), out["why"])
+
+    def test_TOC5_a_fuzzy_discogs_link_is_no_proof(self):
+        # (TOC-2: a link CTDB found by a near match only proves nothing: the number leaves that
+        # Discogs entry out as before, and the repress carrying it is Discogs's pick)
+        mb, dg, out, proof = self.linked(fuzzy=True, rip_log_year=2011)
+        self.assertNotIn("disc TOC", dg["scored"][0]["clues"])
+        self.assertEqual(_left_out(dg), 1, dg["best"]["notes"])
+        self.assertEqual(dg["best"]["cand"]["id"], "d-sc", dg["why"])
+
     def test_TOC5_your_disc_id_on_both_the_number_still_picks(self):
         # control: your disc IDs on both entries too - equally proven, the number picks between them
         res = self.live(toc_releases={"mb-scd", "mb-sc"}, exact_toc_releases={"mb-scd", "mb-sc"})

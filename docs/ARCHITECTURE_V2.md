@@ -1034,3 +1034,12 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    is proven as strongly: your exact disc ID outranks a barcode, and a barcode both share does not tell
    them apart - the disc ID does. Equal proof (your disc IDs on both, or the barcode only on both):
    the number still picks. Tests: `test_TOC5_a_barcode_both_share_*`, `test_TOC5_your_disc_id_on_both_the_number_still_picks`.
+   *Review of 4d2049c (mine, 2026-12-09):* TOC-5 ranked the proof with its own test (an exact disc ID
+   clue only), while PRF-1 (`copy_proves`) also ranks a Discogs entry your disc ID reaches through the
+   MusicBrainz release that links it (and your disc's matrix). So on Discogs the entry linked from the
+   disc-ID release, listing SCD 0317 as MusicBrainz does, ranked as barcode-only - equal to the 2015
+   repress carrying the number - and the number left it out: combined review, or the repress unproven.
+   Now TOC-5 ranks by `copy_proves` itself (3 disc ID, 2 barcode / shop link / matrix; the catalogue
+   number being weighed is not proof): one ranking. A link CTDB found by a near match (TOC-2) is still
+   no proof and is left out by the number as before. Without the logs' date, the number's release still
+   leads on each database by the matcher's weights and PRF-1 proves nothing: album only, as decided.

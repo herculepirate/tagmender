@@ -3925,6 +3925,27 @@ def styles_into_genre(t: dict, most: int = 5) -> dict:
 
 # Why a listing of the album could not be matched to your files (engine._known_from_own_tags)
 _SHOW_DATE = re.compile(r"(?<!\d)(?:19|20)\d\d([-.])(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])(?!\d)")
+# LIV-2: a full date in a listing's title - year first (2017-12-31), or last (12/31/2017, 31.12.2017)
+_LISTED_DATE = re.compile(r"(?<!\d)(?:((?:19|20)\d\d)[-./](\d{1,2})[-./](\d{1,2})|"
+                          r"(\d{1,2})[-./](\d{1,2})[-./]((?:19|20)\d\d))(?!\d)")
+
+
+def _another_show(title, show_date: str) -> bool:
+    """LIV-2: TITLE (a listing's) names a full date and none of its readings (month or day first)
+    is SHOW_DATE (a _SHOW_DATE match, your show's): a show of the same name on another date. A
+    title naming no full date, or your show's, is not another show."""
+    mine = tuple(int(x) for x in re.split(r"[-.]", show_date))
+    seen = False
+    for m in _LISTED_DATE.finditer(str(title or "")):
+        if m.group(1):
+            readings = {(int(m.group(1)), int(m.group(2)), int(m.group(3)))}
+        else:
+            y, a, b = int(m.group(6)), int(m.group(4)), int(m.group(5))
+            readings = {(y, a, b), (y, b, a)}
+        if mine in readings:
+            return False
+        seen = True
+    return seen
 _NOT_COMPARABLE = re.compile(r"durations unavailable$|only \d+% of durations agree$|"
                              r"title similarity [\d.]+ < [\d.]+$|confidence [\d.]+ < [\d.]+$")
 
@@ -10161,7 +10182,8 @@ class Engine:
             return None
         folder = Path(base.get("source_dir") or "")
         best = (out or {}).get("best") or {}
-        if best and best.get("title_sim", 0) >= 0.75:
+        listed = bool(best) and best.get("title_sim", 0) >= 0.75
+        if listed and not _LISTED_DATE.search(str(best.get("title") or "")):
             return None                          # (a listing of this album: decided as before)
         album = ""
         for f in files:
@@ -10176,10 +10198,15 @@ class Engine:
         date = _SHOW_DATE.search(album) or _SHOW_DATE.search(folder.name)
         if not date:
             return None
+        if listed and not _another_show(best.get("title"), date.group(0)):
+            return None                          # (its title names your show's date: decided as before)
         words = (f"a live show no database lists (its date, {date.group(0)}, in its name): your own tags "
                  "are kept, nothing of a database written (LIV-1)")
         why = [words]
-        if best:
+        if listed:
+            why.append(f"the closest listing, {best.get('title') or best.get('id')}, is a show of the same "
+                       f"name on another date (title similarity {best.get('title_sim', 0):.2f}) (LIV-2)")
+        elif best:
             why.append(f"the closest listing, {best.get('title') or best.get('id')}, is another album "
                        f"(title similarity {best.get('title_sim', 0):.2f})")
         return planmod.Proposal(**base, status="identified", tier="album_only", targets=[{} for _ in files],

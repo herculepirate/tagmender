@@ -1024,3 +1024,22 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    reason was untrue where the tags' release is one your copy proves and TOC-5 kept (the folder name
    did not rule it out): it now says your disc ID (barcode, shop link) proves the tags' release and the
    typed number names the pick - one of them is wrong, a person decides.
+
+51. **A live show whose closest listing is the same name on another date keeps its own tags (LIV-2)
+   (mine, 2026-12-09, open to the owner):** a real miss of the owner's 99% test, Gov't Mule -
+   "2009-12-31 Live At The Beacon Theatre, New York, NY [3 disc]": an official soundboard download
+   (its text file says "OFFiCiAL DL (SBD)" and lists four discs, 10+9+13+8 tracks) re-encoded into
+   three folders, "Disc 2" holding the official discs 2 and 3 interleaved, so 18 files share their
+   track numbers. No barcode, catalogue number or disc ID; neither MusicBrainz nor Discogs lists the
+   show (two researchers). It was left Unresolved with nothing written: its closest listing, MusicBrainz
+   2e9f8328 "Live at the Beacon Theatre (New York City, 12/31/2017)", scored 48.9, and LIV-1 read its
+   title similarity (over 0.75) as "a listing of this album". The repeated track numbers were not the
+   cause (they only added a reason). Now a listing whose title names a full date, none of whose
+   readings (month or day first) is your show's date, is another show: LIV-1 applies as for any show no
+   database lists (album_only, album known from your tags, no release ID, nothing of a database
+   written), with a note naming the listing. Not changed: a listing titled with your show's date or
+   with no full date is decided as before - matched when it fits, a tie of pressings TIE-1's, a
+   low-scoring one Unresolved; a two-digit year (12/31/17) is not read as a date. The shared track
+   numbers are left as the files have them: the files' names (201.DL, 201.F) do not say which disc
+   each is on, and the official layout is only in the text file, which is not read for this; no disc
+   number is invented. Tests: tests/test_v0939_liv2_another_show.py.

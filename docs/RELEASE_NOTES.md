@@ -1,5 +1,55 @@
 # Release notes
 
+## 0.9.40
+
+**Every album is tagged without waiting for you, and says how sure it is** (REL-2, HLD-1, TIR-1, OUT-2)
+- TagMender no longer holds an album for review just to tag it. It writes the best release it can prove or gather, marks it Resolved, Partial or Unresolved, and says why in the album's TagMender notes tag. Holds remain only for filing: an album whose set is not proven whole is tagged where it is, never moved apart.
+- An album whose pressing was only guessed is marked Partial, never Resolved, and stays so on a later run (TIR-1). A guess is one pressing in every file.
+- When the preferred database is busy or down, the best candidate of the other one (or the closest known) is written as a guess, claims no pressing and is never filed; the album is looked up again by itself later (HF-4, OUT-2, OUT-1).
+
+**The release is chosen in three tiers** (REL-2, PRF-1)
+- A barcode (or a disc ID, matrix or shop UPC) gives the exact pressing, written with every field of it.
+- Else a catalogue number gives the release it points to, marked as found by catalogue number.
+- Else the album title, album artist and year give the album's original release, with as many of its tags as can be gathered and a notes line saying that the evidence did not reach a pressing. A pressing is never inferred from lengths, format or names alone (the inference tried during development, PRS-1, is withdrawn).
+- Your folder's barcode or catalogue number decides among pressings that otherwise look alike, but never against your own files' disagreeing barcodes (IDX-1).
+- A code on one release proves it over a stronger-looking disc ID that several pressings carry (REL-2). When a disc ID is carried by several pressings, the release your files' own tags name is kept if nothing about your copy contradicts it (TAG-6, BOX-5).
+- A barcode copied into every file's album title is read as your copy's barcode, but a barcode another tagger wrote into the title is no proof (BAR-19).
+- A copy that is no CD rip (a download, a vinyl rip) no longer gets a disc ID rebuilt from its track lengths (TOC-4). Your disc ID is not left out because a catalogue number was typed beside it (TOC-5).
+
+**Albums found by their content** (IDX-1, ORN-1, TRK-13)
+- A local release index built from the MusicBrainz dump finds a disc by its track lengths: any order, a track missing or extra, and the drift of real rips. It writes only when names agree or enough tracks were compared, and never without the Partial mark.
+- An album whose names agree but whose track count or lengths fit no release gets its original release's album tags, in place (ORN-1).
+- Files named "11-01 - Title" are read as disc 11, track 1 (TRK-13); folder names written with underscores or several " - " parts are read properly (FLD-3, FLD-4).
+- Files with no artist in a Downloads-style folder are decided by title and lengths (ARU-1); an album tag naming another album no longer hides the album your folder names (QRY-12, TTL-2).
+- A bootleg whose database listing has no lengths, but whose album is sure, is Album only instead of unresolved (R9a).
+
+**Box sets and multi-disc sets** (SET-0, SET-1, SET-2, DUP-1)
+- A set is filed into one album folder or stays whole: one check over the whole plan decides (SET-0). An original-albums box the index finds whole is never moved apart, and a partial box of original albums is never a disc moved alone.
+- Sets are recognised by content: a box with some discs missing is confirmed by the discs present, and discs 2 and 4 of 5 stay one album of the box, later discs joining it (SET-1, SET-2).
+- Some discs of a box tagged as another album are not mistaken for that box when a release holds the same discs alike, and a disc ID proves the CDs, not a product your files' tags contradict (SET-2).
+- A folder named as a release that holds some of its folders keeps a drifted disc with them (SET-0). The same audio in two disc folders of a set is each disc's own, never a copy (DUP-1); a copy is listed as left alone, never dropped unseen.
+- Folders of one set looked up apart are filed together (SET-0, DSC-11, LKP-1, DSC-12): two folders holding the discs of one release (for example disc 1 and disc 2 split into sibling folders by an earlier run), listed together and looked up one after the other, are now looked up together and filed as one album; before, each was tagged in place and marked "disc N missing". A disc whose partner folder holds the other disc is no longer called missing.
+- A one-disc pressing tied with another format keeps disc 1 of 1 (DSC-14). A tie between an album's releases and a box set's disc no longer picks the box (TIE-9).
+
+**Live recordings and soundboards** (LIV-1, LIV-2)
+- A live show no database lists keeps its own tags: it is Album only, with nothing of a database written.
+- A show whose closest listing is the same name on another date is no match: a listing titled with a full date that is not your show's date (including runs of days across months or years) is another show, and the note names it (LIV-2).
+
+**Discogs alongside MusicBrainz** (DGL-1, DGL-LOC, PRF-6, CRD-5)
+- A Discogs release is written beside a proven MusicBrainz one only by its one link or your copy's code, never as the first of several linked releases (DGL-1). A Discogs release is judged by the MusicBrainz release that links it (TAG-6).
+- The files' own Discogs release is a checked candidate, its discs read in any order (TRK-8a).
+- MusicBrainz and Discogs answers can come from your local copy of their monthly data dumps first (LOC-1, DGL-LOC): fewer requests and a quicker look-up, the album says "answered locally", and removing the data file turns it off. A stale dump answers only when the site is busy or down; covers are still asked of Discogs. Fields only a live Discogs answer carries (dates added, sale flags) are never changed by a local answer, so a run writes the same tags either way.
+- Every credit of a release (producers, engineers, performers with instruments, composers, labels and more), from MusicBrainz relationships and Discogs credits merged, comes from one shared table (CRD-5).
+
+**Filing and moves** (MOV-5b, WAT-1, WAT-2)
+- The watcher files a dropped folder whole when its plan puts every music file into one album folder, and tags anything else in place. It waits until the drop has settled and checks again right before the move (WAT-1).
+- The watcher files every album it tagged, Partial ones too, while the set holds stay; an album written album-wide by names or by the index stays where it is (WAT-2).
+- An album whose pressing is only inferred and whose score is below your "organize" confidence is tagged where it is, with the move offered but not done unasked (MOV-5b).
+- An album that cannot be filed for a filing conflict alone is tagged where it is instead of held (HLD-1).
+
+**The app**
+- Albums written from a busy database's closest are looked up again by themselves in the app (OUT-2).
+
 ## 0.9.39
 
 **An album held because a database was busy says so, and is looked up again by itself** (OUT-3)

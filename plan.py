@@ -1497,9 +1497,23 @@ def _held_by_ties(prop) -> list:
         for h in hyps:
             kids = {Path(k): v for k, v in (h.get("kids") or {}).items()}
             if t in kids and f"musicbrainz:{h.get('gid')}" in ids:
-                held |= {p for k, ps in kids.items() if k not in tops for p in ps}
+                held |= {p for k, ps in kids.items() if k not in tops and _tagged_as(k, ps) for p in ps}
                 break
     return sorted(held)
+
+
+def _tagged_as(folder, positions) -> bool:
+    """(_held_by_ties) FOLDER's audio files' own disc numbers, where they have one, are among
+    POSITIONS: the index placed it by track lengths alone, which two discs of one release can share
+    (a second copy of disc 1 beside it is no disc 2). Unreadable: not counted."""
+    try:
+        files = [f for f in Path(folder).rglob("*") if f.suffix.lower() in AUDIO_EXT and f.is_file()]
+        nos = set()
+        for f in files:
+            nos |= _disc_nos(_vals((ex.read_meta(f) or {}).get("discnumber")))
+    except Exception:                                    # noqa: BLE001 - not read: not held
+        return False
+    return bool(files) and nos <= set(positions)
 
 
 def set_ties(prop, planned=None) -> set:

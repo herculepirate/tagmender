@@ -1142,5 +1142,8 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    and APL-1's busy folders take a key still looked up whose row an album found took (its key's
    folder, `looked_up_dirs`) and an album's files' folders (`album_dirs`), so the set's album is not
    applied beside the look-up while the mate's key still reads its files. Folders tied by content only, named as no set, are planned together from their
-   parent and filed into one album folder as two rows (no name joins them into one album). Tests:
+   parent and filed into one album folder as two rows (no name joins them into one album). Third
+   review (2026-12-10): a folder beside it holds a disc only when its files' own disc numbers, where
+   they have one, are that disc's (`plan._tagged_as`): two discs of one release can share their track
+   lengths, and a second copy of disc 1 the index places as disc 2 by lengths alone is no disc 2. Tests:
    tests/test_v0983_set0_lookup_together.py, tests/test_v0984_dsc12_held_by_sibling.py.

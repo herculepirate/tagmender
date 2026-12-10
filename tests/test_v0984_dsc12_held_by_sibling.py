@@ -155,6 +155,36 @@ class HeldBySibling(Base):
                 self.assertNotIn("held", x["set_kept"])
                 self.assertEqual(self.missing(x), [gone])
 
+    def test_DSC12_sibling_tagged_another_disc_holds_nothing(self):
+        """A release whose two discs have the same track lengths; the folder beside disc 1 is a
+        second copy of disc 1 (its files tagged disc 1). The index's hypothesis may place it as
+        disc 2 by lengths alone - the sibling's own disc numbers say otherwise: disc 2 is still
+        missing (review 2026-12-10)."""
+        dump = FakeDump(seed=7)
+        dump.add("artist_credit", id=3, name=ARTIST)
+        _rid, gid = dump.add_release(TITLE, [{"lengths": L2}, {"lengths": L2}], ac=3)
+        path = Path(self.tmp) / "dump.tar.bz2"
+        dump.write(path)
+        forget_index()
+        ri.build_index(path, ri.default_index_path(), progress=_quiet, decompressor="python")
+        forget_index()
+        a, b = self.parent / D1, self.parent / "Late Session"
+        for d in (a, b):
+            for i, ms in enumerate(L2):
+                self.track(d / "Disc 01" / f"{101 + i}.flac", i, 2, ms / 1000, hires=False, shift=1,
+                           **{**TAGS, "title": f"D1 T{i + 1}", "DISCNUMBER": "1", "track": str(i + 1),
+                              "TRACKTOTAL": str(len(L2)), "ISRC": f"QZBQ110{i:02d}"})
+        r = two_cds(gid)
+        r["media"] = [medium(1, L2), medium(2, L2)]
+        keys = [self.moving(SetHttp(mb=[r])).listing(str(a))["albums"][0]["key"]]
+        last = {}
+        e = self.moving(SetHttp(mb=[r]))
+        e.listed_keys = set(keys)
+        e.plan_each(str(a), keys, lambda kk, p: last.__setitem__(kk, p))
+        [x] = list(last.values())[0]["albums"]
+        self.assertNotIn(2, (x.get("set_kept") or {}).get("held") or [])
+        self.assertEqual(self.missing(x), ["disc 2 missing (DSC-12)"])
+
     def test_DSC12_lone_disc_still_missing(self):
         """Disc 1 alone, nothing beside it holding disc 2: disc 2 missing, as before."""
         [a] = write_halves(self, self.parent, second=None)

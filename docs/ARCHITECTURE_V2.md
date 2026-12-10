@@ -1043,3 +1043,18 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    numbers are left as the files have them: the files' names (201.DL, 201.F) do not say which disc
    each is on, and the official layout is only in the text file, which is not read for this; no disc
    number is invented. Tests: tests/test_v0939_liv2_another_show.py.
+   *Amended (mine, 2026-12-09), after an independent review of c80e8be:* (1) any digits shaped like a
+   date counted: "Live at the Beacon Theatre (12/30-31/2009)" was read as months 30 and 31 and called
+   another show for a 2009-12-30 or -31 show, "2009-12-30/31" as the 30th only, and "13/13/2009" as a
+   date. Now only real dates count (`engine._listed_dates`), and a range of days - 12/30-31/2009,
+   2009-12-30/31, 30-31.12.2009 - is another show only when your date is outside it. (2) only the
+   closest listing was checked: with another date on top and your show's date (or none) on a lower
+   listing, the album was kept on its own tags beside a listing that may be it. Now every listing of
+   either database whose title similarity is 0.75 or more must name another date; one that does not
+   leaves the album decided as before (Unresolved, for review, with that listing). The matcher's scored
+   lists (`decide.py` `mb_scored`, `discogs_scored`) now carry each release's title for this; nothing
+   else reads it (an added key: the Picard plugin's vendored copy needs no change to keep working).
+   Not done: month names ("Dec 30-31, 2009") and two-digit years are not read (such a title counts as
+   naming no date: decided as before). A New Year's Eve show listed under the next day's date
+   (1/1/2010) counts as another show. With the closest listing titled unlike your album, a lower one
+   titled as it still does not stop LIV-1 (unchanged from LIV-1).

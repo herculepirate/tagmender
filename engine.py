@@ -31,6 +31,7 @@ import argparse
 import collections
 import contextlib
 import copy
+import datetime
 import heapq
 import logging
 import os
@@ -3925,29 +3926,58 @@ def styles_into_genre(t: dict, most: int = 5) -> dict:
 
 # Why a listing of the album could not be matched to your files (engine._known_from_own_tags)
 _SHOW_DATE = re.compile(r"(?<!\d)(?:19|20)\d\d([-.])(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])(?!\d)")
-# LIV-2: a full date in a listing's title - year first (2017-12-31), or last (12/31/2017, 31.12.2017)
-_LISTED_DATE = re.compile(r"(?<!\d)(?:((?:19|20)\d\d)[-./](\d{1,2})[-./](\d{1,2})|"
-                          r"(\d{1,2})[-./](\d{1,2})[-./]((?:19|20)\d\d))(?!\d)")
+_NOT_COMPARABLE = re.compile(r"durations unavailable$|only \d+% of durations agree$|"
+                             r"title similarity [\d.]+ < [\d.]+$|confidence [\d.]+ < [\d.]+$")
+
+# LIV-2: a full date in a listing's title - year first (2017-12-31, a range of days 2009-12-30/31), or
+# last (12/31/2017, 31.12.2017, a range of days 12/30-31/2009); a range's first day before the date
+# itself (30-31.12.2009) is read from the text just before it (_RANGE_START)
+_DATE_YEAR_FIRST = re.compile(r"(?<!\d)((?:19|20)\d\d)([-./])(\d{1,2})\2(\d{1,2})"
+                              r"(?:\s*[-/&]\s*(\d{1,2})(?!\d))?(?!\d)")
+_DATE_YEAR_LAST = re.compile(r"(?<!\d)(\d{1,2})[-./](\d{1,2})(?:-(\d{1,2}))?[-./]((?:19|20)\d\d)(?!\d)")
+_RANGE_START = re.compile(r"(?<!\d)(\d{1,2})\s*[-/&]\s*$")
+
+
+def _days(y, m, first, last=None) -> set:
+    """The real dates (y, m, d) for days FIRST..LAST (LAST None: FIRST alone) of month M of year Y; an
+    impossible date or range is none."""
+    last = first if last is None else last
+    if not first <= last <= first + 7:
+        return set()
+    try:
+        return {datetime.date(y, m, d).timetuple()[:3] for d in range(first, last + 1)}
+    except ValueError:
+        return set()
+
+
+def _listed_dates(title) -> list:
+    """LIV-2: each date or range of days TITLE names, as the set of real dates it can be (month or
+    day first); one naming no real date (13/13/2009) is left out."""
+    title = str(title or "")
+    out = []
+    for m in _DATE_YEAR_FIRST.finditer(title):
+        y, mo, d = int(m.group(1)), int(m.group(3)), int(m.group(4))
+        got = _days(y, mo, d, int(m.group(5))) if m.group(5) and int(m.group(5)) > d else set()
+        out.append(got or _days(y, mo, d))
+    for m in _DATE_YEAR_LAST.finditer(title):
+        a, b, y = int(m.group(1)), int(m.group(2)), int(m.group(4))
+        got = _days(y, a, b) | _days(y, b, a)
+        if m.group(3):                                   # (12/30-31/2009: month first, days 30 to 31)
+            got |= _days(y, a, b, int(m.group(3)))
+        pre = _RANGE_START.search(title[:m.start()])
+        if pre:                                          # (30-31.12.2009: day first, days 30 to 31)
+            got |= _days(y, b, int(pre.group(1)), a)
+        out.append(got)
+    return [g for g in out if g]
 
 
 def _another_show(title, show_date: str) -> bool:
-    """LIV-2: TITLE (a listing's) names a full date and none of its readings (month or day first)
-    is SHOW_DATE (a _SHOW_DATE match, your show's): a show of the same name on another date. A
-    title naming no full date, or your show's, is not another show."""
+    """LIV-2: TITLE (a listing's) names at least one real date and none of its dates or ranges of days
+    can be SHOW_DATE (a _SHOW_DATE match, your show's): a show of the same name on another date. A
+    title naming no real date, or one that can be your show's, is not another show."""
     mine = tuple(int(x) for x in re.split(r"[-.]", show_date))
-    seen = False
-    for m in _LISTED_DATE.finditer(str(title or "")):
-        if m.group(1):
-            readings = {(int(m.group(1)), int(m.group(2)), int(m.group(3)))}
-        else:
-            y, a, b = int(m.group(6)), int(m.group(4)), int(m.group(5))
-            readings = {(y, a, b), (y, b, a)}
-        if mine in readings:
-            return False
-        seen = True
-    return seen
-_NOT_COMPARABLE = re.compile(r"durations unavailable$|only \d+% of durations agree$|"
-                             r"title similarity [\d.]+ < [\d.]+$|confidence [\d.]+ < [\d.]+$")
+    dates = _listed_dates(title)
+    return bool(dates) and not any(mine in g for g in dates)
 
 
 def own_tag_choices(t: dict, profile, path=None) -> dict:
@@ -10183,7 +10213,11 @@ class Engine:
         folder = Path(base.get("source_dir") or "")
         best = (out or {}).get("best") or {}
         listed = bool(best) and best.get("title_sim", 0) >= 0.75
-        if listed and not _LISTED_DATE.search(str(best.get("title") or "")):
+        # (LIV-2: the closest titled as your album - each listing so titled, of either database, must
+        # name a real date for it to be another show; one naming none is a listing of this album)
+        similar = [best] + [s for k in ("mb_scored", "discogs_scored") for s in (out or {}).get(k) or ()
+                            if float(s.get("title_sim") or 0) >= 0.75] if listed else []
+        if any(not _listed_dates(s.get("title")) for s in similar):
             return None                          # (a listing of this album: decided as before)
         album = ""
         for f in files:
@@ -10198,8 +10232,8 @@ class Engine:
         date = _SHOW_DATE.search(album) or _SHOW_DATE.search(folder.name)
         if not date:
             return None
-        if listed and not _another_show(best.get("title"), date.group(0)):
-            return None                          # (its title names your show's date: decided as before)
+        if any(not _another_show(s.get("title"), date.group(0)) for s in similar):
+            return None                          # (a title naming your show's date: decided as before)
         words = (f"a live show no database lists (its date, {date.group(0)}, in its name): your own tags "
                  "are kept, nothing of a database written (LIV-1)")
         why = [words]

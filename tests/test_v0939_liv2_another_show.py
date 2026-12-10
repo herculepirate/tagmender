@@ -52,6 +52,26 @@ class AnotherShow(unittest.TestCase):
                       "Beacon 12/31/17", ""):
             self.assertFalse(engine._another_show(title, "2009-12-31"), title)
 
+    def test_liv2_a_range_of_dates_holding_your_show_is_not_another_show(self):
+        # (review of c80e8be: "30-31/2009" was read as months 30 and 31, "30/31" as no range)
+        for title, show in (("Live at the Beacon Theatre (12/30-31/2009)", "2009-12-30"),
+                            ("Live at the Beacon Theatre (12/30-31/2009)", "2009-12-31"),
+                            ("Live 2009-12-30/31", "2009-12-31"), ("Live 2009-12-30/31", "2009-12-30"),
+                            ("Live 2009.12.30-31", "2009-12-31"), ("Beacon 30-31.12.2009", "2009-12-31"),
+                            ("Beacon 30-31.12.2009", "2009-12-30"), ("Beacon 30/31.12.2009", "2009-12-31")):
+            self.assertFalse(engine._another_show(title, show), (title, show))
+
+    def test_liv2_a_range_of_dates_not_holding_your_show_is_another_show(self):
+        for title in ("Live at the Beacon Theatre (12/29-30/2009)", "Live 2009-12-29/30", "Beacon 29-30.12.2009",
+                      "Live at the Beacon Theatre (12/30-31/2017)"):
+            self.assertTrue(engine._another_show(title, "2009-12-31"), title)
+
+    def test_liv2_an_impossible_date_is_no_date(self):
+        for title in ("Live 13/13/2009", "Live 2009-13-45", "Live 31/31/2017", "Live 2009-02-30"):
+            self.assertFalse(engine._another_show(title, "2009-12-31"), title)
+        # (an impossible date beside a real other one: the real one counts)
+        self.assertTrue(engine._another_show("Live 13/13/2009 and 12/31/2017", "2009-12-31"))
+
 
 class ClashingDiscsShow(te.Base):
     def show(self):
@@ -99,6 +119,36 @@ class ClashingDiscsShow(te.Base):
         ident = self.engine(AnyQueryHttp(mb=[same])).plan(d)["albums"][0]["identification"]
         self.assertFalse(any("(LIV-1)" in w or "(LIV-2)" in w for w in ident.get("why") or []), ident)
         self.assertEqual((ident["status"], ident["tier"]), ("unresolved", "unresolved"), ident)
+
+    def test_liv2_a_lower_listing_naming_your_date_keeps_the_album_for_review(self):
+        # (review of c80e8be: only the best listing was checked - another date on top, your show's below)
+        d = self.show()
+        rels = [te.mb_release("mb-2017", ARTIST, OTHER, lens=[1000 * (5 + k) for k in range(1, 14)]),
+                te.mb_release("mb-2009", ARTIST, "Live at the Beacon Theatre (New York City, 12/31/2009)",
+                              lens=[60000 * (i + 3) for i in range(9)])]
+        ident = self.engine(AnyQueryHttp(mb=rels)).plan(d)["albums"][0]["identification"]
+        self.assertEqual(ident["candidates"][0]["id"], "mb-2017", ident)           # (the best is the other date)
+        self.assertFalse(any("(LIV-1)" in w or "(LIV-2)" in w for w in ident.get("why") or []), ident)
+        self.assertEqual((ident["status"], ident["tier"]), ("unresolved", "unresolved"), ident)
+
+    def test_liv2_a_lower_listing_with_no_date_keeps_the_album_for_review(self):
+        d = self.show()
+        rels = [te.mb_release("mb-2017", ARTIST, OTHER, lens=[1000 * (5 + k) for k in range(1, 14)]),
+                te.mb_release("mb-nodate", ARTIST, "Live at the Beacon Theatre, New York",
+                              lens=[60000 * (i + 3) for i in range(9)])]
+        ident = self.engine(AnyQueryHttp(mb=rels)).plan(d)["albums"][0]["identification"]
+        self.assertFalse(any("(LIV-1)" in w or "(LIV-2)" in w for w in ident.get("why") or []), ident)
+        self.assertEqual((ident["status"], ident["tier"]), ("unresolved", "unresolved"), ident)
+
+    def test_liv2_every_similar_listing_another_date_keeps_your_own_tags(self):
+        d = self.show()
+        rels = [te.mb_release("mb-2017", ARTIST, OTHER, lens=[1000 * (5 + k) for k in range(1, 14)]),
+                te.mb_release("mb-2012", ARTIST, "Live at the Beacon Theatre (New York City, 12/31/2012)",
+                              lens=[60000 * (i + 3) for i in range(9)])]
+        ident = self.engine(AnyQueryHttp(mb=rels)).plan(d)["albums"][0]["identification"]
+        self.assertEqual((ident["status"], ident["tier"]), ("identified", "album_only"), ident)
+        self.assertFalse(ident.get("release_id"), ident)
+        self.assertTrue(any("(LIV-2)" in w for w in ident["why"]), ident)
 
 
 class RealListingControls(te.Base):

@@ -1128,6 +1128,10 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    A disc nobody holds is still missing; the name-only SET-0 branches are unchanged. Not changed:
    Apply and the executor (Apply runs the reviewed plan; halves applied apart stay in place, safe);
    the joined look-up replaces both rows (`looked_up_one`), so the earlier plan of row 1 is not
-   applied beside it. Folders tied by content only, named as no set, are planned together from their
+   applied beside it - by key, and (review fix, 2026-12-10) by files: a row not applied every file of
+   which is in an album found is that album's row now (`rows_held_by`), so a look-up cancelled after
+   the joined album came in, before the mate row's own key, never leaves the mate's old in-place plan
+   ready beside the joined one (one file in two albums of one Apply). A row sharing only some of its
+   files keeps its row; a row applied or being applied keeps it as APL-1 says. Folders tied by content only, named as no set, are planned together from their
    parent and filed into one album folder as two rows (no name joins them into one album). Tests:
    tests/test_v0983_set0_lookup_together.py, tests/test_v0984_dsc12_held_by_sibling.py.

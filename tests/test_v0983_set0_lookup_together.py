@@ -271,6 +271,51 @@ class LookedUpApart(tg.Gui):
         self.joined(n=2)                    # (no name joins them into one album: filed together, as two)
         self.apply(n=2)
 
+    def test_SET0_cancelled_joined_look_up_replaces_the_mate_row(self):
+        """Row 2 looked up alone (kept in place, SET-0), row 1 added, Look Up of row 1, cancelled while
+        row 1 is looked up: the first album found is the joined one, holding row 2's files too - row 2's
+        old in-place plan goes with it, so no Apply holds one file in two albums."""
+        a, b = write_halves(self, self.parent)
+        ov = self.ov
+        self.listed(b, None)
+        self.look_up(b)
+        self.assertEqual({fe["op"] for fe in self.row(b)["files"]}, {"tag"})       # (alone: kept where it is)
+        ov.add_to_list([str(a)])
+        self.assertTrue(wait(lambda: len(ov.model.albums) == 2 and not ov.running, self.app), self.rows())
+        gate, at_emit = threading.Event(), threading.Event()
+        real = engine.Engine.plan_each
+
+        def slow(e, path, keys, emit, *x, **k):
+            def held(key, plan):
+                if not at_emit.is_set():                # (the first album found: Cancel is pressed meanwhile)
+                    at_emit.set()
+                    gate.wait(30)
+                return emit(key, plan)
+            return real(e, path, keys, held, *x, **k)
+        with mock.patch.object(engine.Engine, "plan_each", slow):
+            ov.look_up("profile", [self.row(a)])
+            self.assertTrue(wait(at_emit.is_set, self.app, timeout=90))
+            ov.cancel()
+            gate.set()
+            self.settle()
+        self.assertEqual(self.rows(), [(D1, "ready", 20)])                          # (row 2's old plan: gone)
+        plans, _order = ov.apply_plans(ov.to_apply())
+        srcs = [fe["src"] for p in plans for al in p["albums"] for fe in al["files"]]
+        self.assertEqual(len(srcs), len(set(srcs)), "one file in two albums of one Apply")
+        self.apply()
+
+    def test_SET0_lookup_words_agree_with_the_count(self):
+        """The line under the list: one album, or several, looked up with their set - each in words of
+        its own (tr() of each, with .format())."""
+        ov = self.ov
+        ov._lookup_n, ov._lookup_skipped, ov.looked_with = 3, 0, "MusicBrainz"
+        ov._lookup_mates = 1
+        self.assertIn(" (1 album looked up with the set it belongs to)", ov.lookup_words(0, ""))
+        ov._lookup_mates = 2
+        words = ov.lookup_words(0, "")
+        self.assertIn(" (2 albums looked up with the sets they belong to)", words)
+        self.assertNotIn("set it belongs", words)
+
     # ---- guards: as before ----
     def test_SET0_lone_listed_disc_stays_in_place(self):
         """Only row 1 listed (disc 2's folder beside it, not in the list): looked up alone, kept where

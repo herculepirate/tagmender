@@ -2749,9 +2749,10 @@ class Overview(QWidget):
         skipped = getattr(self, "_lookup_skipped", 0)
         note = tr(" ({0} already looked up, skipped)").format(skipped) if skipped else ""
         mates = getattr(self, "_lookup_mates", 0)
-        if mates:                                           # (decision 52: rows of the same set, asked with it)
-            note += tr(" ({0} looked up with the set it belongs to)").format(
-                plural(mates, tr("album"), tr("albums")))
+        if mates == 1:                                      # (decision 52: rows of the same set, asked with it)
+            note += tr(" ({0} album looked up with the set it belongs to)").format(mates)
+        elif mates:
+            note += tr(" ({0} albums looked up with the sets they belong to)").format(mates)
         queued = len(getattr(self, "queue", ()))
         then = tr(" Then {0} queued.").format(plural(queued, tr("album"), tr("albums"))) if queued else ""
         later = len(getattr(self, "later", ()))
@@ -2802,7 +2803,9 @@ class Overview(QWidget):
         if getattr(self, "_lookup_n", 0) and self.running and not self._applying:
             self.lookup_count()                            # (one more done: the count says so at once)
         found = list(new["albums"])
-        keys = {key} | {self.album_key(a) for a in found}
+        # (decision 52: and a row whose files all are in an album found - a set's row looked up before
+        # alone, joined now: its old plan goes, even when the look-up is cancelled before its key)
+        keys = {key} | {self.album_key(a) for a in found} | self.rows_held_by(found)
         side = getattr(self, "_side", None) or []
         if any(self.album_key(a) in keys and (a.get("status") == "done" or any(a is b for b in side))
                for a in self.model.albums):
@@ -2842,6 +2845,23 @@ class Overview(QWidget):
                 self.show_row(self.proxy.mapFromSource(self.model.index(at, 0)).row())
             self.show_detail()
         self.win.update_album_actions()
+
+    def rows_held_by(self, found) -> set:
+        """SET-0 / DSC-11 (decision 52): the keys of the rows, not applied, every file of which is in
+        one of the albums FOUND - a row of a set looked up before from its own folder, now joined into
+        an album of the set found under another key. Its row is that album's now: kept, Apply would
+        hold one file in two albums. A row sharing only some of its files is not one of them."""
+        srcs = {fe.get("src") for a in found for fe in a.get("files") or ()}
+        srcs.discard(None)
+        if not srcs:
+            return set()
+        out = set()
+        for a in self.model.albums:
+            files = a.get("files") or ()
+            if files and a.get("status") != "done" and files[0].get("src") in srcs and \
+                    all(fe.get("src") in srcs for fe in files):
+                out.add(self.album_key(a))
+        return out
 
     def look_up_ended(self):
         """The look-up ended (done or cancelled): the counts, then the look-ups queued meanwhile

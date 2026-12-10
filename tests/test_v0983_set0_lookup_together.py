@@ -19,6 +19,7 @@ def tearDownModule():
     _prf_os.environ.pop("TAGMENDER_TESTS_UNPROVEN_EXACT", None)
 
 
+import os
 import sys
 import threading
 import unittest
@@ -303,6 +304,139 @@ class LookedUpApart(tg.Gui):
         srcs = [fe["src"] for p in plans for al in p["albums"] for fe in al["files"]]
         self.assertEqual(len(srcs), len(set(srcs)), "one file in two albums of one Apply")
         self.apply()
+
+    # ---- review of decision 52: must fail before its fixes ----
+    def mate_then_chosen(self):
+        """Row 2 looked up alone (kept where it is), row 1 added: (row 1's folder, row 2's)."""
+        a, b = write_halves(self, self.parent)
+        self.listed(b, None)
+        self.look_up(b)
+        self.assertEqual({fe["op"] for fe in self.row(b)["files"]}, {"tag"})
+        self.ov.add_to_list([str(a)])
+        self.assertTrue(wait(lambda: len(self.ov.model.albums) == 2 and not self.ov.running, self.app), self.rows())
+        return a, b
+
+    def test_APL1_absorbed_row_keeps_its_folder_busy(self):
+        """Row 1's look-up pulls row 2 in; row 1's album (the set's, holding row 2's files) arrives and
+        takes row 2's row while row 2's key is still being read: Apply beside the look-up is not
+        started - those files are the look-up's still (APL-1)."""
+        a, b = self.mate_then_chosen()
+        ov = self.ov
+        gate, second = threading.Event(), threading.Event()
+        real = engine.Engine.proposals
+        calls = []
+
+        def prop(e, path, *x, **k):
+            calls.append(path)
+            if len(calls) == 2:                       # (row 2's key: held while Apply is asked)
+                second.set()
+                gate.wait(60)
+            return real(e, path, *x, **k)
+        self.addCleanup(gate.set)
+        with mock.patch.object(engine.Engine, "proposals", prop):
+            ov.look_up("profile", [self.row(a)])
+            self.assertTrue(wait(lambda: second.is_set() and any(len(x["files"]) == 20 for x in ov.model.albums),
+                                 self.app, timeout=90), self.rows())
+            self.assertEqual(self.rows(), [(D1, "ready", 20)])
+            with mock.patch.object(self.gui.sheets, "confirm", return_value=True), \
+                    mock.patch.object(self.win, "show_run_report"):
+                self.assertFalse(ov.apply_alongside())
+            self.assertIsNone(getattr(ov, "apply_worker", None))
+            self.assertIn(os.path.realpath(b), ov.looked_up_dirs())
+            gate.set()
+            self.settle()
+        self.joined()
+
+    def test_SET0_row_held_with_a_skipped_file_is_replaced(self):
+        """The joined plan skips one of row 2's files (already there in the library, on_existing
+        skip); Cancel before row 2's key: row 2's old plan goes all the same - no file in two albums."""
+        pf.save(pf.from_dict({"name": "Mover", "operation": "move", "destination": str(self.dest),
+                              "on_existing": "skip", "naming": {"preset": "tagmender", "template": ""},
+                              "providers": {"web": {"enabled": False}}, "artwork": {"enabled": False}}))
+        self.ov.refresh_profiles()
+        self.ov.profile.setCurrentText("Mover")
+        there = self.dest / ARTIST / ("1999 - " + TITLE) / "Disc 02" / "215.DT.flac"
+        there.parent.mkdir(parents=True)
+        there.write_bytes(b"another file")
+        a, b = self.mate_then_chosen()
+        ov = self.ov
+        gate, at_emit = threading.Event(), threading.Event()
+        real = engine.Engine.plan_each
+        skips = []
+
+        def slow(e, path, keys, emit, *x, **k):
+            def held(key, plan):
+                if not at_emit.is_set():
+                    skips.extend(s_.get("rule") for al in plan["albums"] for s_ in al.get("skipped") or ())
+                    at_emit.set()
+                    gate.wait(30)
+                return emit(key, plan)
+            return real(e, path, keys, held, *x, **k)
+        self.addCleanup(gate.set)
+        with mock.patch.object(engine.Engine, "plan_each", slow):
+            ov.look_up("profile", [self.row(a)])
+            self.assertTrue(wait(at_emit.is_set, self.app, timeout=90))
+            ov.cancel()
+            gate.set()
+            self.settle()
+        self.assertEqual(skips, ["already there"])
+        self.assertEqual(self.rows(), [(D1, "ready", 19)])
+        plans, _order = ov.apply_plans(ov.to_apply())
+        srcs = [fe["src"] for p in plans for al in p["albums"] for fe in al["files"]]
+        self.assertEqual(len(srcs), len(set(srcs)), "one file in two albums of one Apply")
+
+    def test_SET0_apply_refuses_one_file_in_two_albums(self):
+        """Two albums to apply planning one file (a plan from before the set was looked up together,
+        beside the set's): Apply applies neither and says why."""
+        a, b = write_halves(self, self.parent)
+        self.listed(a, b)
+        ov = self.ov
+        self.look_up(a)
+        x = self.row(a)
+        twin = __import__("copy").deepcopy(x)
+        twin["key"] = ov.album_key(x) + "|twin"
+        ov.model.set_plan({"albums": [x, twin]})
+        ov.plan["albums"] = ov.model.albums
+        ov.set_boxes(list(ov.model.albums), False)
+        self.assertEqual(len(ov.to_apply()), 2)
+        with mock.patch.object(self.gui.sheets, "information") as said, \
+                mock.patch.object(self.gui.sheets, "confirm", return_value=True) as asked, \
+                mock.patch.object(type(ov), "start_apply") as started:
+            ov.apply()
+        said.assert_called_once()
+        asked.assert_not_called()
+        started.assert_not_called()
+
+    def test_SET0_left_out_disc_stays_left_out_in_its_set(self):
+        """Row 2 left out by you, then every row refreshed: the set's album holding row 2's files is
+        left out too - Apply never writes the disc you unticked."""
+        a, b = self.mate_then_chosen()
+        ov = self.ov
+        ov.table.clearSelection()
+        ov.forget_highlight_ticks()
+        ov.set_boxes([self.row(b)], True)
+        ov.reload(chosen=list(ov.model.albums))
+        self.settle()
+        d2 = {fe["src"] for x in ov.to_apply() for fe in x["files"] if Path(fe["src"]).parent.parent == b}
+        self.assertEqual(d2, set(), self.rows())
+
+    def test_SET0_held_row_replaced_not_its_whole_key(self):
+        """Two rows of one key, an album found holding the files of one of them only: that row goes,
+        the other stays (its files are in no album found)."""
+        a, b = self.mate_then_chosen()
+        ov = self.ov
+        ra, rb = self.row(a), self.row(b)
+        copy = __import__("copy")
+        b1, b2 = copy.deepcopy(rb), copy.deepcopy(rb)
+        b1["files"], b2["files"] = rb["files"][:5], rb["files"][5:]
+        ov.model.set_plan({"albums": [ra, b1, b2]})
+        ov.plan["albums"] = ov.model.albums
+        found = copy.deepcopy(b1)
+        found["key"] = ov.album_key(ra) + "|joined"
+        ov.looked_up_one(ov.above(), ov.album_key(ra), {"albums": [found]})
+        shown = {fe["src"] for x in ov.model.albums for fe in x["files"]}
+        self.assertTrue({fe["src"] for fe in b2["files"]} <= shown, self.rows())
+        self.assertFalse(any(x is b1 for x in ov.model.albums))
 
     def test_SET0_lookup_words_agree_with_the_count(self):
         """The line under the list: one album, or several, looked up with their set - each in words of

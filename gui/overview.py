@@ -2803,17 +2803,19 @@ class Overview(QWidget):
         if getattr(self, "_lookup_n", 0) and self.running and not self._applying:
             self.lookup_count()                            # (one more done: the count says so at once)
         found = list(new["albums"])
+        keys = {key} | {self.album_key(a) for a in found}
         # (decision 52: and a row whose files all are in an album found - a set's row looked up before
-        # alone, joined now: its old plan goes, even when the look-up is cancelled before its key)
-        keys = {key} | {self.album_key(a) for a in found} | self.rows_held_by(found)
+        # alone, joined now: its old plan goes, even when the look-up is cancelled before its key.
+        # That row itself, not every row of its key)
+        held = {id(a) for a in self.rows_held_by(found)}
         side = getattr(self, "_side", None) or []
-        if any(self.album_key(a) in keys and (a.get("status") == "done" or any(a is b for b in side))
-               for a in self.model.albums):
+        if any((self.album_key(a) in keys or id(a) in held) and
+               (a.get("status") == "done" or any(a is b for b in side)) for a in self.model.albums):
             # APL-1: an album applied beside the look-up (or applied already) keeps its row: a
             # look-up's word on it is from before Apply wrote it
             return
         gone = getattr(self, "removed", set()) or set()
-        if found and not any(self.album_key(a) in keys for a in self.model.albums) and \
+        if found and not held and not any(self.album_key(a) in keys for a in self.model.albums) and \
                 all(os.path.realpath(a["source_dir"]) in gone for a in found):
             return                                        # (CLR-1: taken out meanwhile - Clear Done)
         for a in found:
@@ -2825,17 +2827,19 @@ class Overview(QWidget):
         head = self.headers.get(self.above()) or self.headers[name]
         self.plan.update(head, albums=self.model.albums)
         was = self.selected()
-        rows = [r for r, a in enumerate(self.model.albums) if self.album_key(a) in keys]
-        out = {self.album_key(self.model.albums[r]) for r in rows if self.model.albums[r].get(PlanModel.LEAVE_OUT)}
-        wait = {self.album_key(self.model.albums[r]) for r in rows if self.model.albums[r].get(PlanModel.AWAIT)}
-        yours = {self.album_key(self.model.albums[r]) for r in rows if self.model.albums[r].get(PlanModel.BUSY_OK)}
-        for a in found:
-            if self.album_key(a) in out:
-                a[PlanModel.LEAVE_OUT] = True
-            if self.album_key(a) in wait:
-                a[PlanModel.AWAIT] = True
-            if self.album_key(a) in yours:                 # (OUT-3: your tick on it, kept)
-                a[PlanModel.BUSY_OK] = True
+        rows = [r for r, a in enumerate(self.model.albums) if self.album_key(a) in keys or id(a) in held]
+        # (a mark on a row replaced goes to the albums found of its key, and to those holding any of
+        # its files - decision 52: a disc you left out, its row taken by its set's album, leaves it out;
+        # OUT-3: your tick on it, kept)
+        for flag in (PlanModel.LEAVE_OUT, PlanModel.AWAIT, PlanModel.BUSY_OK):
+            had = [self.model.albums[r] for r in rows if self.model.albums[r].get(flag)]
+            if not had:
+                continue
+            ks = {self.album_key(x) for x in had}
+            fs = {fe.get("src") for x in had for fe in x.get("files") or ()} - {None}
+            for a in found:
+                if self.album_key(a) in ks or not fs.isdisjoint(self.srcs_of([a])):
+                    a[flag] = True
         mine = was is not None and any(was is self.model.albums[r] for r in rows)
         at = self.model.replace_rows(rows, found)
         self.sync_ticks()                                   # (APL-2: a highlighted row replaced: ticked as it is)
@@ -2846,22 +2850,46 @@ class Overview(QWidget):
             self.show_detail()
         self.win.update_album_actions()
 
-    def rows_held_by(self, found) -> set:
-        """SET-0 / DSC-11 (decision 52): the keys of the rows, not applied, every file of which is in
-        one of the albums FOUND - a row of a set looked up before from its own folder, now joined into
-        an album of the set found under another key. Its row is that album's now: kept, Apply would
-        hold one file in two albums. A row sharing only some of its files is not one of them."""
-        srcs = {fe.get("src") for a in found for fe in a.get("files") or ()}
-        srcs.discard(None)
+    @staticmethod
+    def srcs_of(albums) -> set:
+        """The music files ALBUMS account for: those each plans, and those its plan skips (already
+        there, a copy of another, a format the profile leaves out...)."""
+        out = {fe.get("src") for a in albums for fe in a.get("files") or ()}
+        out |= {s.get("file") for a in albums for s in a.get("skipped") or ()}
+        out.discard(None)
+        return out
+
+    def rows_held_by(self, found) -> list:
+        """SET-0 / DSC-11 (decision 52): the rows, not applied, every file of which one of the albums
+        FOUND accounts for (srcs_of: planned, or skipped by its plan) - a row of a set looked up before
+        from its own folder, now joined into an album of the set found under another key. Its row is
+        that album's now: kept, Apply would hold one file in two albums. Each row by itself: another
+        row of its key is not one of them, nor a row sharing only some of its files (Apply refuses
+        two albums holding one file: files_twice)."""
+        srcs = self.srcs_of(found)
         if not srcs:
-            return set()
-        out = set()
+            return []
+        out = []
         for a in self.model.albums:
             files = a.get("files") or ()
             if files and a.get("status") != "done" and files[0].get("src") in srcs and \
                     all(fe.get("src") in srcs for fe in files):
-                out.add(self.album_key(a))
+                out.append(a)
         return out
+
+    @staticmethod
+    def files_twice(chosen) -> list:
+        """The albums of CHOSEN planning a file another of them plans too (decision 52: a row's plan
+        from before its set was looked up together, beside the set's album) - Apply would write one
+        file in two albums: it applies neither, and says why."""
+        seen, out = {}, {}
+        for a in chosen:
+            for fe in a.get("files") or ():
+                s = fe.get("src")
+                b = seen.setdefault(s, a) if s else a
+                if b is not a:
+                    out[id(a)], out[id(b)] = a, b
+        return list(out.values())
 
     def look_up_ended(self):
         """The look-up ended (done or cancelled): the counts, then the look-ups queued meanwhile
@@ -3553,9 +3581,20 @@ class Overview(QWidget):
         return {k for k in self.looking if self.states.get(k) in ("waiting", "looking")} | set(self.queue)
 
     def looked_up_dirs(self) -> list:
-        """The folders of the albums being looked up, or queued to be."""
+        """The folders of the albums being looked up, or queued to be: by their rows, or by the
+        folder a key names when no row has it now (decision 52: its row taken by its set's album,
+        found first under another key - the look-up reads its files still)."""
         keys = self.still_looked_up()
-        return [os.path.realpath(a["source_dir"]) for a in self.model.albums if self.album_key(a) in keys]
+        rows = {self.album_key(a) for a in self.model.albums}
+        return [os.path.realpath(a["source_dir"]) for a in self.model.albums if self.album_key(a) in keys] + \
+            [os.path.realpath(k.split("|", 1)[0]) for k in keys if k not in rows]
+
+    @staticmethod
+    def album_dirs(a) -> set:
+        """The folders album A is in: its own, and those of its files (a set's album holds the
+        files of its discs' folders)."""
+        heads = {os.path.dirname(fe["src"]) for fe in a.get("files") or () if fe.get("src")}
+        return {os.path.realpath(a["source_dir"])} | {os.path.realpath(h) for h in heads}
 
     def apply_alongside(self) -> bool:
         """APL-1: Apply asked while albums are looked up: the albums ready are applied by a worker
@@ -3574,9 +3613,10 @@ class Overview(QWidget):
         def near(d):
             return any(d == b or d.startswith(b.rstrip(os.sep) + os.sep) or b.startswith(d.rstrip(os.sep) + os.sep)
                        for b in busy)
-        if any(near(os.path.realpath(a["source_dir"])) for a in chosen):
+        if any(near(d) for a in chosen for d in self.album_dirs(a)):
             return False
-        if getattr(self, "plan_library", "") != (self.library or "") or self.stale_profiles(chosen):
+        if getattr(self, "plan_library", "") != (self.library or "") or self.stale_profiles(chosen) or \
+                self.files_twice(chosen):
             return False                                  # (apply() says why, once the look-up stopped)
         if not sheets.confirm(self, *self.apply_words()) or self.edit_pending():
             return True
@@ -3585,7 +3625,7 @@ class Overview(QWidget):
         if not chosen:
             return True
         busy = set(self.looked_up_dirs())                 # (a look-up started while you were asked)
-        if any(near(os.path.realpath(a["source_dir"])) for a in chosen):
+        if any(near(d) for a in chosen for d in self.album_dirs(a)) or self.files_twice(chosen):
             self._apply_next = True                       # (then: stop it first, as before)
             if self.worker is not None:
                 self.worker.cancelled = True
@@ -3741,6 +3781,12 @@ class Overview(QWidget):
             sheets.information(self, tr("Preview again first."),
                                tr("The profile of {0} changed since this preview. Preview or Look Up again, "
                                   "then apply.").format(plural(len(stale), tr("album"), tr("albums"))))
+            return
+        if self.files_twice(self.to_apply()):
+            # (decision 52: a row's plan from before its set was looked up together, beside the set's)
+            sheets.information(self, tr("Look up again first."),
+                               tr("Some albums to apply hold the same files: one was previewed before they "
+                                  "were looked up together. Look them up again, then apply."))
             return
         # always asked here: the profile's "Apply without asking" is for its watched folders only
         if not sheets.confirm(self, *self.apply_words()) or self.edit_pending():

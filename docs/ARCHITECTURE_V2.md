@@ -1132,6 +1132,15 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    which is in an album found is that album's row now (`rows_held_by`), so a look-up cancelled after
    the joined album came in, before the mate row's own key, never leaves the mate's old in-place plan
    ready beside the joined one (one file in two albums of one Apply). A row sharing only some of its
-   files keeps its row; a row applied or being applied keeps it as APL-1 says. Folders tied by content only, named as no set, are planned together from their
+   files keeps its row; a row applied or being applied keeps it as APL-1 says. Second review fix
+   (2026-12-10): a row's files count as held when the album found plans or skips them (`srcs_of`:
+   "already there", a copy - one file the joined plan skips no longer leaves the mate's old plan
+   ready); only that row goes, never another row of its key whose files no album found holds; its
+   marks (LEAVE_OUT, AWAIT, BUSY_OK) go to the albums found holding any of its files, as to those of
+   its key (a disc you left out stays out inside its set's album); Apply refuses two albums planning
+   one file (`files_twice`: says why, applies nothing - a partial overlap left by a cancelled look-up);
+   and APL-1's busy folders take a key still looked up whose row an album found took (its key's
+   folder, `looked_up_dirs`) and an album's files' folders (`album_dirs`), so the set's album is not
+   applied beside the look-up while the mate's key still reads its files. Folders tied by content only, named as no set, are planned together from their
    parent and filed into one album folder as two rows (no name joins them into one album). Tests:
    tests/test_v0983_set0_lookup_together.py, tests/test_v0984_dsc12_held_by_sibling.py.

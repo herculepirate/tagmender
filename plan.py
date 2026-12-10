@@ -1477,6 +1477,31 @@ def _album_tops(prop) -> set:
     return tops
 
 
+def _held_by_ties(prop) -> list:
+    """DSC-12 / SET-0 (decision 52): the disc positions of this album's release that the folders
+    beside its own hold, by the local index's best hypothesis holding this album's folder with them
+    (engine.index_kid_sets: every disc's track lengths) - only when that hypothesis's release is
+    this album's own (its MusicBrainz ID): those discs are not missing, only beside it. [] without an
+    index, or when the index's release is another."""
+    import engine as _engine
+    ids = _release_ids(prop)
+    tops = _album_tops(prop)
+    held = set()
+    for t in sorted(tops):
+        if t.parent == t:
+            continue
+        try:
+            hyps = _engine.index_kid_sets(t.parent)
+        except Exception:                                # noqa: BLE001 - no index: nothing held
+            hyps = []
+        for h in hyps:
+            kids = {Path(k): v for k, v in (h.get("kids") or {}).items()}
+            if t in kids and f"musicbrainz:{h.get('gid')}" in ids:
+                held |= {p for k, ps in kids.items() if k not in tops for p in ps}
+                break
+    return sorted(held)
+
+
 def set_ties(prop, planned=None) -> set:
     """SET-0 (ARCHITECTURE_V2 3.5, 3.6): the folders beside this album's that the plan-wide check
     (_sets_split) would tie it to by content - one release of the index holding them together
@@ -1690,14 +1715,16 @@ def _sets_missing(albums):
     """DSC-12: an album of some discs of a release (disc 1 of 2 alone) is filed as the whole
     release and listed for your attention ("attention"), never held: the discs of the release not
     there yet - neither in its album folder nor brought by another album of this plan joining
-    it - and an album of the same title of another pressing filed beside it."""
+    it, nor in a folder beside it that SET-0 keeps it with (set_kept "held", decision 52) - and an
+    album of the same title of another pressing filed beside it."""
     for a in albums:
         ds = a.get("disc_set")
         if a.get("status") not in ("ready", "unchanged") or (not ds and not a.get("other_pressing")):
             continue
         words = []
         if ds:
-            have = set(ds.get("have") or ())
+            # (decision 52: and the discs the folders SET-0 holds it with hold - _held_by_ties)
+            have = set(ds.get("have") or ()) | set((a.get("set_kept") or {}).get("held") or ())
             for b in albums:
                 db_ = b.get("disc_set")
                 if b is not a and db_ and b.get("status") in ("ready", "unchanged") and \
@@ -3299,8 +3326,10 @@ class Planner:
             total = _set_total(prop)
             have = sorted({d[0] if isinstance(d, tuple) else d for d in _prop_discs(prop)},
                           key=lambda d: (str(d).isdigit() and int(d)) or 0)
+            held = []
             if sib.startswith("\x00"):
                 sib = sib[1:]
+                held = _held_by_ties(prop)
                 words = (f"one release holds it together with the folder '{sib}' beside it (by every disc's "
                          f"track lengths): it is not taken out of that set alone (SET-0)")
             elif _lone_discs(prop, True) and not _in_box_folder(prop):
@@ -3312,6 +3341,8 @@ class Planner:
             # (1b: tagged where it is without a tick - only filing waits; the note says why)
             entry["notes"].append(words + ": " + ("not copied" if op == "copy" else "tagged in place, not moved"))
             entry["set_kept"] = {"sibling": sib, "total": total}
+            if held:                                     # (DSC-12: the discs beside it are not missing)
+                entry["set_kept"]["held"] = held
             if op == "copy":
                 entry["status"] = "skipped"
                 entry["label"] = "Skipped"

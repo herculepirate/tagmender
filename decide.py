@@ -810,18 +810,19 @@ def decide(album, mb_res, dg_res, cfg, ocr_txt="", *, facts) -> dict:
     # is yours (engine._album_wide_discogs pools an unproven album's tags from those of its master)
     out["discogs_scored"] = [{"id": str(s["cand"]["id"]), "confidence": s.get("confidence"),
                               "tracks_ok": bool(s.get("tracks_ok")), "artist_sim": s.get("artist_sim"),
-                              "title_sim": s.get("title_sim"),
+                              "title_sim": s.get("title_sim"), "title": s["cand"].get("title"),
                               # ORG-2: it carries your copy's code (catalogue number, barcode), nothing against it
                               "carries": mc.carries_copy_code(s) and not (s.get("clues_against") or s.get("conflict")),
                               # PRF-5 (the plugin's album_pick): your copy proves it / something of it is against it
                               "proven": bool(mc.copy_proves(s)),
                               "against": bool(s.get("clues_against") or s.get("conflict"))}
                              for s in sorted((dg_res or {}).get("scored") or [], key=lambda s: -s["confidence"])]
-    # MBW-1: the MusicBrainz releases scored, the same way (engine._album_mb_pick: an unproven album
+    # MBW-1: the MusicBrainz releases scored, the same way (and each one's title: LIV-2, engine._live_show) (engine._album_mb_pick: an unproven album
     # Discogs found takes the album's MusicBrainz tags - release group, artists, recordings - from them)
     out["mb_scored"] = [{"id": str(s["cand"]["id"]), "confidence": s.get("confidence"),
                          "tracks_ok": bool(s.get("tracks_ok")), "artist_sim": s.get("artist_sim"),
-                         "title_sim": s.get("title_sim"), "n_tracks": len(s["cand"].get("tracks") or ())}
+                         "title_sim": s.get("title_sim"), "title": s["cand"].get("title"),
+                         "n_tracks": len(s["cand"].get("tracks") or ())}
                         for s in sorted((mb_res or {}).get("scored") or [], key=lambda s: -s["confidence"])]
     out.update(status=status, why=why, best=summ(final), alts=alts, pool=pool, choices=release_choices((mb_res, dg_res)),
                sure_picks=sure_picks, release_ids=release_ids_view(final, (mb_res, dg_res), album),

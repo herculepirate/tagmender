@@ -3929,55 +3929,76 @@ _SHOW_DATE = re.compile(r"(?<!\d)(?:19|20)\d\d([-.])(?:0[1-9]|1[0-2])\1(?:0[1-9]
 _NOT_COMPARABLE = re.compile(r"durations unavailable$|only \d+% of durations agree$|"
                              r"title similarity [\d.]+ < [\d.]+$|confidence [\d.]+ < [\d.]+$")
 
-# LIV-2: a full date in a listing's title - year first (2017-12-31, a range of days 2009-12-30/31), or
-# last (12/31/2017, 31.12.2017, a range of days 12/30-31/2009); a range's first day before the date
-# itself (30-31.12.2009) is read from the text just before it (_RANGE_START)
+# LIV-2: a full date in a listing's title - year first (2017-12-31, a run of days 2009-12-30/31), or
+# last (12/31/2017, 31.12.2017, a run of days 12/30-31/2009); a run's start written before the date
+# itself (30-31.12.2009, 12/31-1/1/2010, 30.11.-1.12.2009) is read from the text just before it
 _DATE_YEAR_FIRST = re.compile(r"(?<!\d)((?:19|20)\d\d)([-./])(\d{1,2})\2(\d{1,2})"
                               r"(?:\s*[-/&]\s*(\d{1,2})(?!\d))?(?!\d)")
 _DATE_YEAR_LAST = re.compile(r"(?<!\d)(\d{1,2})[-./](\d{1,2})(?:-(\d{1,2}))?[-./]((?:19|20)\d\d)(?!\d)")
-_RANGE_START = re.compile(r"(?<!\d)(\d{1,2})\s*[-/&]\s*$")
+_RANGE_START = re.compile(r"(?<!\d)(\d{1,2})(?:[./](\d{1,2})\.?)?\s*[-–/&]\s*$")
 
 
-def _days(y, m, first, last=None) -> set:
-    """The real dates (y, m, d) for days FIRST..LAST (LAST None: FIRST alone) of month M of year Y; an
-    impossible date or range is none."""
-    last = first if last is None else last
-    if not first <= last <= first + 7:
-        return set()
+def _date(y, m, d):
+    """datetime.date(Y, M, D), None when there is no such day."""
     try:
-        return {datetime.date(y, m, d).timetuple()[:3] for d in range(first, last + 1)}
+        return datetime.date(y, m, d)
     except ValueError:
-        return set()
+        return None
+
+
+def _span(first, last) -> list:
+    """[(FIRST, LAST)] when both are real days and FIRST is not after LAST, else []."""
+    return [(first, last)] if first and last and first <= last else []
 
 
 def _listed_dates(title) -> list:
-    """LIV-2: each date or range of days TITLE names, as the set of real dates it can be (month or
-    day first); one naming no real date (13/13/2009) is left out."""
+    """LIV-2: each date or run of days TITLE names, as the (first day, last day) spans it can be
+    (month or day first; a run's start later in the year than its end: the year before). A run
+    read so replaces its last day's own readings; one naming no real day (13/13/2009) is left out."""
     title = str(title or "")
     out = []
     for m in _DATE_YEAR_FIRST.finditer(title):
         y, mo, d = int(m.group(1)), int(m.group(3)), int(m.group(4))
-        got = _days(y, mo, d, int(m.group(5))) if m.group(5) and int(m.group(5)) > d else set()
-        out.append(got or _days(y, mo, d))
+        day = _date(y, mo, d)
+        run = _span(day, _date(y, mo, int(m.group(5)))) if m.group(5) else []
+        out.append(run or _span(day, day))
     for m in _DATE_YEAR_LAST.finditer(title):
         a, b, y = int(m.group(1)), int(m.group(2)), int(m.group(4))
-        got = _days(y, a, b) | _days(y, b, a)
+        run = []
         if m.group(3):                                   # (12/30-31/2009: month first, days 30 to 31)
-            got |= _days(y, a, b, int(m.group(3)))
+            run += _span(_date(y, a, b), _date(y, a, int(m.group(3))))
         pre = _RANGE_START.search(title[:m.start()])
-        if pre:                                          # (30-31.12.2009: day first, days 30 to 31)
-            got |= _days(y, b, int(pre.group(1)), a)
-        out.append(got)
+        if pre and not m.group(3):
+            p, q = int(pre.group(1)), pre.group(2)
+            for mo, d, month_first in ((a, b, True), (b, a, False)):    # (the end read both ways)
+                end = _date(y, mo, d)
+                if not end:
+                    continue
+                if q is None:                            # (30-31.12.2009: days of its month)
+                    start = None if month_first else _date(y, mo, p)
+                else:                                    # (12/31-1/1/2010, 30.11.-1.12.2009)
+                    sm, sd = (p, int(q)) if month_first else (int(q), p)
+                    start = _date(y, sm, sd)
+                    start = _date(y - 1, sm, sd) if start and start > end else start
+                run += _span(start, end)
+        out.append(run or _span(_date(y, a, b), _date(y, a, b)) + _span(_date(y, b, a), _date(y, b, a)))
     return [g for g in out if g]
 
 
 def _another_show(title, show_date: str) -> bool:
-    """LIV-2: TITLE (a listing's) names at least one real date and none of its dates or ranges of days
+    """LIV-2: TITLE (a listing's) names at least one real date and none of its dates or runs of days
     can be SHOW_DATE (a _SHOW_DATE match, your show's): a show of the same name on another date. A
-    title naming no real date, or one that can be your show's, is not another show."""
-    mine = tuple(int(x) for x in re.split(r"[-.]", show_date))
+    title naming no real date, or one that can be your show's - a date or run holding it, or two
+    dates or more with your show between the earliest and the latest - is not another show."""
+    mine = _date(*(int(x) for x in re.split(r"[-.]", show_date)))
     dates = _listed_dates(title)
-    return bool(dates) and not any(mine in g for g in dates)
+    if not dates or not mine:
+        return False
+    if any(a <= mine <= b for g in dates for a, b in g):
+        return False
+    if len(dates) > 1 and min(a for g in dates for a, _ in g) <= mine <= max(b for g in dates for _, b in g):
+        return False                                     # (12/30/2009-1/1/2010: two dates around yours)
+    return True
 
 
 def own_tag_choices(t: dict, profile, path=None) -> dict:

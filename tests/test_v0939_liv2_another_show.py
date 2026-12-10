@@ -66,6 +66,30 @@ class AnotherShow(unittest.TestCase):
                       "Live at the Beacon Theatre (12/30-31/2017)"):
             self.assertTrue(engine._another_show(title, "2009-12-31"), title)
 
+    def test_liv2_a_range_across_months_or_years_holding_your_show_is_not_another_show(self):
+        # (recheck of a6c0981: such a range was read as separate dates, or misread - 30.11.-1.12.2009
+        # as 2009-01-12)
+        for title, show in (("Live 12/30/2009-1/1/2010", "2009-12-31"), ("Live 2009-12-30 - 2010-01-01", "2009-12-31"),
+                            ("Live 12/31-1/1/2010", "2009-12-31"), ("Live 12/31-1/1/2010", "2010-01-01"),
+                            ("Beacon 30.11.-1.12.2009", "2009-11-30"), ("Beacon 30.11.-1.12.2009", "2009-12-01"),
+                            ("Beacon 31.12.-1.1.2010", "2009-12-31")):
+            self.assertFalse(engine._another_show(title, show), (title, show))
+
+    def test_liv2_a_long_run_of_days_holding_your_show_is_not_another_show(self):
+        # (recheck of a6c0981: a residency longer than 8 days fell back to its first day)
+        for title, show in (("Beacon Run 12/15-31/2009", "2009-12-31"), ("Beacon Run 3/10-28/2009", "2009-03-20"),
+                            ("Beacon Run 2009-03-10/28", "2009-03-20"), ("Beacon Run 10-28.3.2009", "2009-03-20")):
+            self.assertFalse(engine._another_show(title, show), (title, show))
+
+    def test_liv2_a_show_between_a_titles_dates_is_not_another_show(self):
+        self.assertFalse(engine._another_show("Beacon 2009-03-10 and 2009-03-28", "2009-03-20"))
+
+    def test_liv2_a_range_or_dates_not_holding_your_show_is_another_show(self):
+        for title, show in (("Live 12/30/2009-1/1/2010", "2010-01-02"), ("Beacon Run 3/10-28/2009", "2009-03-29"),
+                            ("Beacon 30.11.-1.12.2009", "2009-01-12"), ("Beacon 2009-03-10 and 2009-03-28", "2009-03-09"),
+                            ("Live 12/31-1/1/2010", "2010-12-31")):
+            self.assertTrue(engine._another_show(title, show), (title, show))
+
     def test_liv2_an_impossible_date_is_no_date(self):
         for title in ("Live 13/13/2009", "Live 2009-13-45", "Live 31/31/2017", "Live 2009-02-30"):
             self.assertFalse(engine._another_show(title, "2009-12-31"), title)

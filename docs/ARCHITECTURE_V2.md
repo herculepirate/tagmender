@@ -1058,3 +1058,12 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    naming no date: decided as before). A New Year's Eve show listed under the next day's date
    (1/1/2010) counts as another show. With the closest listing titled unlike your album, a lower one
    titled as it still does not stop LIV-1 (unchanged from LIV-1).
+   *Rechecked (mine, 2026-12-09), after a recheck of a6c0981:* a run of days across a month or a year
+   was read as separate dates or misread ("12/31-1/1/2010" as 1 January only, "30.11.-1.12.2009" as
+   2009-01-12), and a run longer than 8 days (a residency, "12/15-31/2009") fell back to its first
+   day: each called a show inside it another show. Now `engine._listed_dates` reads each date as the
+   spans (first day, last day) it can be, with no cap on a run's length; a run's start written before
+   the date (12/31-, 30.11.-, 10-) is read with it, a start later in the year than the end taken in
+   the year before. And as a safety net a title naming two dates or more can be your show when your
+   date lies between the earliest and the latest of them (12/30/2009-1/1/2010, 2009-12-30 -
+   2010-01-01). Only a title whose every date and run leaves your date out is another show.

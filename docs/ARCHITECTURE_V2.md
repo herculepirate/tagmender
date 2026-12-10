@@ -1043,3 +1043,12 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    number being weighed is not proof): one ranking. A link CTDB found by a near match (TOC-2) is still
    no proof and is left out by the number as before. Without the logs' date, the number's release still
    leads on each database by the matcher's weights and PRF-1 proves nothing: album only, as decided.
+   *Recheck of ab7da52 (mine, 2026-12-09):* ranking alone let the number settle a conflict between two
+   codes of the copy: your barcode on one release, your disc's matrix on the other - both rank 2 - and
+   the number on the matrix's release left the barcode's out (no runner-up, no reason). Now the number
+   breaks only a tie the code cannot: releases proven by the SAME code (your disc IDs on both, the one
+   barcode on both). Different codes naming different releases leave nothing out; the pick and its
+   runner-up are as before TOC-5 (PRF-1 proves neither: album only). A matrix read only in the scans'
+   page text is a clue, never proof (matrix_clues), and TOC-5 does not count it; only the disc ring's.
+   Left as it is, reported: PRF-1's `copy_proves` itself ranks any "matrix" clue 2, the page-text one
+   included - pre-existing, not changed here.

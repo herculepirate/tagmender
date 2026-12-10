@@ -240,6 +240,33 @@ class TOC5DiscIdOverTypedNumber(unittest.TestCase):
         self.assertEqual(_left_out(dg), 1, dg["best"]["notes"])
         self.assertEqual(dg["best"]["cand"]["id"], "d-sc", dg["why"])
 
+    def two_codes(self, **kw):
+        # (recheck of ab7da52: no disc ID; the typed SC 0317 and a matrix read off your copy on A, which
+        # lists no barcode; your scanned barcode on B alone. Two codes of your copy name two releases)
+        a = _album(proven=(), barcodes={UPC}, ocr_barcodes=[UPC], **kw.pop("album", {}))
+        A = _cand("mb-sc", "SC 0317", barcodes=set(), matrix=[("Matrix / Runout", "DIDX-123456 1 A1")])
+        B = _cand("mb-scd", "SCD 0317")
+        scored = [mc.score_candidate(a, c, CFG, kw["scans"]) for c in (A, B)]
+        return dict(mc.classify(scored, CFG), scored=scored)
+
+    def test_TOC5_a_matrix_on_the_ring_and_your_barcode_elsewhere_are_a_conflict(self):
+        # (the ring's matrix and the barcode are different codes naming different releases: the
+        # number does not settle it - both stay, nothing left out; as before TOC-5 the barcode's
+        # release leads, the other its runner-up, and PRF-1 proves neither: album only)
+        res = self.two_codes(album={"ring_text": "DIDX-123456 1 A1"}, scans=f"Soundcolours {UPC}")
+        self.assertEqual(_left_out(res), 0, res["best"]["notes"])
+        self.assertEqual((res["best"]["cand"]["id"], (res["runner_up"] or {}).get("cand", {}).get("id")),
+                         ("mb-scd", "mb-sc"), res["why"])
+        self.assertEqual(mc.pressing_proven(res["best"], res["scored"]), 0)
+
+    def test_TOC5_a_matrix_on_the_page_text_is_no_proof_against_the_number(self):
+        # (a matrix read only in the scans' page text is a clue, never proof - matrix_clues: as
+        # before TOC-5, your barcode's release B is not left out by the number; B stays the pick)
+        res = self.two_codes(scans=f"Soundcolours SC 0317 {UPC} DIDX-123456 1 A1")
+        self.assertEqual(_left_out(res), 0, res["best"]["notes"])
+        self.assertEqual((res["best"]["cand"]["id"], (res["runner_up"] or {}).get("cand", {}).get("id")),
+                         ("mb-scd", "mb-sc"), res["why"])
+
     def test_TOC5_your_disc_id_on_both_the_number_still_picks(self):
         # control: your disc IDs on both entries too - equally proven, the number picks between them
         res = self.live(toc_releases={"mb-scd", "mb-sc"}, exact_toc_releases={"mb-scd", "mb-sc"})

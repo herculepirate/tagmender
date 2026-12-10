@@ -6495,14 +6495,34 @@ def classify(scored, cfg):
     # PRF-1's own ranking (copy_proves): 3 your disc ID - on a Discogs entry too, through the
     # MusicBrainz release carrying it that links it, never CTDB's near match -, 2 your barcode, the
     # files' shop link or your disc's matrix; a catalogue number (1) is what is weighed here, not proof
-    def proof_rank(s):
+    # The number only breaks a tie the code cannot: between releases the SAME code of your copy
+    # proves (your disc IDs on both, the one barcode on both). Two codes naming two releases (your
+    # barcode on one, your disc's matrix on the other) are a conflict it never settles. A matrix read
+    # only in the scans' page text is a clue, never proof (matrix_clues): not counted here.
+    def proof_codes(s):
         rank = copy_proves(s)
-        return rank if rank >= 2 else 0
-    numbered_rank = max([proof_rank(s) for s in scored if s.get("folder_catno_agrees")
-                         and not _says(s) and not format_contradictions(s)] + [0])
+        clues = s.get("clues") or {}
+        if rank == 3:
+            return 3, {"disc ID"}
+        if rank != 2:
+            return 0, set()
+        codes = set()
+        if barcode_proves(s):
+            codes.add("barcode " + "".join(re.findall(r"\d", str(clues.get("barcode") or s.get("code") or ""))))
+        if "source link" in clues:
+            codes.add("source link")
+        if str(clues.get("matrix") or "").endswith(ON_THE_RING):
+            codes.add(str(clues["matrix"]))
+        return (2, codes) if codes else (0, set())
+
+    def proof_rank(s):
+        return proof_codes(s)[0]
+    typed_on = [proof_codes(s) for s in scored if s.get("folder_catno_agrees")
+                and not _says(s) and not format_contradictions(s)]
 
     def numbered_proof(s):
-        return numbered_rank >= max(proof_rank(s), 1)
+        rank, codes = proof_codes(s)
+        return any(r > rank or (r == rank and (rank == 0 or c & codes)) for r, c in typed_on)
 
     def folder_says(s, typed_over_proof=False):
         out = _says(s)

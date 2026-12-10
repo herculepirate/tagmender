@@ -1095,3 +1095,39 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    the year before. And as a safety net a title naming two dates or more can be your show when your
    date lies between the earliest and the latest of them (12/30/2009-1/1/2010, 2009-12-30 -
    2010-01-01). Only a title whose every date and run leaves your date out is another show.
+
+52. **Rows of one release looked up apart are looked up together; a disc beside it is not missing
+   (SET-0, DSC-11, LKP-1, DSC-12) (mine, 2026-12-10, open to the owner):** a real case of the owner's:
+   a release of two CDs split by an old job into two sibling album folders, "<Album>/Disc 01" (5
+   tracks) and "<Album> ~128b/Disc 02" (15 tracks). The owner opened the first folder, added the
+   second to the list, pressed Look Up on row 1, then on row 2, then Apply. Each look-up planned its
+   row from its own folder alone: SET-0 kept each where it is ("one release holds it together with the
+   folder ... beside it (by every disc's track lengths)") and DSC-12 said "disc 2 missing" of the one,
+   "disc 1 missing" of the other - contradicting the SET-0 note - and Apply ran both stored plans as
+   they were: the release never filed as one album, though one look-up of both rows, or a plan of
+   their parent, joins them into one (Disc 01 + Disc 02). A row waiting for that folder during row 1's
+   look-up (LKP-1's "folder") was looked up alone after it, the same way. Now (1) Look Up of a row also
+   looks up the listed rows one release may join it with (`engine.set_mates`, `gui/overview.py`
+   `with_set_mates`): what `engine.set_sibling_roots` would read from one parent with it - by their
+   folders' names (DSC-10/DSC-11, as before) or by TIED, the pairs the rows' own plans keep together by
+   content (each row's SET-0 `set_kept` sibling beside the row's folder). Every guard of
+   `set_sibling_roots` stays (only rows read from their own album folder, at most
+   SET_TRIAL_MAX_DISCS, never a parent that is the library or a watched folder) and `siblings_kept`
+   is still asked before planning from the parent. A set's rows are looked up again even when already
+   looked up the same way - the row asked for too, so neither is planned without the other - unless
+   every row of the set was (then asked as before); the line under the list says how many were looked
+   up with their set. Asked while another look-up runs, such a row does not join it as a plan of its
+   own folder (LKP-1): it waits ("folder") and is looked up with its set after.
+   Never a row of another profile, applied or being applied, taken out, or left out by you; nothing
+   unlisted is pulled in (a lone listed disc stays where it is, SET-0). Named for a set by a name
+   only, or by the box branch's sibling, a row's tie is a prior as any name: the plan of the parent
+   decides, as always. (2) DSC-12: in SET-0's content branch the plan records in `set_kept["held"]`
+   the disc positions the folders beside the album hold, by the index's best hypothesis holding the
+   album's folder with them (`plan._held_by_ties`, `engine.index_kid_sets`), only when that
+   hypothesis's release is the album's own (its MusicBrainz ID); `_sets_missing` counts them as there.
+   A disc nobody holds is still missing; the name-only SET-0 branches are unchanged. Not changed:
+   Apply and the executor (Apply runs the reviewed plan; halves applied apart stay in place, safe);
+   the joined look-up replaces both rows (`looked_up_one`), so the earlier plan of row 1 is not
+   applied beside it. Folders tied by content only, named as no set, are planned together from their
+   parent and filed into one album folder as two rows (no name joins them into one album). Tests:
+   tests/test_v0983_set0_lookup_together.py, tests/test_v0984_dsc12_held_by_sibling.py.

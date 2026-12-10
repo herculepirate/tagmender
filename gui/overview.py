@@ -2153,9 +2153,17 @@ class Overview(QWidget):
                 sheets.warning(self, tr("This profile cannot be used."), str(exc))
                 return
             stamps[name] = self.lookup_stamp(profs[name], mode, name)
+        # DSC-11 / SET-0 (decision 52): a listed row one release may join a chosen one with is looked
+        # up with it - apart, each is planned without the other (kept where it is, its discs missing)
+        mates, sets = self.with_set_mates(chosen, profs)
+        for a in mates:
+            groups[self.profile_of(a)][self.album_key(a)] = None
+        mated = {self.album_key(a) for a in mates}
         keys = {k for ks in groups.values() for k in ks}
         done = {k for name, ks in groups.items() for k in ks if self.looked.get(k) == stamps[name]} \
             if not again else set()
+        if not sets <= done:                                # (a set not all looked up: none of it skipped)
+            done -= sets
         if done and done == keys:
             if queued:                                      # (asked when it was queued: nothing to do)
                 return
@@ -2215,7 +2223,7 @@ class Overview(QWidget):
             # folder (added one by one), are looked up from their parent, as a plan of it would
             was = by_root
             folders[name] = {r: list(ks) for r, ks in was.items()}
-            by_root = engine.set_sibling_roots(profs[name], by_root)
+            by_root = engine.set_sibling_roots(profs[name], by_root, self.set_ties())
             for where, kr in by_root.items():
                 # LKP-1: the batch's albums, which an album asked for meanwhile (this profile, these
                 # sources, this folder) joins: started as soon as one of its workers is free
@@ -2311,6 +2319,7 @@ class Overview(QWidget):
         self.looked_with = self.sources_words(mode)
         self._lookup_n = total
         self._lookup_skipped = skipped
+        self._lookup_mates = len(mated)
         self.summary.setText(self.lookup_words(0, ""))
         library = self.library
 
@@ -2323,6 +2332,54 @@ class Overview(QWidget):
             self.looked_up_one(part[0], part[1], part[2], stamps[part[0]])
         self.worker = start(self, work, lambda _n: self.look_up_ended(), self.progress, self.lookup_failed,
                             partial=one)
+
+    def set_ties(self) -> list:
+        """SET-0 (decision 52): the pairs of folders the rows' plans keep together by content - each
+        row's set_kept sibling, beside the row's own folder - for engine.set_sibling_roots."""
+        out = []
+        for a in self.model.albums:
+            sib = (a.get("set_kept") or {}).get("sibling")
+            if sib and a.get("source_dir"):
+                src = Path(a["source_dir"])
+                out.append((str(src), str(src.parent / sib)))
+        return out
+
+    def with_set_mates(self, chosen, profs) -> tuple:
+        """DSC-11 / SET-0 (decision 52): the listed rows, not CHOSEN, that one release may join a
+        chosen one with (engine.set_mates: their folders' names, or a row's set_kept sibling) - looked
+        up with them, as a look-up of both rows looks them up. Only a row of the same profile (PROFS:
+        the chosen rows' profiles), never one applied or being applied, taken out or left out by you.
+        Returns (those rows, the keys of their sets: theirs and the chosen ones' beside them)."""
+        import engine
+        mine = {self.album_key(a) for a in chosen}
+        side = getattr(self, "_side", None) or []
+        gone = getattr(self, "removed", set()) or set()
+        roots = getattr(self, "roots", {}) or {}
+        ties = None
+        out, sets = [], set()
+        for name, prof in profs.items():
+            asked, listed, rows = {}, {}, {}
+            for a in chosen:
+                if self.profile_of(a) == name:
+                    k = self.album_key(a)
+                    asked.setdefault(roots.get(k) or self.path, []).append(k)
+            for a in self.model.albums:
+                k = self.album_key(a)
+                if k in mine or k in rows or self.profile_of(a) != name or a.get("status") == "done" or \
+                        any(a is b for b in side) or a.get(PlanModel.LEAVE_OUT) or \
+                        os.path.realpath(a["source_dir"]) in gone:
+                    continue
+                rows[k] = a
+                listed.setdefault(roots.get(k) or self.path, []).append(k)
+            if not listed:
+                continue
+            if ties is None:
+                ties = self.set_ties()
+            got = engine.set_mates(prof, asked, listed, ties)
+            out += [a for k, a in rows.items() if k in got]
+            beside = {Path(k.split("|", 1)[0]).parent for k in got}
+            sets |= got | {k for ks in asked.values() for k in ks if Path(k.split("|", 1)[0]).parent in beside}
+        return out, sets
 
     def enqueue(self, mode, albums, again=False):
         """Look Up asked while a look-up runs: the albums join it when they can (LKP-1:
@@ -2374,7 +2431,8 @@ class Overview(QWidget):
         folder's albums. Read from another folder: a plan of its own in the look-up (MoreBatches),
         sharing its workers, planned with the claims of the rows ready when it joined; MOV-4
         between it and the albums still in hand then is cross_claim's. Not a folder a release may
-        join one the look-up reads (DSC-10/DSC-11 siblings): that one waits, to be read with it.
+        join one the look-up reads (DSC-10/DSC-11 siblings), or a listed row of its set (decision 52:
+        with_set_mates): that one waits, to be read with it.
         An album already looked up the same way is skipped (not AGAIN), as a queued look-up skips
         it. Returns (the albums left to queue, how many joined, {key: why it waits - a WAIT_WHY
         code})."""
@@ -2428,9 +2486,16 @@ class Overview(QWidget):
         # added) is read from their parent in a look-up of them: it waits, to be read with them
         for name in {n for f, n, _m, _r in by_feed.values() if f is None}:
             new = {r: list(m) for f, n, m, r in by_feed.values() if f is None and n == name}
-            kept = engine.set_sibling_roots(run["profs"][name], {**run["folders"].get(name, {}), **new})
+            kept = engine.set_sibling_roots(run["profs"][name], {**run["folders"].get(name, {}), **new},
+                                            self.set_ties())
             for r, keys in new.items():
                 if kept.get(r) != keys:
+                    mine = by_feed.pop((name, r))[2]
+                    left += list(mine.values())
+                    why.update(dict.fromkeys(mine, "folder"))
+            # (decision 52: or a listed row's, not in this look-up - it waits, to be looked up with it)
+            for r in [r for r in new if (name, r) in by_feed]:
+                if self.with_set_mates(list(by_feed[(name, r)][2].values()), {name: run["profs"][name]})[0]:
                     mine = by_feed.pop((name, r))[2]
                     left += list(mine.values())
                     why.update(dict.fromkeys(mine, "folder"))
@@ -2683,6 +2748,10 @@ class Overview(QWidget):
         tail = tr(": {0}").format(name) if name else ""
         skipped = getattr(self, "_lookup_skipped", 0)
         note = tr(" ({0} already looked up, skipped)").format(skipped) if skipped else ""
+        mates = getattr(self, "_lookup_mates", 0)
+        if mates:                                           # (decision 52: rows of the same set, asked with it)
+            note += tr(" ({0} looked up with the set it belongs to)").format(
+                plural(mates, tr("album"), tr("albums")))
         queued = len(getattr(self, "queue", ()))
         then = tr(" Then {0} queued.").format(plural(queued, tr("album"), tr("albums"))) if queued else ""
         later = len(getattr(self, "later", ()))

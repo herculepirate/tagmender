@@ -3228,7 +3228,7 @@ def _own_roots(prof) -> set:
     return roots
 
 
-def set_sibling_roots(prof, by_root) -> dict:
+def set_sibling_roots(prof, by_root, tied=()) -> dict:
     """DSC-10/DSC-11: the albums of one look-up by the folder each is read from (BY_ROOT, {root:
     [album keys]}: the app reads a folder added to its list from that folder), with the albums
     whose album folders are siblings a release may join - their names one release's
@@ -3241,14 +3241,48 @@ def set_sibling_roots(prof, by_root) -> dict:
     profile's library or a watched folder (_own_roots), as _one_release_units. Only albums read
     from their own album folder itself (added one by one) are moved: one read from a folder of
     more albums keeps it (its MOV-4 claims with them, MOV-3's folder you named). The caller
-    asks siblings_kept before planning them so. Returns {root: [keys]}."""
+    asks siblings_kept before planning them so. TIED: pairs of folders a release holds together by
+    content (the app's rows' SET-0 set_kept sibling, decision 52), joined as names join them.
+    Returns {root: [keys]}."""
+    move = {k: str(parent) for parent, keys in _sibling_clusters(prof, by_root, tied) for k in keys}
+    if not move:
+        return by_root
+    out = {}
+    for r, ks in by_root.items():
+        for k in ks:
+            out.setdefault(move.get(k, r), []).append(k)
+    return out
+
+
+def set_mates(prof, chosen_roots, listed_roots, tied=()) -> set:
+    """DSC-11 / SET-0 (decision 52): the keys of LISTED_ROOTS ({root: [keys]}, the app's other rows,
+    each read from the folder it was added from) that set_sibling_roots would read from one parent
+    with a key of CHOSEN_ROOTS (the rows asked for) - one release may join them, by their names or
+    by TIED: looked up apart, each is planned without the other (kept where it is, its other discs
+    "missing"), so they are looked up together. A listed row read from a folder a chosen one is read
+    from is none (that folder is read as it is). Only the names are asked (no folder is read)."""
+    chosen = {k for ks in chosen_roots.values() for k in ks}
+    by_root = {r: list(ks) for r, ks in chosen_roots.items()}
+    for r, ks in listed_roots.items():
+        if r not in chosen_roots:
+            by_root.setdefault(r, []).extend(k for k in ks if k not in chosen)
+    out = set()
+    for _parent, keys in _sibling_clusters(prof, by_root, tied):
+        if chosen & set(keys):
+            out |= set(keys) - chosen
+    return out
+
+
+def _sibling_clusters(prof, by_root, tied=()) -> list:
+    """set_sibling_roots' sets: [(parent, keys)], the albums of BY_ROOT one release may join read
+    from their parent PARENT."""
     folder_of = {k: Path(str(k).split("|", 1)[0]) for ks in by_root.values() for k in ks if k}
     root_of = {k: r for r, ks in by_root.items() for k in ks}
     by_parent = {}
     for k, d in folder_of.items():
         if d.parent != d and os.path.realpath(str(root_of[k])) == str(d) and len(by_root[root_of[k]]) == 1:
             by_parent.setdefault(d.parent, {}).setdefault(d.name, []).append(k)
-    own, move = None, {}
+    own, out = None, []
     for parent, names in by_parent.items():
         if len(names) < 2:
             continue
@@ -3261,6 +3295,10 @@ def set_sibling_roots(prof, by_root) -> dict:
             return n
         for x, y in one_release_pairs(list(names)):
             up[top(y)] = top(x)
+        for x, y in tied:                                    # (SET-0: held together by content)
+            x, y = Path(os.path.realpath(str(x))), Path(os.path.realpath(str(y)))
+            if x.parent == parent == y.parent and x.name in names and y.name in names:
+                up[top(y.name)] = top(x.name)
         if titled_disc_set(parent.name, names):              # (DSC-11: "2016 - Title/The Album", "/The Story")
             for n in names:
                 up[top(n)] = top(min(names))
@@ -3281,14 +3319,7 @@ def set_sibling_roots(prof, by_root) -> dict:
                 own = _own_roots(prof)
             if os.path.realpath(str(parent)) in own:
                 continue
-            for k in keys:
-                move[k] = str(parent)
-    if not move:
-        return by_root
-    out = {}
-    for r, ks in by_root.items():
-        for k in ks:
-            out.setdefault(move.get(k, r), []).append(k)
+            out.append((parent, keys))
     return out
 
 

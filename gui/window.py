@@ -962,9 +962,12 @@ class Main(QMainWindow):
             kept = [x for x in chosen if offered(x) and not can_apply(x)]
             if kept:
                 copy = all((x.get("below_floor") or {}).get("op") == "copy" for x in kept)
+                tagged = all(x.get("status") == "unchanged" for x in kept)   # (never "tagged" after a failure)
                 tip = (tr("Nothing to apply: not copied into your library. To copy it, choose {0} on its row "
                           "or above its tags.") if copy else
                        tr("Nothing to apply: already tagged where it is. To move it into your library, choose {0} "
+                          "on its row or above its tags.") if tagged else
+                       tr("Nothing to apply: not moved into your library. To move it there, choose {0} "
                           "on its row or above its tags.")).format(tr(FILE_WORDS))
             elif chosen and all(x.get("status") in ("unchanged", "done") for x in chosen):
                 tip = tr("Nothing to apply: the selected albums are up to date")

@@ -58,6 +58,21 @@ class MOV6TickModel(unittest.TestCase):
         from gui.overview import Overview
         self.assertTrue(Overview.highlight_applies(partial_row()))
 
+    def test_MOV6_failed_or_blocked_row_is_never_said_tagged(self):
+        """Verify review (2026-12-11): an offered row blocked, failed or in conflict is never said to
+        be tagged (AGENTS.md: a failed operation is not reported as saved)."""
+        from gui.models import not_filed_reason
+        for status in ("blocked", "failed", "conflict"):
+            a = partial_row()
+            a["status"] = status
+            words = not_filed_reason(a)
+            self.assertTrue(words.startswith("Not moved into your library."), (status, words))
+            self.assertNotIn("tagged", words.lower(), status)
+        a = partial_row()
+        a["status"] = "unchanged"
+        a["files"][0]["op"] = "none"
+        self.assertTrue(not_filed_reason(a).startswith("Already tagged where it is"))
+
     def test_MOV6_tick_row_and_changes_words_say_what_apply_will_do(self):
         """HIG review (2026-12-11): a row not applied yet is not "tagged in place" - the words say
         what Apply will do, and name the command that files it; the name is the one command's."""

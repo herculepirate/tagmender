@@ -294,8 +294,10 @@ def not_filed_reason(a) -> str:
         head = tr("Nothing written: not moved into your library.")
     elif can_apply(a):                                  # (HIG review: before Apply, what Apply will do)
         head = tr("Apply tags it where it is; it isn't moved into your library.")
-    else:                                               # (tagged where it is before: nothing left to apply)
+    elif a.get("status") == "unchanged":                # (tagged where it is before: nothing left to apply)
         head = tr("Already tagged where it is; not moved into your library.")
+    else:                                               # (blocked, failed, conflict: never said to be tagged)
+        head = tr("Not moved into your library.")
     # (MOV-6, owner 2026-12-11: ticked, Apply applies it as shown; filing it is File into Library)
     return " ".join((head, why, tr(ASK_WORDS_COPY if copy else ASK_WORDS).format(tr(FILE_WORDS))))
 

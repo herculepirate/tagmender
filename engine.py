@@ -11144,7 +11144,7 @@ class Engine:
                 taken_keys.add(k)
                 mine = covered.pop(k, None)
             if mine is not None:                         # (LKP-2: looked up already, with its set)
-                results.put(("done", i, k, [], mine))
+                results.put(("done", i, k, [], mine, frozenset()))
                 return True
             e._listed_keys.add(k)                        # (LKP-1: one that joined)
             try:
@@ -11166,7 +11166,7 @@ class Engine:
             with covered_lock:
                 for r in set(e.reached) - {k} - set(covered) - taken_keys:
                     covered[r] = _covered_plan(out, r)   # (taken before the coordinator has OUT)
-            results.put(("done", i, k, props, out))
+            results.put(("done", i, k, props, out, frozenset(e.reached)))
             return True
 
         def worker(clone):
@@ -11211,8 +11211,8 @@ class Engine:
                 if progress:
                     progress(msg[1], msg[2])
             else:
-                _kind, i, k, props, out = msg
-                done[i] = (k, props)
+                _kind, i, k, props, out, reach = msg
+                done[i] = (k, props, reach)
                 told.update(out["provider_notes"])       # (a note one worker's album gave stays shown)
                 out["provider_notes"] = {**outage_notes(getattr(self, "http", None)), **told}
                 emit(k, out)
@@ -11220,10 +11220,16 @@ class Engine:
             t.join()
         if error is not None:
             raise error
-        self.reached = {k for k, _p in done.values()}
+        self.reached = {d[0] for d in done.values()}
         if len(done) > 1:
-            whole, groups = _build_despite_gone(lambda: planner(self), _once_each([done[i][1] for i in sorted(done)]),
-                                                getattr(self, "log", None))
+            # (LKP-2: an album taken while another worker looked up its set - each found the set -
+            # is that album's in the plan of them all, as one worker plans it: once)
+            parts, seen = [], set()
+            for i in sorted(done):
+                k, ps, reach = done[i]
+                parts.append([] if k in seen else ps)
+                seen |= reach if k not in seen else set()
+            whole, groups = _build_despite_gone(lambda: planner(self), _once_each(parts), getattr(self, "log", None))
             allp = [q for g in groups for q in g]
             with_keys(whole["albums"], allp)
             whole["provider_notes"] = {**outage_notes(getattr(self, "http", None)), **notes(self), **told}

@@ -319,21 +319,26 @@ class LookedUpApart(tg.Gui):
     def test_APL1_absorbed_row_keeps_its_folder_busy(self):
         """Row 1's look-up pulls row 2 in; row 1's album (the set's, holding row 2's files) arrives and
         takes row 2's row while row 2's key is still being read: Apply beside the look-up is not
-        started - those files are the look-up's still (APL-1)."""
+        started - those files are the look-up's still (APL-1). (LKP-2, 2026-12-11: row 2's key, reached
+        by row 1's look-up, is not read again - it is held here before its answer is given, as it was
+        held before being read: either way the look-up has it in hand.)"""
         a, b = self.mate_then_chosen()
         ov = self.ov
         gate, second = threading.Event(), threading.Event()
-        real = engine.Engine.proposals
-        calls = []
+        real = engine.Engine.plan_each
 
-        def prop(e, path, *x, **k):
-            calls.append(path)
-            if len(calls) == 2:                       # (row 2's key: held while Apply is asked)
-                second.set()
-                gate.wait(60)
-            return real(e, path, *x, **k)
+        def each(e, path, keys, emit, *x, **k):
+            told = []
+
+            def held(key, plan):
+                if told and key not in told and not second.is_set():    # (row 2's key: held while Apply is asked)
+                    second.set()
+                    gate.wait(60)
+                told.append(key)
+                return emit(key, plan)
+            return real(e, path, keys, held, *x, **k)
         self.addCleanup(gate.set)
-        with mock.patch.object(engine.Engine, "proposals", prop):
+        with mock.patch.object(engine.Engine, "plan_each", each):
             ov.look_up("profile", [self.row(a)])
             self.assertTrue(wait(lambda: second.is_set() and any(len(x["files"]) == 20 for x in ov.model.albums),
                                  self.app, timeout=90), self.rows())

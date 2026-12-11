@@ -3835,6 +3835,40 @@ def audio_session(tracks):
 _LOG_TOC_ROW = re.compile(r"^\s*(\d{1,2})\s*\|\s*[\d:.]+\s*\|\s*[\d:.]+\s*\|\s*(\d+)\s*\|\s*(\d+)\s*$", re.M)
 
 
+# TOC-6: a CD ripped by EAC with "Gap handling : Left out" - each track's pre-gap (the silence before
+# it on the CD) cut from the files, so every file but the last is shorter than its track of the TOC by
+# the next track's pre-gap, which the log lists ("Pre-gap length  0:00:02.65": h:mm:ss and hundredths).
+# {TOC (MusicBrainz form): (each track's pre-gap, sectors, track 1's first)} of the logs read so far.
+_GAPS_LEFT_OUT: dict = {}
+_LOG_GAPS_LEFT_OUT = re.compile(r"(?im)^\s*Gap handling\s*:\s*Left out\s*$")
+_LOG_TRACK_OR_PREGAP = re.compile(r"(?im)^\s*Track\s+(\d{1,2})\s*$|^\s*Pre-gap length\s+(\d+):(\d{2}):(\d{2})\.(\d{2})\s*$")
+GAP_CUT_TOLERANCE = 2              # (sectors: the pre-gap is listed to the hundredth, a sector is 1/75 s)
+
+
+def _log_pregaps(text, n):
+    """TOC-6: the pre-gap of each of the N tracks a log lists (sectors; 0 where it lists none) when
+    the log says its gaps were left out of the files, else None."""
+    if not n or not _LOG_GAPS_LEFT_OUT.search(text):
+        return None
+    gaps, track = {}, None
+    for m in _LOG_TRACK_OR_PREGAP.finditer(text):
+        if m.group(1):
+            track = int(m.group(1))
+        elif track and track not in gaps:
+            h, mi, s, cs = (int(x) for x in m.group(2, 3, 4, 5))
+            gaps[track] = round(((h * 60 + mi) * 60 + s + cs / 100) * 75)
+    return tuple(gaps.get(t, 0) for t in range(1, n + 1)) if gaps else None
+
+
+def _gaps_cut(toc, lengths):
+    """TOC-6: the files' lengths (sectors) a rip of TOC with its gaps left out made - each track less
+    the next one's pre-gap, the last whole - when a log of that TOC said so (_GAPS_LEFT_OUT), else None."""
+    gaps = _GAPS_LEFT_OUT.get(toc)
+    if not gaps or len(gaps) != len(lengths):
+        return None
+    return [n - (gaps[i + 1] if i + 1 < len(lengths) else 0) for i, n in enumerate(lengths)]
+
+
 def _read_log(path):
     raw = Path(path).read_bytes()[:400000]
     for enc in ("utf-16",) if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else ("utf-8", "cp1252"):
@@ -3936,6 +3970,11 @@ def rip_logs(album_dir):
         except OSError:
             continue
         toc, data = _log_toc(text)
+        gaps = _log_pregaps(text, int(toc.split()[1])) if toc else None
+        if gaps:
+            if len(_GAPS_LEFT_OUT) > 20000:
+                _GAPS_LEFT_OUT.clear()
+            _GAPS_LEFT_OUT[toc] = gaps                   # (TOC-6: its files fit it less those gaps)
         out.append({"path": str(p), "toc": toc, "data_track": data, "header": _log_header(text),
                     "codes": _path_codes(text, p.stem), "crcs": set(re.findall(r"\bCRC\s+([0-9A-F]{8})\b", text)),
                     "out_parts": _output_parts(text),
@@ -4046,21 +4085,32 @@ def toc_fits_audio(toc, tracks):
     download), so its disc ID is not your files'. TOC-2: never hi-res lossless audio (above 16
     bits or 48 kHz): no CD carries it, and a TOC beside it was made from a cue sheet whose
     index points are CD frames - fre:ac writes one as CDTOC when it splits a vinyl rip's image
-    (Rush - Permanent Waves, 24/192: a disc ID of no disc, and the US cassette picked)."""
+    (Rush - Permanent Waves, 24/192: a disc ID of no disc, and the US cassette picked).
+    TOC-6: a log of EAC's "Gap handling : Left out" fits files each its track less the next
+    track's pre-gap the log lists (Miles Davis - Great Sessions, 2026-12-11: every disc's log was
+    taken for another rip's, its disc ID never read)."""
     lengths = _toc_lengths(toc)
     if not tracks or not lengths:
         return False
     if any(i.get("lossless") and ((i.get("bits") or 0) > 16 or (i.get("rate") or 0) > 48000) for i in tracks):
         return False
     if len(tracks) == 1 and len(lengths) > 1:
-        lengths = [sum(lengths)]
+        return _fit_lengths(tracks, [sum(lengths)])
     if len(tracks) != len(lengths):
         return False
+    # (TOC-6: a rip with its gaps left out, as its log says - each file its track less the next pre-gap)
+    cut = _gaps_cut(toc, lengths)
+    return _fit_lengths(tracks, lengths) or bool(cut and _fit_lengths(tracks, cut, GAP_CUT_TOLERANCE))
+
+
+def _fit_lengths(tracks, lengths, sectors_off=1):
+    """Each file is its length (sectors) of LENGTHS: a lossless 44.1 kHz file within SECTORS_OFF
+    sectors (588 samples each), any other within 0.1 s."""
     for i, sectors in zip(tracks, lengths):
         if i.get("lossless") and i.get("rate") == 44100 and i.get("samples"):
-            if abs(i["samples"] / CD_FRAME - sectors) > 1:
+            if abs(i["samples"] / CD_FRAME - sectors) > sectors_off:
                 return False
-        elif abs((i.get("secs") or 0) - sectors / 75) > 0.1:
+        elif abs((i.get("secs") or 0) - sectors / 75) > 0.1 + (sectors_off - 1) / 75:
             return False
     return True
 
@@ -4076,14 +4126,10 @@ def toc_fits_slots(toc, tracks):
     if (not tracks or len(tracks) >= len(lengths) or len(set(nums)) != len(nums)
             or any(n < 1 or n > len(lengths) for n in nums)):
         return False
-    for i, n in zip(tracks, nums):
-        sectors = lengths[n - 1]
-        if i.get("lossless") and i.get("rate") == 44100 and i.get("samples"):
-            if abs(i["samples"] / CD_FRAME - sectors) > 1:
-                return False
-        elif abs((i.get("secs") or 0) - sectors / 75) > 0.1:
-            return False
-    return True
+    if _fit_lengths(tracks, [lengths[n - 1] for n in nums]):
+        return True
+    cut = _gaps_cut(toc, lengths)                       # (TOC-6: its gaps left out)
+    return bool(cut) and _fit_lengths(tracks, [cut[n - 1] for n in nums], GAP_CUT_TOLERANCE)
 
 
 def htoa_file(tracks):

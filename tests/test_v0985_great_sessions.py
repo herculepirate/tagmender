@@ -11,6 +11,10 @@
 #   SET-3  a join by lengths is refused when the discs' own rip-log disc IDs say other releases
 #   OUT-4  a disc ID MusicBrainz could not be asked for holds the join by lengths
 #   DSC-24 a parent whose sub-folders are its discs "CDn - Title" is one album named after it
+# Second review (2026-12-11):
+#   IDX-1  one release whose medium carries the copy's rip-log disc ID is proven, not lengths alone
+#   SET-0  disc folders numbered as later discs than a release places them are not its discs
+#   SET-1  a release ID TagMender wrote as its guess (TAGMENDER_PRESSING=inferred) is not the files'
 import sys
 import unittest
 from pathlib import Path
@@ -155,9 +159,13 @@ class GreatSessionsBase(te.Base):
         engine._INDEX_CONN.__dict__.clear()
         super().tearDown()
 
-    def great_sessions(self, gaps_left_out=True, logs=(1, 2, 3), scans=True):
+    def great_sessions(self, gaps_left_out=True, logs=(1, 2, 3), scans=True, names=None, only=(1, 2, 3)):
+        """The case's folders (NAMES {disc: folder name} renaming some; ONLY the discs there)."""
         top = self.lib / ARTIST / SET
         for k, (name, album, word) in DISCS.items():
+            if k not in only:
+                continue
+            name = (names or {}).get(k, name)
             for i, s in enumerate(secs(k)):
                 flac(top / name, f"{i + 1:03d}.{word[0]}.flac", s, freq=300 + 90 * k + 10 * i, title=f"{word} {i}",
                      album=album, albumartist=ARTIST, artist=ARTIST, track=str(i + 1))
@@ -165,6 +173,8 @@ class GreatSessionsBase(te.Base):
                 (top / name / "misc").mkdir()
                 (top / name / "misc" / f"{ARTIST} - {album}.log").write_bytes(
                     eac_log(k, gaps_left_out).encode("ascii"))
+        if 1 not in only:
+            return top
         (top / DISCS[1][0] / "covers").mkdir()
         for k in (1, 2, 3) if scans else ():
             (top / DISCS[1][0] / "covers" / f"Great_Sessions_cd_0{k}_cover.jpg").write_bytes(b"\xff\xd8\xff\xd9")
@@ -231,6 +241,11 @@ def discs_of(p):
     return out
 
 
+# (two of the case's discs in folders not numbered as discs - "Vol.1", "Vol.2" - two albums SET-1 may join;
+# the case's own "CD2", "CD3" beside "CD1" are their set's discs 2 and 3: SET0_* below)
+VOLS = {2: "Vol.1", 3: "Vol.2"}
+
+
 class SET1_PRF1_LengthsWriteNoPressing(GreatSessionsBase):
     """SET-1 (PRF-1, ORG-1; owner 2026-12-11, superseding decision 43's one holder "inferred"): a release
     the index finds by its discs' lengths alone - nothing of the copy proving it - is the album's tags,
@@ -240,7 +255,7 @@ class SET1_PRF1_LengthsWriteNoPressing(GreatSessionsBase):
         return [p for p in props if p.files and len({Path(f).parent for f in p.files}) == 2]
 
     def test_SET1_PRF1_one_release_by_lengths_is_written_album_only(self):
-        self.great_sessions(logs=())
+        self.great_sessions(logs=(), names=VOLS, only=(2, 3))
         gids = build(self.tmp, singles=False)
         props = self.engine(BusyMB(mb=self.releases(gids), discids={})).proposals(self.lib)
         got = self.joined(props)
@@ -251,7 +266,7 @@ class SET1_PRF1_LengthsWriteNoPressing(GreatSessionsBase):
         self.assertEqual({k for t in p.targets for k in PRESSING if t.get(k)}, set())
         self.assertEqual({t.get("date", [""])[0] for t in p.targets}, {"1999-01-01"})   # (the album's first date)
         self.assertEqual({k for t in p.targets for k in ("media",) if t.get(k)}, set())
-        self.assertEqual(discs_of(p), {DISCS[2][0]: {"1"}, DISCS[3][0]: {"2"}})
+        self.assertEqual(discs_of(p), {VOLS[2]: {"1"}, VOLS[3]: {"2"}})
         self.assertEqual({t["album"][0] for t in p.targets}, {"Enigma"})
         self.assertTrue(any("(SET-1)" in n and "PRF-1" in n for n in p.notes), p.notes)
         a = pl.build([p], self.engine(BusyMB()).profile)["albums"][0]
@@ -259,7 +274,7 @@ class SET1_PRF1_LengthsWriteNoPressing(GreatSessionsBase):
         self.assertFalse(ch & set(PRESSING), ch)
 
     def test_SET1_PRF1_several_pressings_alike_are_album_only(self):
-        self.great_sessions(logs=())
+        self.great_sessions(logs=(), names=VOLS, only=(2, 3))
         gids = build(self.tmp, singles=False, twins=2)
         props = self.engine(BusyMB(mb=self.releases(gids), discids={})).proposals(self.lib)
         got = self.joined(props)
@@ -267,7 +282,7 @@ class SET1_PRF1_LengthsWriteNoPressing(GreatSessionsBase):
         p = got[0]
         self.assertEqual((p.status, pl.tier_of(p), p.release_id), ("identified", "album_only", ""), p.notes)
         self.assertEqual({k for t in p.targets for k in PRESSING if t.get(k)}, set())
-        self.assertEqual(discs_of(p), {DISCS[2][0]: {"1"}, DISCS[3][0]: {"2"}})
+        self.assertEqual(discs_of(p), {VOLS[2]: {"1"}, VOLS[3]: {"2"}})
 
 
 class SET3_RipLogDiscIdsFirst(GreatSessionsBase):
@@ -291,19 +306,20 @@ class SET3_RipLogDiscIdsFirst(GreatSessionsBase):
 
     def test_SET3_a_release_listing_other_disc_ids_where_a_proven_disc_sits_is_refused(self):
         # (disc 2's ID on a 4-disc box - no album of its own - and the 2-CD release lists other IDs there)
-        self.great_sessions()
+        self.great_sessions(names=VOLS, only=(2, 3))
         build(self.tmp, singles=False, box_carrier=True, enigma_ids=True)
         eng = self.engine(BusyMB(mb=[]))
         self.assertFalse([s for s in self.shapes(eng) if s[1] == "index"])
 
     def test_SET3_a_disc_id_on_a_box_does_not_refuse_a_release_listing_none(self):
         # (the same, the 2-CD release listing no disc ID: unknown, never against - and a box holding a
-        # disc is no album of its own: the join by lengths stands, album only - SET-1)
-        self.great_sessions()
+        # disc is no album of its own: the join by lengths stands, album only - SET-1; two album folders,
+        # not the case's "CD2", "CD3" beside "CD1", which SET-0 keeps their set's)
+        self.great_sessions(names=VOLS, only=(2, 3))
         build(self.tmp, singles=False, box_carrier=True)
         eng = self.engine(BusyMB(mb=[]))
         self.assertEqual([s for s in self.shapes(eng) if s[1] == "index"],
-                         [(DISCS[2][0], "index", 2), (DISCS[3][0], "index", 2)])
+                         [(VOLS[2], "index", 2), (VOLS[3], "index", 2)])
 
     def test_SET3_disc_numbers_against_the_release_say_no_join(self):
         # (no logs: "CD2 - Vol.1" and "CD3 - Vol.2" taken as discs 1 and 2 while their "CD1" stands
@@ -319,7 +335,7 @@ class OUT4_OutageIsNoEvidence(GreatSessionsBase):
     join by lengths it might have contradicted is not written - each disc planned alone, looked up again."""
 
     def test_OUT4_musicbrainz_busy_for_a_rip_log_disc_id_holds_the_join(self):
-        self.great_sessions()
+        self.great_sessions(names=VOLS, only=(2, 3))
         gids = build(self.tmp, singles=False)
         http = BusyMB(mb=self.releases(gids))             # (disc ID look-ups: 503)
         props = self.engine(http).proposals(self.lib)
@@ -328,7 +344,7 @@ class OUT4_OutageIsNoEvidence(GreatSessionsBase):
         self.assertTrue(any("/ws/2/discid/" + disc_id(2) in u for _h, u in http.calls), http.calls)
 
     def test_SET3_musicbrainz_puts_a_rip_log_disc_id_on_other_releases(self):
-        self.great_sessions()
+        self.great_sessions(names=VOLS, only=(2, 3))
         gids = build(self.tmp, singles=False)
         on = {disc_id(k): [(f"mb-single-{k}", 1, 1)] for k in (1, 2, 3)}
         props = self.engine(BusyMB(mb=self.releases(gids), discids=on)).proposals(self.lib)
@@ -336,13 +352,142 @@ class OUT4_OutageIsNoEvidence(GreatSessionsBase):
         self.assertFalse([w for w in got if len(w[0]) == 2 or w[3] == gids["enigma"]], got)
 
     def test_OUT4_musicbrainz_knowing_none_of_them_keeps_the_join_album_only(self):
-        self.great_sessions()
+        self.great_sessions(names=VOLS, only=(2, 3))
         gids = build(self.tmp, singles=False)
         props = self.engine(BusyMB(mb=self.releases(gids), discids={})).proposals(self.lib)
         got = [w for w in self.written(props) if len(w[0]) == 2]
-        self.assertEqual(got, [((DISCS[2][0], DISCS[3][0]), "identified", "album_only", "", set())],
+        self.assertEqual(got, [((VOLS[2], VOLS[3]), "identified", "album_only", "", set())],
                          self.written(props))
 
+
+
+# (second review, 2026-12-11) one album folder with its EAC log, its disc ID on the one release the index
+# finds by its lengths
+LONE = [40 + 3 * i for i in range(10)]
+
+
+def lone_log():
+    lens = [s * 75 for s in LONE]
+    starts = [sum(lens[:i]) for i in range(len(lens))]
+    rows = "\n".join(f"        {i + 1}  |  0:00.00 |  0:00.00 |     {s:>6}    |    {s + n - 1:>6}   "
+                     for i, (s, n) in enumerate(zip(starts, lens)))
+    return (f"Exact Audio Copy V0.99 prebeta 4\n\nEAC extraction logfile\n\nSome Artist / Lone Album\n\n"
+            f"Read mode : Secure\nGap handling : Appended to previous track\n\nTOC of the extracted CD\n\n"
+            f"     Track |   Start  |  Length  | Start sector | End sector \n"
+            f"    ---------------------------------------------------------\n{rows}\n\nEnd of status report\n"
+            ).replace("\n", "\r\n")
+
+
+class IDX1_OneHolderCarryingTheDiscId(GreatSessionsBase):
+    """IDX-1 (PRF-1, decision 53b, second review): the one release the index finds by an album's lengths
+    whose medium carries the copy's own disc ID is proven by that disc ID, not found by lengths alone -
+    written in full, as before 0.9.85, with MusicBrainz busy (the local index answers offline)."""
+
+    def lone(self, carried=True):
+        d = self.lib / "Some Artist" / "Lone Album"
+        for i, s in enumerate(LONE):
+            flac(d, f"{i + 1:02d}.flac", s, freq=300 + 20 * i, title=f"Song {i}", album="Lone Album",
+                 albumartist="Some Artist", artist="Some Artist", track=str(i + 1))
+        (d / "rip.log").write_bytes(lone_log().encode())
+        did = ma.mb_discid(ma._log_toc(lone_log())[0])
+        dump = FakeDump(seed=7)
+        gid = dump.add_release("Lone Album", [{"lengths": [s * 1000 for s in LONE],
+                                               "discid": did if carried else None}],
+                               barcode="0123456789012", catno="LA-1")[1]
+        p = Path(self.tmp) / "dump.tar.bz2"
+        dump.write(p)
+        ri.default_index_path().unlink(missing_ok=True)
+        ri.build_index(p, ri.default_index_path(), progress=_quiet, decompressor="python")
+        rel = t10.release(gid, "Lone Album", ["Song"], barcode="0123456789012", artist="Some Artist",
+                          lens={0: [s * 1000 for s in LONE]})
+        return gid, [p for p in self.engine(BusyMB(mb=[rel])).proposals(self.lib) if p.files]
+
+    def test_IDX1_PRF1_one_holder_carrying_the_rip_log_disc_id_is_proven(self):
+        gid, props = self.lone()
+        self.assertEqual(len(props), 1)
+        p = props[0]
+        self.assertEqual((p.status, pl.tier_of(p), p.release_id, pl.pressing_tier_of(p)),
+                         ("identified", "exact", gid, "proven"), p.notes)
+        self.assertIn("musicbrainz_albumid", {k for t in p.targets for k in PRESSING if t.get(k)})
+        self.assertFalse(any("PRF-1, ORG-1" in n for n in p.notes), p.notes)
+
+    def test_IDX1_PRF1_one_holder_carrying_no_disc_id_is_album_only(self):
+        _gid, props = self.lone(carried=False)
+        p = props[0]
+        self.assertEqual((p.status, pl.tier_of(p), p.release_id), ("identified", "album_only", ""), p.notes)
+        self.assertEqual({k for t in p.targets for k in PRESSING if t.get(k)}, set())
+
+
+class SET0_NumberedDiscFoldersStayOneSet(GreatSessionsBase):
+    """SET-0 / DSC-24 (second review, 2026-12-11): disc folders "CD2 - Vol.1" and "CD3 - Vol.2" beside
+    their "CD1" are discs 2 and 3 of their set; a release holding their lengths as its discs 1 and 2 is
+    not joined, even when no disc of them is an album of its own in the index."""
+
+    def test_SET0_disc_folders_numbered_against_a_release_are_not_joined_by_it(self):
+        self.great_sessions(logs=())
+        gids = build(self.tmp, singles=False)
+        eng = self.engine(BusyMB(mb=self.releases(gids), discids={}))
+        self.assertFalse([g for g in eng.albums_in(self.lib) if g.set_shape == "index"])
+        props = [p for p in eng.proposals(self.lib) if p.files]
+        self.assertFalse([w for w in self.written(props) if len(w[0]) == 2 or w[3] == gids["enigma"]],
+                         self.written(props))
+        for p in props:
+            self.assertNotIn("Enigma", {(t.get("album") or [""])[0] for t in p.targets or ()}, p.notes)
+
+    def test_SET0_disc_folders_numbered_as_the_release_are_still_its_discs(self):
+        # (the folders' numbers its discs' - "CD1 - Vol.1", "CD2 - Vol.2" alone: one album of the release,
+        # album only - found by lengths alone)
+        self.great_sessions(logs=(), names={2: "CD1 - Vol.1", 3: "CD2 - Vol.2"}, only=(2, 3))
+        gids = build(self.tmp, singles=False)
+        props = [p for p in self.engine(BusyMB(mb=self.releases(gids), discids={})).proposals(self.lib) if p.files]
+        self.assertEqual(self.written(props), [(("CD1 - Vol.1", "CD2 - Vol.2"), "identified", "album_only", "", set())])
+        self.assertEqual(discs_of(props[0]), {"CD1 - Vol.1": {"1"}, "CD2 - Vol.2": {"2"}})
+
+
+class SET1_TagMendersOwnInferredPick(GreatSessionsBase):
+    """SET-1 / IDX-1 (PRF-1, second review, 2026-12-11): the release ID 0.9.40 wrote from lengths alone
+    (TAGMENDER_PRESSING=inferred) is TagMender's own guess, never "the release your files name": a
+    second plan weighs the copy's rip-log disc IDs against it and writes no pressing of it."""
+
+    def tag_as_0940(self, top, gid, names=None):
+        from mutagen.flac import FLAC
+        for k in (2, 3):
+            for f in (top / (names or {}).get(k, DISCS[k][0])).glob("*.flac"):
+                a = FLAC(f)
+                a["musicbrainz_albumid"], a["album"], a["tagmender_pressing"] = gid, "Enigma", "inferred"
+                a["discnumber"], a["label"], a["catalognumber"] = str(k - 1), "Birdland", "BLJ 205"
+                a["releasecountry"] = "IT"
+                a.save()
+
+    def test_SET1_PRF1_an_inferred_release_id_tagmender_wrote_is_no_files_named_release(self):
+        top = self.great_sessions()
+        gids = build(self.tmp)
+        self.tag_as_0940(top, gids["enigma"])
+        self.assertEqual(engine._files_named(list((top / DISCS[2][0]).glob("*.flac"))[:1]), set())
+        props = [p for p in self.engine(BusyMB(mb=self.releases(gids))).proposals(self.lib) if p.files]
+        got = self.written(props)
+        # (the folders TagMender's own tags group as "Enigma" discs 1 and 2: no pressing, no album of it)
+        self.assertFalse([w for w in got if w[3] == gids["enigma"] or w[4] or
+                          (len(w[0]) == 2 and w[1] == "identified")], got)
+
+    def test_SET0_IDX1_disc_folders_tagmender_tagged_as_its_discs_are_not_that_release(self):
+        # (no logs: the folders "CD2 - Vol.1", "CD3 - Vol.2" 0.9.40 tagged as "Enigma" discs 1 and 2 - one
+        # album by those tags - are their set's discs 2 and 3: not taken as Enigma by IDX-1 either)
+        top = self.great_sessions(logs=())
+        gids = build(self.tmp, singles=False)
+        self.tag_as_0940(top, gids["enigma"])
+        props = [p for p in self.engine(BusyMB(mb=self.releases(gids), discids={})).proposals(self.lib)
+                 if p.files]
+        self.assertFalse([w for w in self.written(props) if w[1] == "identified"], self.written(props))
+
+    def test_SET1_PRF1_an_inferred_pick_without_logs_is_not_written_in_full_again(self):
+        names = {2: "CD1 - Vol.1", 3: "CD2 - Vol.2"}
+        top = self.great_sessions(logs=(), names=names, only=(2, 3))
+        gids = build(self.tmp, singles=False)
+        self.tag_as_0940(top, gids["enigma"], names)
+        props = [p for p in self.engine(BusyMB(mb=self.releases(gids), discids={})).proposals(self.lib)
+                 if p.files]
+        self.assertFalse([w for w in self.written(props) if w[4] or w[3]], self.written(props))
 
 BOX_ID = 11326211
 

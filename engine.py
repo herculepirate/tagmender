@@ -1899,8 +1899,17 @@ def _disc_ids(discs, copy=()) -> list:
         return [None] * len(out)
     # (SET-3: a disc's own rip log first - the disc that was ripped, its gaps left out or not (TOC-6) -
     # then the TOC its files' lengths give)
-    return [_log_disc_id(d, [i for _p, i in infos] if infos else None) or _toc_id(infos)
-            for (d, _fs), infos in zip(discs, out)]
+    return [_log_disc_id(_log_folder(d, fs, len(discs) == 1), [i for _p, i in infos] if infos else None)
+            or _toc_id(infos) for (d, fs), infos in zip(discs, out)]
+
+
+def _log_folder(d, fs, alone) -> Path | None:
+    """SET-3: the folder whose rip log is a disc's - its own disc folder D, else (ALONE: the album's one
+    disc, its folder not told: IDX-1's _content_discs) the one folder its files FS are in."""
+    if d is not None:
+        return d
+    dirs = {Path(f).parent for f in fs}
+    return next(iter(dirs)) if alone and len(dirs) == 1 else None
 
 
 def _fitting_log_toc(d, infos) -> str:
@@ -2163,22 +2172,17 @@ def _set_present_agree(info) -> bool:
         {i for i, (_ls, _p, a) in enumerate(present) if a and a.get("named")})
 
 
-def _set_said(members, h, places=None) -> bool:
+def _set_said(members, h) -> bool:
     """SET-1: the folders of MEMBERS say they are one release's discs, whatever the index says of
     each: every one of them a disc folder by its name ("Disc 2 - Title", "CD3", "1" and "2"), or
     their files tagged with one album title, the release's (H's), each folder its own disc number.
-    PLACES ({disc folder: its position in H}): disc folders numbered otherwise than H places them
-    ("CD2 - Vol.1" and "CD3 - Vol.2" as discs 1 and 2 of a 2-CD release, their "CD1" left beside them:
-    Miles Davis - Great Sessions, 2026-12-11) say a set, not this release (DSC-24)."""
+    (Disc folders numbered otherwise than H places them never get here: _numbered_against.)"""
     folders = []
     for g in members:
         dirs = {Path(f).parent for f in g.files}
         folders.append(next(iter(dirs)) if len(dirs) == 1 else Path(g.folder))
     if len(folders) >= 2 and all(is_disc_dir(d) or _DISC_TITLED.match(d.name) for d in folders):
-        numbers = {d: _LEAD_NUMBER.match(d.name) for d in folders}
-        if not places or all(m is None or d not in places or int(m[1]) == int(places[d])
-                             for d, m in numbers.items()):
-            return True
+        return True
     titles, numbers = set(), []
     for g in members:
         mine = set()
@@ -2202,6 +2206,26 @@ def _set_said(members, h, places=None) -> bool:
 
 
 _DISC_TITLED = re.compile(r"^\s*(?:cd|disc|disk)\s*[-_.]?\s*\d{1,3}\b", re.I)    # ("Disc 1 - Title", "CD 2 Live")
+
+
+def _numbered_against(discs, h) -> str:
+    """SET-0 / DSC-24 (second review, 2026-12-11): a disc folder of DISCS [(folder, files, ..)] that
+    release H holds (H "mapping" {disc index: position}) numbered by its name as a later disc than H's
+    place for it - counted among H's audio discs, so a DVD before them moves nothing ("CD2 - Vol.1"
+    and "CD3 - Vol.2" taken as discs 1 and 2 of a 2-CD release, their "CD1" beside them: Miles Davis -
+    Great Sessions). The folders' numbers are their set's, which has discs before them H does not hold
+    there: H is not that set - why, else "". A later place is no contradiction: a box holding the set
+    ("Middle/Disc 1", "/Disc 2" as a box's discs 2 and 3: an album inside it, SET-1, SET-2)."""
+    audio = sorted(int(p) for p in h.get("audio_positions") or ())
+    for i, pos in (h.get("mapping") or {}).items():
+        d = discs[int(i)][0]
+        if d is None or not (is_disc_dir(Path(d)) or _DISC_TITLED.match(Path(d).name)):
+            continue
+        m = _LEAD_NUMBER.match(Path(d).name)
+        want = audio.index(int(pos)) + 1 if int(pos) in audio else int(pos)
+        if m and int(m[1]) > want:
+            return f"its folder '{Path(d).name}' is numbered as disc {int(m[1])}, the release's disc {want} there"
+    return ""
 
 
 def _scans_name_set(folder, limit=400) -> bool:
@@ -2324,6 +2348,11 @@ def _index_set_groups(eng, groups, found, path) -> list:
                 ids = _discs_log_ids(discs)              # (SET-3: read once, only where a disc has its log)
                 media = _disc_id_media(conn, None, ids) if any(ids) else []
             against = _disc_ids_against(conn, h, media, ids) if any(ids) else ""
+            off = _numbered_against(discs, h)
+            if off:
+                eng.log.info("%s: %d of its folders' discs fit '%s' (%s) by their lengths, but %s: not joined "
+                             "(SET-0)", parent, len(h["mapping"]), h.get("title"), h["gid"], off)
+                continue
             if against:
                 eng.log.info("%s: %d of its folders' discs fit '%s' (%s) by their lengths, but %s: not joined "
                              "(SET-3)", parent, len(h["mapping"]), h.get("title"), h["gid"], against)
@@ -2355,8 +2384,7 @@ def _index_set_groups(eng, groups, found, path) -> list:
             # (a self-titled release names its artist's folder too: the artist's folder holds the albums)
             named = strong_box_name(parent.name) or bool(_ALBUM_FOLDER_NAME.match(parent.name)) or \
                 (_names_release(parent.name, h.get("title") or "") and not in_artist)
-            said = _set_said([members[gi] for gi in mine], h,
-                             {discs[i][0]: int(pos) for i, pos in h["mapping"].items()})
+            said = _set_said([members[gi] for gi in mine], h)
             if not (named or said):
                 alone = [_disc_standalone(conn, lengths[i], h.get("release_group_gid")) for i in h["mapping"]]
                 if in_artist and any(alone):
@@ -3023,15 +3051,21 @@ def _ride_extras(prop, extras) -> None:
         "album, tagged from their disc (IDX-1)"]
 
 
-def _files_albumids(files) -> set:
-    """The MusicBrainz release IDs FILES are tagged with (any format: tagio, as written)."""
+def _files_named(files) -> set:
+    """The MusicBrainz release IDs FILES are tagged with (any format: tagio, as written), less those
+    TagMender's own earlier job wrote as its guess - TAGMENDER_PRESSING=inferred (0.9.40's release found
+    by lengths alone, a tie-break's pick) or marked Partial "pressing guessed" (_own_guess): never
+    evidence of the copy (PRF-1; second review, 2026-12-11)."""
     import tagio
     out = set()
     for f in files:
         try:
-            out |= {str(x).strip().lower() for x in tagio.read(str(f)).get("musicbrainz_albumid") or () if str(x).strip()}
+            t = tagio.read(str(f))
         except Exception:                                # noqa: BLE001 - unreadable: no IDs
             continue
+        if str((t.get("tagmender_pressing") or [""])[0]).strip().casefold() == "inferred" or _own_guess(t):
+            continue
+        out |= {str(x).strip().lower() for x in t.get("musicbrainz_albumid") or () if str(x).strip()}
     return out
 
 
@@ -4516,7 +4550,7 @@ class Engine:
         if conn is None or not self.use_mb or getattr(self, "_trialling", False):
             return None
         parts = [prop] + list(getattr(prop, "parts", None) or [])
-        named = _files_albumids(g.files[:1])
+        named = _files_named(g.files[:1])
         # (an album known from your own tags only - no release fitted, nothing of a database written:
         # not identified by any release, so its content is looked up as an unresolved album's; F1)
         own = bool(getattr(prop, "known_from_tags", False)) and not getattr(prop, "release_id", "")
@@ -4545,6 +4579,27 @@ class Engine:
             hyps = [_placed_by_name(conn, x, [d for d, _fs in discs], lengths, [0] * len(discs), least=2)
                     if x["matched"] == len(discs) - 1 else x for x in hyps]
         hyps = [h for h in hyps if h["matched"] == len(discs)]
+        every = list(hyps)                               # (a release refused below is still a rival: SET-2)
+        if hyps and any(d is not None for d, _fs in discs):
+            # (SET-0 / DSC-24, as at SET-1's join: disc folders numbered as other discs than the release's
+            # - "CD2", "CD3" as its discs 1 and 2 - are their set's, not this release's)
+            off = [x for x in hyps if _numbered_against(discs, x)]
+            if off:
+                self.log.info("%s: its lengths are '%s' (%s), but %s: not taken (SET-0)", g.folder,
+                              off[0].get("title"), off[0]["gid"], _numbered_against(discs, off[0]))
+            hyps = [x for x in hyps if x not in off]
+        if hyps:
+            # (SET-3, second review 2026-12-11: as at SET-1's join - a disc folder's own rip-log disc ID
+            # proving it a medium of other releases refuses a release holding it by its lengths)
+            lids = _discs_log_ids(discs)
+            if any(lids):
+                lmedia = _disc_id_media(conn, None, lids)
+                kept = [x for x in hyps if not _disc_ids_against(conn, x, lmedia, lids)]
+                if len(kept) < len(hyps):
+                    self.log.info("%s: its lengths are '%s' (%s), but its rip log's disc ID says %s: not taken "
+                                  "(SET-3)", g.folder, hyps[0].get("title"), hyps[0]["gid"],
+                                  _disc_ids_against(conn, hyps[0], lmedia, lids) or "other releases")
+                hyps = kept
         if not hyps:
             return None
         h = hyps[0]
@@ -4553,7 +4608,7 @@ class Engine:
         # each that release's by content, no other release's, none an album of its own)
         part = False
         if not (h["covers"] or (n >= 3 and len(h["missing"]) <= max(1, n // INDEX_SET_MISSING))):
-            part = _box_part(conn, h, hyps, lengths)
+            part = _box_part(conn, h, every, lengths)
             if not part:
                 return None
             if _part_tags_other_album(conn, h, discs, hyps):
@@ -4565,9 +4620,16 @@ class Engine:
         alts = alike[:5]
         # (REL-2 1b item 4a, review S3: among those alike, the one whose media carry the copy's disc
         # IDs is its pressing, proven; else an Official release over a Pseudo-Release; else the closest)
-        ids = _disc_ids(discs, _copy_files(g)) if alike_h else []
+        ids = _disc_ids(discs, _copy_files(g))
         guess, proven, carriers = _holders_ranked(conn, discs, [(x["gid"], x["mapping"]) for x in [h] + alike_h],
                                                   ids) if alike_h else (h["gid"], False, set())
+        if not alike_h and any(ids):
+            # (one holder: its media carrying the copy's disc ID of every disc there - a rip log's or the
+            # TOC its exact lengths give, as SET-1's one holder - is no pick by lengths: PRF-1's disc ID,
+            # written as before; second review, 2026-12-11)
+            media = _disc_id_media(conn, discs, ids)
+            if all((str(h["gid"]), _mapped_pos(h["mapping"], i)) in media[i] for i in range(len(discs))):
+                carriers = {h["gid"]}
         # (decision 48, owner 2026-12-08: else your folder's own barcode or catalogue number on one of
         # them alone picks it - proven, or the catalogue tier; on several, the tie narrowed to those;
         # never an aligned hit's: the album only, no pressing)
@@ -5349,7 +5411,7 @@ class Engine:
             return None
         mapping = info["mapping"]
         gids = [info["gid"]] + list(info.get("alts") or [])
-        named = _files_albumids([f for q in parts for f in q.files[:1]])
+        named = _files_named([f for q in parts for f in q.files[:1]])
         # (REL-2 1b item 4a, review S3: the holder whose media carry the copy's disc IDs is its
         # pressing, proven; else an Official release over a Pseudo-Release; else the closest - as IDX-1)
         holders = info.get("holders") or {}

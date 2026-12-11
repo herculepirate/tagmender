@@ -1277,6 +1277,7 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    so one holder's join at or above organize_min_confidence is still filed as any tagged album (3.6,
    3.6b: a partial box into the box's folder), several alike stay capped below the floor (a guess, never
    filed unasked).
+   **Amended after the third and fourth reviews (2026-12-11): decision 61.**
 57. **Rip-log disc IDs are read before SET-1 joins by lengths, and refuse a join they contradict
    (SET-3) (owner's request, 2026-12-11; the rule's scope mine, open to the owner):** at the scan,
    before SET-1 accepts a hypothesis, each disc folder's own rip log (one log TOC in the folder or its
@@ -1300,6 +1301,7 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    as after 0.9.40's write, by the "Enigma" disc 1 / disc 2 tags TagMender put on CD2 and CD3) applies the
    same rip-log disc ID check to the releases its lengths find (a refused release still counts as SET-2's
    rival). The `_set_said` folder-number check is replaced by SET-0's numbering (decision 60).
+   **Amended after the third and fourth reviews (2026-12-11): decision 61.**
 58. **A provider outage on a rip-log disc ID holds the join by lengths (OUT-4) (owner's request,
    2026-12-11):** when the copy's own rip-log disc ID is unknown to the local index and MusicBrainz does
    not answer for it (503/429, any outage), the disc ID could have proven other releases: SET-1's join by
@@ -1307,6 +1309,7 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    schedule) and the set stays tied (SET-0, not filed). An outage is not evidence of no match. Only a
    rip log's TOC is asked so; a TOC rebuilt from the files' lengths (not certain to be the disc's) is not,
    so a box without logs is not held by every busy minute of MusicBrainz.
+   **Amended after the third and fourth reviews (2026-12-11): decision 61.**
 59. **A folder named as a set, its sub-folders its discs, is one album named after it (DSC-24) (owner's
    request, 2026-12-11; the rule mine, open to the owner):** "Miles Davis/Great Sessions" holds "CD1 -
    Birth Of The Cool", "CD2 - Vol.1", "CD3 - Vol.2" (and its scans "Great_Sessions_cd_0N_cover.jpg"). Each
@@ -1354,3 +1357,261 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    folders). A later place is no contradiction: a box holding the set ("Middle/Disc 1", "/Disc 2" as a
    box's discs 2 and 3, SET-1 and SET-2 as before). Limit: a user's own "CD1", "CD2" for what are discs 3
    and 4 of a release is refused (left as before: unresolved or each disc alone), never written wrongly.
+   **Amended after the third and fourth reviews (2026-12-11): decision 61.**
+
+61. **Third and fourth reviews of decisions 55-60: TagMender's own guesses taken back, your files' IDs
+   kept, MusicBrainz's disc IDs weighed (mine, 2026-12-11, open to the owner where marked):** commits 74a83c4
+   and 1f87963; tests tests/test_v0985_box_r3.py, tests/test_v0985_box_r4.py. Each part amends the decision
+   it names.
+
+   *Third review:*
+
+   **55 (TOC-6):** no change. The third review found nothing against the gaps-left-out fit.
+
+   **56 (no pressing from lengths) - corrected after the third review (2026-12-11):**
+   (3) *TagMender's own lengths guess is taken back, and its mark survives while its ID stays* (finding 1). The
+   album-only plan flipped 0.9.40's TAGMENDER_PRESSING=inferred to "original" and left the release ID, label,
+   catalogue number, country, barcode and ASIN 0.9.40 had written. The next plan then read that ID as "the
+   release your files name" (`_files_named` trusted any marker but "inferred" and Partial "pressing guessed") and
+   IDX-1 wrote it in full again. Now an album-only result by lengths (`_lengths_album_only`: SET-1, SET-2, IDX-1;
+   also IDX-1's album-wide `_content_album_wide`) over files holding a release ID under TagMender's own guess mark
+   (`_tagmender_guess`) takes back what TagMender's job wrote of that guess (`Engine._own_guess_taken_back`).
+   It goes through TAG-3's existing history restore (`_restore_own`, the same path `_withdraw_own` uses), so each
+   field goes back to its value before that job, or is removed where it was empty. Only what TagMender's job wrote
+   and nobody changed since is taken back. A preserved or locked field stays. A field the album only writes itself
+   (its date) stays. Nothing is taken back while a database is out, or while the guessed release cannot be read.
+   While such an ID stays in a file (no job history shows what it held before: pruned, another computer, 0.9.40's
+   job not recorded), the album-only plan keeps TAGMENDER_PRESSING=inferred (its pressing tier) instead of
+   "original". The notes say "still marked inferred - never read as the release your files name". A second and a
+   third plan change nothing.
+   This supersedes the sentence "What 0.9.40 already wrote in the files (label, catalogue number, country) is not
+   taken back by this plan ... undoing job 20261210-212824-92f8 does": the plan now takes it back where TagMender's
+   job history has the files.
+   One thing this does not cover: the owner's own layout, with 0.9.40's "Enigma" tags still on CD2/CD3. It is
+   grouped by those tags and stays Unresolved: probed, unchanged from c2c8b32, stable over three applied runs.
+   Undoing 0.9.40's job is still the way to DSC-24's "Great Sessions" there.
+   (Mine, open to the owner: keeping the mark "inferred" on an album-only album while TagMender's guessed ID
+   stays, rather than removing an ID whose earlier value no history shows.)
+   (4) *A release your files name is kept by SET-1 as by IDX-1* (finding 3). SET-1 demoted to album only the one
+   release the index found that the files' own release ID (another tagger's) names. Since c2c8b32 the album-only
+   branch had no `named` guard; 5ae110c wrote it exact. Now the one release the lengths fit that the files name is
+   written in full. The closest of several pressings alike that they name is written in full as a guess. Both
+   follow IDX-1 and 5ae110c (TAG-2: another tagger's ID is a lead, never proof; review 2026-12-09). The notes say
+   the files name it, never "nothing of your copy proves" (`_named_kept_words`, `_named_guess_words`).
+   Under the test hook TAGMENDER_TESTS_UNPROVEN_EXACT, a named one holder is no longer marked "inferred", as
+   IDX-1 never marked it.
+   (5) *TagMender's guess mark on your files' own ID* (found while fixing (4); 3977d61's latent IDX-1 defect).
+   IDX-1 writes the closest of pressings alike that the files name as a guess: Partial "pressing guessed",
+   TAGMENDER_PRESSING=inferred (TIR-1). 3977d61's `_files_named` then read that mark as TagMender's own guess, so
+   the second plan demoted the album to album only and the third wrote it in full again, and so on.
+   Now `_files_named` still reads the ID as the files' own when TagMender's job history shows its own job put the
+   "pressing guessed" mark on (in TAGMENDER_REASON, not there before, still as it left it) and never wrote the
+   MusicBrainz release ID (`_your_id_under_own_guess`). Without such history the mark decides, as before:
+   conservative, album only, then stable.
+   (Mine, open to the owner.)
+   (6) *ASIN goes back with the MusicBrainz release ID* (`_restore_own`). No database's facts list an ASIN, so
+   TAG-3 could never attribute one to the losing pressing, and an ASIN TagMender wrote stayed behind every
+   take-back. It now goes back when that MusicBrainz release ID is taken back, in every TAG-3 restore path.
+   (Mine, open to the owner.)
+
+   **57 (SET-3) - narrowed after the third review (2026-12-11; the rule mine, open to the owner)** (finding 5):
+   the one-disc-release refusal broke ordinary sets once 3977d61 applied it at IDX-1:
+   - A 2-CD deluxe in "CD1"/"CD2" whose CD 1 disc ID is on the 1-CD album, the deluxe's media listing no disc
+     IDs, was left unresolved (b3c5795: album only).
+   - The Great Sessions 3-CD box in the index, holding the three folders at discs 1-3 (single CDs carrying the
+     disc IDs, the box none), was left unresolved.
+
+   The rule is now (`_disc_ids_against(conn, h, media, ids, where)`): a release H of SET_DISCID_OWN_MAX (3) audio
+   discs or fewer, holding the copy's discs by their lengths, is refused for its discs' own disc IDs only when both
+   hold:
+   (a) EVERY disc H holds has a rip-log disc ID that the local index finds on a release of one audio disc other than
+   H, not on H's medium there. Each disc is proven a single CD of its own.
+   (b) WHERE, the folder holding those discs, does not name H's title (`_names_release`). WHERE is SET-1's parent;
+   at IDX-1 it is the one parent of the disc folders, else the album's folder. An artist's folder never counts as
+   naming a self-titled release (`_artist_folder`).
+
+   The TOC-3 branch is unchanged: a disc whose medium in H lists other disc IDs refuses H, whatever the rest.
+
+   Why (a) and (b) separate the cases:
+   - The deluxe fails (a): its CD 2 is no single's, so nothing proves the copy is two albums rather than the
+     deluxe. Joined, album only.
+   - The box fails (b): its folder is named as the box ("Great Sessions" holding "CD1".."CD3"). That is the one
+     clue of the copy, other than lengths, that speaks for H. Joined, album only, titled as the box.
+   - "Vol.1"/"Vol.2" (each proven its own CD), taken as discs 1-2 of the unrelated 2-CD "Enigma", meet both, even
+     under a box-named parent ("Great Sessions (Box Set)"). Refused.
+   - The real Great Sessions layout (CD1/CD2/CD3, logs, singles and Enigma in the index, the box only on
+     Discogs): SET-0 refuses Enigma first, and SET-3 would also refuse it (CD2 and CD3 each a single, the
+     parent not naming "Enigma"). DSC-24 still makes it one album "Great Sessions", album only.
+
+   I did not use "the hypothesis holds every sibling disc folder in numbered order" as a clue for H. "CD1 -
+   Vol.1"/"CD2 - Vol.2", each proven its own single CD, would then be joined as Enigma's discs 1-2 on lengths
+   alone, though nothing names Enigma.
+   Limits: a 2- or 3-CD set whose every disc is pressed as its album's single CD, in a folder not named as the
+   set, stays each disc its own CD (as DSC-10 keeps a series' volumes apart). A set with only some discs logged is
+   no longer refused by this rule: SET-1's other bars (alone / named / said) still apply.
+
+   **58 (OUT-4) - extended after the third review (2026-12-11)** (finding 2): OUT-4 held only at SET-1's join
+   (`_index_set`), not at IDX-1. Disc folders named as the release's discs ("CD1 - Vol.1", "CD2 - Vol.2") are one
+   album, so IDX-1 decides. Their rip-log disc IDs were unknown locally, MusicBrainz answered 503, and IDX-1 joined
+   them album-only as "Enigma" from lengths, its note saying "nothing of your copy (a disc ID...) proves which
+   release it is" though the disc IDs were never checked.
+   IDX-1 now asks MusicBrainz for a rip-log disc ID the index does not know, as SET-1 does
+   (`Engine._log_disc_ids_online`, also for a one-folder album's own log: `_log_folder`). This happens only when
+   nothing of the copy proves the pick (no carrier disc ID, no folder barcode or catalogue number), after IDX-1's
+   other refusals.
+   - Busy: no pick by lengths. The album stays as its own look-up left it (unresolved there, with OUT-1's retry),
+     and its notes say "MusicBrainz did not answer for the disc ID of '<folder>' (its rip log), so it could not
+     be checked - it may prove another release (OUT-4): not taken by its lengths now; looked up again (IDX-1)".
+   - On other releases only (SET-3): not taken.
+
+   The look-up's own wording no longer says "each disc planned alone", which is SET-1's consequence and not
+   IDX-1's.
+   `test_IDX1_PRF1_one_holder_carrying_no_disc_id_is_album_only` (second review) had MusicBrainz busy for the lone
+   album's unknown rip-log disc ID: that is OUT-4's case. Its fixture now has MusicBrainz answer the look-up
+   (knows none), and its expectation is unchanged: album only. The busy case is a new test,
+   `test_OUT4_IDX1_one_holder_and_a_rip_log_disc_id_musicbrainz_could_not_check` (unresolved, OUT-4 note).
+
+   **59 (DSC-24):** no change. Its tests pass, and finding 5(iv) is checked by them.
+
+   **60 (SET-0 numbering) - corrected after the third review (2026-12-11; mine, open to the owner)** (finding 4):
+   TagMender writes DISCNUMBER as the medium's position (MED-17) and names "Disc NN" from it. A 1 DVD + 2 CD
+   release's CDs filed by TagMender in "Disc 02", "Disc 03" were refused as "numbered as disc 2, the release's
+   disc 1": unresolved, though b3c5795 had them album only (5ae110c exact).
+   `_numbered_against` now accepts a folder numbered as the release's medium position as well as its audio-disc
+   ordinal (or any earlier number). It refuses only a number above both: "CD2 - Vol.1" and "CD3 - Vol.2" beside
+   "CD1", taken as Enigma's discs 1 and 2, are still refused.
+   Limit: a DVD-first release whose CD positions happen to equal a set's folder numbers ("CD2", "CD3" beside "CD1"
+   against a 1 DVD + 2 CD release) is now taken.
+
+   Tests that bite (finding 6): the two tests the review found passing with their rule off now each hold a second
+   layout only their own rule refuses, inside the same method.
+   - `test_SET3_disc_ids_of_single_cds_refuse_a_join_by_lengths`: "Vol.1"/"Vol.2" under "Great Sessions (Box Set)"
+     (SET-1 joins any release there), each disc's log on its single CD.
+   - `test_SET0_IDX1_disc_folders_tagmender_tagged_as_its_discs_are_not_that_release`: one folder whose discs come
+     from 0.9.40's own disc tags, its inferred "Enigma" ID. No folder numbers there, so only `_files_named` holds it.
+
+   Mutant harness (the reviewer's, adapted): scratchpad fix-r3/probe/test_mutants_r3.py writes
+   fix-r3/probe/mutants-r3.txt. All 30 test-and-rule pairs fail as they should.
+
+   ---
+
+   *Fourth review:*
+
+   **56 (no pressing from lengths) - corrected again after the fourth review (2026-12-11):**
+   (7) *0.9.40's unmarked lengths pick is TagMender's own, not "the release your files name"* (certainty finding 1,
+   blocker; old, not caused by 74a83c4). For a lone album whose one release in the index fits its lengths (no
+   disc ID on it, MusicBrainz knowing the rip log's disc ID nowhere), 0.9.40 wrote that release in full with no
+   TAGMENDER_PRESSING mark: "proven" by implication, TAGMENDER=Resolved. `_files_named` trusted any ID without
+   TagMender's guess mark, so every later plan kept it exact. 74a83c4 also added a note saying "your files' release
+   ID names it". That broke the owner's no-pressing-from-lengths rule for that whole class of albums already in a
+   0.9.40 library.
+   Now `_files_named` asks TagMender's job history first (`_tagmenders_own_id`):
+   - An ID TagMender's own job wrote, still as it wrote it, is TagMender's pick when that job marked it a guess,
+     or found it by the local release index (IDX-1: the job's identification "via" "index", now kept in the job
+     history: `match_albums.tagmender_via`). The exceptions: the job recorded that you chose it ("pressing chosen
+     by you", CHG-1) or that a code of your copy decided it (a disc ID, barcode, catalogue number, matrix, SID or
+     label code: `_decided_by_copy`). Such a pick is never your files' ID. The album-only plan takes it back
+     (TAG-3: as before that job; a value you wrote since stays) whether or not it was marked.
+   - A search's pick TagMender wrote with no mark stays as before (its proof, often a barcode with no tie, is not
+     recorded as "pressing chosen by"). Without the scoping, a plan with MusicBrainz searches busy could have
+     demoted such a pick to album only and taken it back.
+   - Without job history (pruned, another computer), the mark decides as before. 0.9.40's unmarked IDX-1 pick with
+     no job history is still read as your files' (limit).
+   (Mine, open to the owner: which recorded reasons count as "decided by your copy". Track lengths, a year, a
+   country order and the original date do not.)
+   (8) *An ID you put in place of TagMender's guess is yours* (teeth finding 3, minor). If the job history shows
+   TagMender wrote ID X and the file now holds another ID Y, Y is yours (or another tagger's), whatever mark is
+   left beside it. It is "the release your files name" (TAG-2: kept as they name it, inferred). TagMender's take-back
+   no longer names Y as "TagMender's guess", and the release's tags (track IDs) follow Y.
+   Limit: a later job of TagMender's that is missing from the history (pruned while an earlier one was kept) and
+   wrote another ID would read as yours.
+   (9) *Your field policy keeping the release ID keeps TagMender's guess mark* (teeth finding 1, blocker). Under a
+   `preserve` or `lock` policy on `musicbrainz_albumid`, the take-back counted the release ID as taken back
+   (`_restore_own` does not read policies), so the mark went to "original" while the plan kept the ID. The next
+   plan read that ID as yours. SET-1 then wrote TagMender's lengths guess in full as "proven"; IDX-1 changed on
+   every run.
+   Now `_own_guess_taken_back` drops every field your policy preserves or locks from what it counts as taken back.
+   The kept ID keeps TAGMENDER_PRESSING=inferred, and the note says "your field policy keeps musicbrainz_albumid".
+   The other fields TagMender's job wrote (label, catalogue number, barcode, country, ASIN, track IDs) are taken
+   back as before. Three applied plans: album only, the ID and its mark kept, nothing changed after the first.
+   (10) *A release only your files' own ID names is "inferred", never "proven"* (teeth finding 2, major). This
+   supersedes (4) above, "the one release the lengths fit that the files name is written in full", in one point:
+   it is still written in full, but its pressing tier is now "inferred". That makes it Partial "pressing
+   guessed" (TIR-1), never Resolved.
+   - At SET-1 this restores 5ae110c (merge review 2026-12-08: "one release alone ... inferred, never 'proven'"). In
+     74a83c4 a second plan rewrote 0.9.40's "inferred" mark as "proven".
+   - At IDX-1 this changes what 0.9.40 did (no mark). Another tagger's ID is a lead, never proof (review
+     2026-12-09; 1b 4a).
+   - The next plan reads the ID as yours again: TagMender's job history shows its job put the mark beside an ID it
+     never wrote (`_your_id_under_own_guess`). Plan after plan nothing changes.
+   - Without job history, the mark makes the next plan read the ID as TagMender's guess: album only, the ID and its
+     mark kept, stable.
+   The guess reason the plan writes for this case still says "(the closest: nothing of your copy proves this
+   pressing)", TIR-1's generic text, as 5ae110c's SET-1 did.
+   This also supersedes the third review's sentence "Under the test hook TAGMENDER_TESTS_UNPROVEN_EXACT, a named
+   one holder is no longer marked 'inferred', as IDX-1 never marked it": it is marked inferred, with or without the
+   hook.
+   (Mine, open to the owner: extending "inferred" to IDX-1's files-named release.)
+
+   **57 (SET-3) - corrected after the fourth review (2026-12-11; mine, open to the owner)** (certainty finding 3,
+   major, a regression of 74a83c4):
+   - The problem: condition (b), "the folder holding the discs does not name H's title", was met by a self-titled
+     release. "Miles Davis - Great Sessions" holding Vol.1 and Vol.2, each proven its own single CD, joined them as
+     discs 1-2 of a 2-CD release titled "Miles Davis" (album only).
+   - The rule now (`_folder_names_set`): a title that is its artist's name, or the artist part of "Artist -
+     Album", is named only by the rest of the folder's name. One occurrence of it is the artist. So "Miles Davis -
+     Great Sessions" names no "Miles Davis", and "Miles Davis - Miles Davis" does. An artist's folder
+     (`_artist_folder`) never names a release, as before.
+   - Limit: an album-first folder ("Great Sessions - Miles Davis") whose release's artist in the index is not
+     Miles Davis still names a "Miles Davis" release.
+
+   **58 (OUT-4) - corrected after the fourth review (2026-12-11)** (certainty finding 2, major):
+   - The problem: MusicBrainz's answer for a rip-log disc ID the index does not list was only used to refuse. A
+     release the answer put the disc IDs on was thrown away. The pick then went on by lengths and names, and the
+     notes said "nothing of your copy proves" or "no disc ID of your copy proving another" though the engine held
+     the answer.
+   - The fix: `_log_disc_ids_online` now also returns the media MusicBrainz names. IDX-1 and SET-1 weigh them as
+     the index's own disc IDs (`_disc_id_media(..., more)`, `_holders_ranked(..., more)`, REL-2):
+     - the one holder carrying the disc ID of every disc is proven (exact, written in full);
+     - among pressings alike, the one carrying them is proven when none of the others lists no disc ID there;
+       otherwise it is the pick, written in full as a guess (TOC-3: another listing none is unknown, not another
+       disc);
+     - your files naming another of them (listing none) is still kept as they name it (review P5), and the note
+       says where your disc ID is ("your copy's disc ID is on X, but Y lists no disc ID there ... so it proves
+       neither");
+     - a note says "your rip log's disc ID, which the release index does not list yet, is on MusicBrainz release X
+       (asked of MusicBrainz now: REL-2)".
+   - At IDX-1 the look-up is now made before the pick by your files' names and the album's other refusals, when
+     the index (disc IDs, folder code) does not make the pick sure. It is the look-up the album's own match makes,
+     cached. The refusal on its answer (busy: OUT-4; other releases only: SET-3) still applies at the same place
+     as in 74a83c4.
+   - Unchanged and open to the owner (certainty finding 5, minor): a lone album whose log's disc ID MusicBrainz
+     does not answer for stays Unresolved with OUT-4's note. c2c8b32 wrote it album only. The third review's
+     extension of OUT-4 to IDX-1 covers the one-disc album too.
+
+   **PRF-1 / no job history (certainty finding 4, minor; mine, open to the owner, unchanged):** 0.9.40's inferred
+   pick with no job history keeps its release ID, label, catalogue number and country in the files, marked
+   "inferred", TAGMENDER=Partial, stable. Nothing shows what the files held before, so nothing is removed.
+
+   **Tests that bite (teeth finding 4):** tests/test_v0985_box_r4.py `Gaps` adds tests for M10, M11 and M12 (the
+   named guess's confidence cap and its DGL-1 `guessed=`), M14 (the album-wide take-back call), M17 (SET-1's own
+   WHERE), M18 (IDX-1's named note) and M6 (the reason "still as it left it"). M13's artist-folder exception is
+   tested by `test_SET3_an_artists_folder_never_names_a_self_titled_release`. Mutant results: the stream's report.
+   Mutants of the fourth-review fix (scratchpad fix-r4/mutate.py, fix-r4/mutants.txt): all 25 killed, each in
+   a copy of the worktree with its line changed, against box_r4, box_r3 and great_sessions. They cover:
+   - the history branch;
+   - `_decided_by_copy` (always false, always true);
+   - the "yours if replaced" line;
+   - the policy filter;
+   - the self-titled strip and the artist-folder check;
+   - the online media kept, merged and re-ranked (IDX-1, SET-1);
+   - the carriers wording;
+   - the inferred tier (IDX-1, SET-1);
+   - the online notes (IDX-1, SET-1);
+   - the via scope, and via recorded in the history;
+   - the third review's survivors M6, M10, M11, M12, M14, M17 and M18.
+   Not added: M2 (the "fields the album only writes itself" filter; only the date can differ, and only where the
+   files had their own date before 0.9.40's job and the album's original year differs from the pressing's), M3
+   and M4 (the outage / unreadable-release guards of the take-back: the IDX-1 pick that reaches it has already read
+   that same release, so neither can be reached with a fixture without patching internals).
+

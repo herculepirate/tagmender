@@ -1940,15 +1940,18 @@ def _toc_id(infos):
     return ma.mb_discid(toc) if toc else None
 
 
-def _disc_id_media(conn, discs, ids=None) -> list:
+def _disc_id_media(conn, discs, ids=None, more=None) -> list:
     """REL-2 (1b item 4a; review S3, c0370): for each disc of DISCS [(folder, its files in order)] the
     media {(release gid, position)} of the local release index carrying the disc ID of its TOC
     (IDS: _disc_ids's, read when not given); an empty set for a disc that is no CD rip (no TOC) or
-    whose disc ID no medium carries."""
-    return [{(str(g), int(p)) for g, p in conn.execute(
+    whose disc ID no medium carries. MORE (fourth review, 2026-12-11): for each disc, the media
+    MusicBrainz itself puts its rip-log disc ID on that the index does not list yet (Engine.
+    _log_disc_ids_online), weighed as the index's own."""
+    out = [{(str(g), int(p)) for g, p in conn.execute(
         "SELECT r.gid, m.position FROM medium_discid d JOIN medium m ON m.id = d.medium "
         "JOIN release r ON r.id = m.release WHERE d.discid = ?", (did,))} if did else set()
         for did in (_disc_ids(discs) if ids is None else ids)]
+    return [m | set((more or ())[i] if i < len(more or ()) else ()) for i, m in enumerate(out)]
 
 
 def _mapped_pos(mapping, i) -> int:
@@ -1988,6 +1991,24 @@ def _discs_log_ids(discs) -> list:
 SET_DISCID_OWN_MAX = 3
 
 
+def _folder_names_set(where, title, artist="") -> bool:
+    """SET-3 (third and fourth review, 2026-12-11): folder WHERE, holding discs, names release TITLE (by
+    ARTIST) as theirs (_names_release) - never as its artist's folder (_artist_folder), and a self-titled
+    release (its title its artist's name, or the artist part of "Artist - Album") only by the rest of the name:
+    one "Miles Davis" in "Miles Davis - Great Sessions" is the artist, naming no 2-CD "Miles Davis";
+    "Miles Davis - Miles Davis" names it."""
+    if where is None or not title:
+        return False
+    where, title = Path(where), str(title)
+    if artist and _artist_folder(where, str(artist)):
+        return False
+    t, name = _title_fold(title), where.name
+    lead = re.match(r"^\s*(.+?)\s+-\s+.+$", name)
+    if t and t in {_title_fold(artist), _title_fold(lead.group(1)) if lead else None}:
+        name = f" {_title_fold(name)} ".replace(f" {t} ", " ", 1)
+    return _names_release(name, title)
+
+
 def _disc_ids_against(conn, h, media, ids, where=None) -> str:
     """SET-3 (owner, 2026-12-11): what your discs' own disc IDs (IDS: from their rip logs; MEDIA:
     _disc_id_media's) say against release H of the index holding them by their lengths (H "mapping"
@@ -2016,17 +2037,14 @@ def _disc_ids_against(conn, h, media, ids, where=None) -> str:
         if singles:
             own[i] = singles
     held = [i for i in range(len(ids)) if _mapped_pos(mapping, i) >= 0]
-    # (the folder naming H - never its artist's folder, which names a self-titled release too)
-    named = where is not None and _names_release(Path(where).name, str(h.get("title") or "")) and \
-        not (h.get("artist") and _artist_folder(Path(where), str(h["artist"])))
-    if own and len(own) == len(held) and not named:
+    if own and len(own) == len(held) and not _folder_names_set(where, h.get("title"), h.get("artist")):
         found = sorted({g for gs in own.values() for g in gs})
         return (f"every disc's rip log disc ID is on a release of one disc of its own ({', '.join(found[:3])}), "
                 f"nothing of your folders naming it")
     return ""
 
 
-def _holders_ranked(conn, discs, holders, ids=None) -> tuple:
+def _holders_ranked(conn, discs, holders, ids=None, more=None) -> tuple:
     """REL-2 (1b item 4a; review S3, c0370): the pick among HOLDERS [(gid, {disc index: position})],
     the releases holding every disc of DISCS alike, the closest first: (gid, proven, carriers) - the one
     whose media carry the copy's disc ID of every disc there, when it is the only one (proven: the
@@ -2036,11 +2054,12 @@ def _holders_ranked(conn, discs, holders, ids=None) -> tuple:
     CARRIERS: the gids carrying the disc IDs. TOC-3 / TIE-1 (review P4, 2026-12-07): a holder (no
     Pseudo-Release) whose mapped media list no disc ID is unknown, not another disc - the only carrier
     is then no proof: the closest carrier, else the closest unknown, a guess; a holder listing other
-    disc IDs there is excluded (_lists_other_disc_ids). IDS: _disc_ids(DISCS), read when not given."""
+    disc IDs there is excluded (_lists_other_disc_ids). IDS: _disc_ids(DISCS), read when not given. MORE:
+    the media MusicBrainz puts the copy's rip-log disc IDs on (_disc_id_media; fourth review, 2026-12-11)."""
     if len(holders) < 2:
         return (holders[0][0] if holders else None), False, set()
     ids = _disc_ids(discs) if ids is None else ids
-    media = _disc_id_media(conn, discs, ids)
+    media = _disc_id_media(conn, discs, ids, more)
     carriers = [(gid, mapping) for gid, mapping in holders
                 if mapping and all((str(gid), _mapped_pos(mapping, i)) in media[i] for i in range(len(discs)))]
     status = {}
@@ -2164,15 +2183,26 @@ def _unproven_words(carriers) -> str:
     return "nothing of your copy names one"
 
 
-def _named_kept_words(gid, alts=()) -> str:
-    """SET-1 / IDX-1 (TAG-2; third review, 2026-12-11): the note of a release your files' own release ID
-    names, which the index found holding their discs by their lengths, kept (no disc ID proving it, and
-    none against it)."""
+def _named_kept_words(gid, alts=(), carriers=()) -> str:
+    """SET-1 / IDX-1 (TAG-2; third and fourth review, 2026-12-11): the note of a release your files' own release
+    ID names, which the index found holding their discs by their lengths, kept (no disc ID proving it, and none
+    against it) - CARRIERS: the pressings alike your copy's disc ID is on (_holders_ranked), GID listing none
+    there (TOC-3: unknown, not another disc)."""
     others = [x for x in alts or () if x != gid]
     held = (f"{len(others) + 1} pressings hold these discs alike - the others: {', '.join(others[:5])}" if others
             else "the only release their lengths fit")
+    on = sorted(x for x in carriers or () if x != gid)
+    why = (f"your copy's disc ID is on {', '.join(on[:3])}, but {gid} lists no disc ID there (unknown, not another "
+           f"disc: TOC-3), so it proves neither" if on else "no disc ID of your copy proving another")
     return (f"your files' release ID names MusicBrainz release {gid}, which holds these discs by their track "
-            f"lengths ({held}): kept as your files name it, no disc ID of your copy proving another (TAG-2)")
+            f"lengths ({held}): kept as your files name it, {why} - its pressing inferred (TAG-2)")
+
+
+def _online_disc_id_words(gid) -> str:
+    """REL-2 / IDX-1 / SET-1 (fourth review, 2026-12-11): the note of a pick whose media carry your rip log's
+    disc ID by MusicBrainz's own answer, the local release index not listing it yet."""
+    return (f"your rip log's disc ID, which the release index does not list yet, is on MusicBrainz release {gid} "
+            f"(asked of MusicBrainz now: REL-2)")
 
 
 def _named_guess_words(gid, others=()) -> str:
@@ -3110,11 +3140,46 @@ def _your_id_under_own_guess(f, meta) -> bool:
         ma._same_values((meta or {}).get("tagmender_reason") or [], ra)
 
 
+def _decided_by_copy(reason) -> bool:
+    """TAG-2 / PRF-1 (fourth review, 2026-12-11): REASON, what decided the pressing of TagMender's own job
+    (match_albums.tagmender_decided: "pressing chosen by ..."), is you (CHG-1) or a code of your copy - a disc
+    ID, barcode, catalogue number, matrix, SID or label code - never track lengths, a year, a country order or
+    the original date; "" (none recorded) is none."""
+    r = str(reason or "")
+    if r == mc.CHOSEN_BY_YOU:
+        return True
+    if not r.startswith("pressing chosen by "):
+        return False
+    r = r[len("pressing chosen by "):]
+    return any(w in r for w in ("disc ID", "disc TOC", "barcode", "catalogue number", "matrix", "SID code",
+                                "label code"))
+
+
+def _tagmenders_own_id(f, meta) -> bool:
+    """TAG-2 / PRF-1 (second to fourth review, 2026-12-11): the MusicBrainz release ID file F holds (its tags
+    META) is TagMender's own pick that nothing of your copy decided - never the release your files name:
+    - TagMender's job history shows its job wrote that very ID - a guess it marked, or IDX-1's pick by the
+      index's lengths (0.9.40's, written with no mark: "proven" by implication; ma.tagmender_via) - and what
+      decided it was neither you nor a code of your copy (_decided_by_copy). A search's pick with no mark stays
+      as before (its proof is not recorded). An ID other than the one it wrote is yours (you or another tagger
+      put it in its place since);
+    - else (no job of TagMender's wrote an ID there, or no job history: pruned, another computer) its guess
+      mark says so (_tagmender_guess), unless TagMender's own job put that mark beside the ID your files
+      already held (_your_id_under_own_guess)."""
+    w = (ma.tagmender_pressing_writes([str(f)]) or {}).get(str(f)) or {}
+    b, a = w.get("musicbrainz_albumid") or ((), ())
+    if tuple(b) != tuple(a) and a:
+        if not ma._same_values((meta or {}).get("musicbrainz_albumid") or [], a):
+            return False                                 # (not the ID TagMender wrote: yours)
+        return _tagmender_guess(meta) or (ma.tagmender_via([str(f)]) == "index" and
+                                          not _decided_by_copy(ma.tagmender_decided([str(f)])))
+    return _tagmender_guess(meta) and not _your_id_under_own_guess(f, meta)
+
+
 def _files_named(files) -> set:
-    """The MusicBrainz release IDs FILES are tagged with (any format: tagio, as written), less those
-    TagMender's own earlier job wrote as its guess (_tagmender_guess): never evidence of the copy (PRF-1;
-    second review, 2026-12-11) - unless its job history shows the mark is only TagMender's word on an ID your
-    files already held (_your_id_under_own_guess: third review, 2026-12-11)."""
+    """The MusicBrainz release IDs FILES are tagged with (any format: tagio, as written), less TagMender's own
+    pick that nothing of your copy decided (_tagmenders_own_id: the ID its job wrote by lengths, its guess -
+    second to fourth review, 2026-12-11): never evidence of the copy (PRF-1)."""
     import tagio
     out = set()
     for f in files:
@@ -3122,7 +3187,7 @@ def _files_named(files) -> set:
             t = tagio.read(str(f))
         except Exception:                                # noqa: BLE001 - unreadable: no IDs
             continue
-        if _tagmender_guess(t) and not _your_id_under_own_guess(f, t):
+        if _tagmenders_own_id(f, t):
             continue
         out |= {str(x).strip().lower() for x in t.get("musicbrainz_albumid") or () if str(x).strip()}
     return out
@@ -4680,43 +4745,62 @@ class Engine:
         alike_h = [x for x in hyps[1:] if part or (x["covers"] == h["covers"] and len(x["missing"]) == len(h["missing"]))]
         alike = [x["gid"] for x in alike_h]
         alts = alike[:5]
-        # (REL-2 1b item 4a, review S3: among those alike, the one whose media carry the copy's disc
-        # IDs is its pressing, proven; else an Official release over a Pseudo-Release; else the closest)
         ids = _disc_ids(discs, _copy_files(g))
-        guess, proven, carriers = _holders_ranked(conn, discs, [(x["gid"], x["mapping"]) for x in [h] + alike_h],
-                                                  ids) if alike_h else (h["gid"], False, set())
-        if not alike_h and any(ids):
-            # (one holder: its media carrying the copy's disc ID of every disc there - a rip log's or the
-            # TOC its exact lengths give, as SET-1's one holder - is no pick by lengths: PRF-1's disc ID,
-            # written as before; second review, 2026-12-11)
-            media = _disc_id_media(conn, discs, ids)
-            if all((str(h["gid"]), _mapped_pos(h["mapping"], i)) in media[i] for i in range(len(discs))):
-                carriers = {h["gid"]}
-        # (decision 48, owner 2026-12-08: else your folder's own barcode or catalogue number on one of
-        # them alone picks it - proven, or the catalogue tier; on several, the tie narrowed to those;
-        # never an aligned hit's: the album only, no pressing)
-        code = None
-        if alike_h and not proven and not h.get("aligned"):
-            try:
-                # (a holder listing other disc IDs than your copy's on its media: another disc - TOC-3)
-                media = _disc_id_media(conn, discs, ids)
-                against = {x["gid"] for x in [h] + alike_h
-                           if _lists_other_disc_ids(conn, x["gid"], x["mapping"], media, ids)}
-                code = _folder_code_pick(conn, ma.read_album(g.folder, g.folder.parent.name, g.folder.name),
-                                         [h["gid"]] + alike, guess, carriers, against)
-            except Exception as exc:                     # noqa: BLE001 - unreadable: no code of yours
-                self.log.info("%s: its folder's codes could not be read: %s", g.folder, exc)
-            if code:
-                guess = code["gid"]
-        by_code = int((code or {}).get("rank") or 0)
-        # (else the pressing the files name, wherever it ranks among those alike - among those carrying
-        # the copy's disc IDs, when several do)
-        # (not proven: a holder your files name is never overridden by a guess - review P5 - nor by a
-        # catalogue number: a barcode proves, as a disc ID)
-        gid = guess if proven or by_code == 2 else next((x for x in [h["gid"]] + alike if x in named), guess)
-        if by_code and gid != guess:
-            by_code = 0
-        sure = proven or bool(by_code)
+        holders = [(x["gid"], x["mapping"]) for x in [h] + alike_h]
+        read = {}
+
+        def pick(more=None):
+            """(guess, proven, carriers, code, by_code, gid, sure) - MORE: the media MusicBrainz puts the copy's
+            rip-log disc IDs on that the index does not list (fourth review, 2026-12-11: weighed as its own)."""
+            # (REL-2 1b item 4a, review S3: among those alike, the one whose media carry the copy's disc
+            # IDs is its pressing, proven; else an Official release over a Pseudo-Release; else the closest)
+            guess, proven, carriers = _holders_ranked(conn, discs, holders, ids, more) if alike_h else \
+                (h["gid"], False, set())
+            if not alike_h and any(ids):
+                # (one holder: its media carrying the copy's disc ID of every disc there - a rip log's or the
+                # TOC its exact lengths give, as SET-1's one holder - is no pick by lengths: PRF-1's disc ID,
+                # written as before; second review, 2026-12-11)
+                media = _disc_id_media(conn, discs, ids, more)
+                if all((str(h["gid"]), _mapped_pos(h["mapping"], i)) in media[i] for i in range(len(discs))):
+                    carriers = {h["gid"]}
+            # (decision 48, owner 2026-12-08: else your folder's own barcode or catalogue number on one of
+            # them alone picks it - proven, or the catalogue tier; on several, the tie narrowed to those;
+            # never an aligned hit's: the album only, no pressing)
+            code = None
+            if alike_h and not proven and not h.get("aligned"):
+                try:
+                    # (a holder listing other disc IDs than your copy's on its media: another disc - TOC-3)
+                    media = _disc_id_media(conn, discs, ids, more)
+                    against = {x["gid"] for x in [h] + alike_h
+                               if _lists_other_disc_ids(conn, x["gid"], x["mapping"], media, ids)}
+                    if "album" not in read:
+                        read["album"] = ma.read_album(g.folder, g.folder.parent.name, g.folder.name)
+                    code = _folder_code_pick(conn, read["album"], [h["gid"]] + alike, guess, carriers, against)
+                except Exception as exc:                 # noqa: BLE001 - unreadable: no code of yours
+                    self.log.info("%s: its folder's codes could not be read: %s", g.folder, exc)
+                if code:
+                    guess = code["gid"]
+            by_code = int((code or {}).get("rank") or 0)
+            # (else the pressing the files name, wherever it ranks among those alike - among those carrying
+            # the copy's disc IDs, when several do)
+            # (not proven: a holder your files name is never overridden by a guess - review P5 - nor by a
+            # catalogue number: a barcode proves, as a disc ID)
+            gid = guess if proven or by_code == 2 else next((x for x in [h["gid"]] + alike if x in named), guess)
+            if by_code and gid != guess:
+                by_code = 0
+            return guess, proven, carriers, code, by_code, gid, proven or bool(by_code)
+
+        guess, proven, carriers, code, by_code, gid, sure = pick()
+        held, online = "", set()
+        if not sure:
+            # (SET-3 / OUT-4 / REL-2 - third and fourth review, 2026-12-11: a disc's rip-log disc ID the index does
+            # not know is asked of MusicBrainz - the look-up each album's own match makes, cached - and the media it
+            # names weighed as the index's; on other releases only, or no answer: HELD, below)
+            held, more = self._log_disc_ids_online(conn, discs, holders)
+            if not held and any(more):
+                was = set(carriers)
+                guess, proven, carriers, code, by_code, gid, sure = pick(more)
+                online = set(carriers) - was             # (carrying them by MusicBrainz's answer only)
         # (TAG-2, third review 2026-12-11: the release your files name - another tagger's ID, never TagMender's
         # own guess, _files_named - kept as they name it; the closest of pressings alike stays a guess, as
         # before: another tagger's ID is a lead, never proof - review 2026-12-09)
@@ -4757,11 +4841,9 @@ class Engine:
                           "of its names agreeing: not taken (IDX-1)", g.folder, h.get("title"), gid)
             return None
         if not sure:
-            # (SET-3 / OUT-4 as at SET-1's join - third review, 2026-12-11: a disc's rip-log disc ID the index
-            # does not know is asked of MusicBrainz; on other releases only, not on these: not taken; no answer:
-            # not taken by its lengths now - an outage is no evidence of no match - the album as its own
-            # look-up left it, looked up again)
-            held = self._log_disc_ids_online(conn, discs, [(x["gid"], x["mapping"]) for x in [h] + alike_h])
+            # (SET-3 / OUT-4 as at SET-1's join - third review, 2026-12-11: a disc's rip-log disc ID MusicBrainz
+            # puts on other releases only, not on these: not taken; no answer: not taken by its lengths now - an
+            # outage is no evidence of no match - the album as its own look-up left it, looked up again)
             if held:
                 self.log.info("%s: its lengths are '%s' (%s), but %s: not taken (IDX-1)", g.folder, h.get("title"),
                               gid, held)
@@ -4865,7 +4947,11 @@ class Engine:
             got.guessed_pick = True
             got.confidence = min(float(got.confidence or 0), max(0.0, float(floor) - 0.1))
         elif files_name:
-            got.notes = list(got.notes or []) + [_named_kept_words(gid, [h["gid"]] + alike)]
+            got.notes = list(got.notes or []) + [_named_kept_words(gid, [h["gid"]] + alike, carriers)]
+            if not aligned:
+                # (TAG-2 / PRF-1, fourth review 2026-12-11: only another tagger's ID names it - its pressing
+                # inferred, never "proven": Partial "pressing guessed", TIR-1; 5ae110c's SET-1 one release alone)
+                got.pressing_tier = "inferred"
         elif alts:
             got.notes = list(got.notes or []) + [
                 f"{len(alike) + 1} pressings hold these discs alike and {_unproven_words(carriers)}: written as "
@@ -4873,6 +4959,8 @@ class Engine:
                 f"the others: {', '.join(others)}"]
             got.guessed_pick = True
             got.confidence = min(float(got.confidence or 0), max(0.0, float(floor) - 0.1))
+        if gid in online and not aligned:
+            got.notes = list(got.notes or []) + [_online_disc_id_words(gid)]
         if not sure and float(got.confidence or 0) < float(planmod._threshold(self.profile, "auto_min_confidence")):
             got.guessed_pick = True                      # (below auto: the closest, never a proof - a disc ID is)
         if aligned:
@@ -5503,35 +5591,47 @@ class Engine:
         # (REL-2 1b item 4a, review S3: the holder whose media carry the copy's disc IDs is its
         # pressing, proven; else an Official release over a Pseudo-Release; else the closest - as IDX-1)
         holders = info.get("holders") or {}
-        guess, proven, carriers = info["gid"], False, set()
+        guess, proven, carriers, online = info["gid"], False, set(), set()
         conn = _index_conn() if holders else None
         if conn is not None:
             order = sorted(mapping, key=lambda d: mapping[d])
             mine = {str(f): f for q in parts for f in q.files}
             discs = [(d, sorted((f for f in mine.values() if Path(f).parent == d), key=_track_order)) for d in order]
             ranked = [(x, {i: (holders.get(x) or {}).get(d, -1) for i, d in enumerate(order)}) for x in gids]
-            if len(gids) > 1:
-                guess, proven, carriers = _holders_ranked(conn, discs, ranked)
-            else:
-                # (one holder: proven only when its media carry the copy's disc ID of every disc there -
-                # never by the lengths that found it, 1b 4a; second review, 2026-12-08)
-                media = _disc_id_media(conn, discs)
-                proven = bool(discs) and all((str(gids[0]), int(ranked[0][1].get(i, -1))) in media[i]
-                                             for i in range(len(discs)))
-                carriers = {gids[0]} if proven else set()
-            if proven and _tags_say_other_product(parts, info, conn, guess, gids):
-                proven = False                           # (C: your disc IDs prove the CDs, not that product)
-                self.log.info("%s: your disc IDs are on MusicBrainz release %s, but your files' tags say a bigger "
-                              "set or another album: not proven (SET-2 C)", folder, guess)
+            ids = _disc_ids(discs)
+
+            def rank(more=None):
+                """(guess, proven, carriers) - MORE: the media MusicBrainz puts the copy's rip-log disc IDs on
+                that the index does not list (fourth review, 2026-12-11: weighed as its own)."""
+                if len(gids) > 1:
+                    guess, proven, carriers = _holders_ranked(conn, discs, ranked, ids, more)
+                else:
+                    # (one holder: proven only when its media carry the copy's disc ID of every disc there -
+                    # never by the lengths that found it, 1b 4a; second review, 2026-12-08)
+                    media = _disc_id_media(conn, discs, ids, more)
+                    proven = bool(discs) and all((str(gids[0]), int(ranked[0][1].get(i, -1))) in media[i]
+                                                 for i in range(len(discs)))
+                    guess, carriers = gids[0], ({gids[0]} if proven else set())
+                if proven and _tags_say_other_product(parts, info, conn, guess, gids):
+                    proven = False                       # (C: your disc IDs prove the CDs, not that product)
+                    self.log.info("%s: your disc IDs are on MusicBrainz release %s, but your files' tags say a "
+                                  "bigger set or another album: not proven (SET-2 C)", folder, guess)
+                return guess, proven, carriers
+            guess, proven, carriers = rank()
             if not proven:
                 # (SET-3 / OUT-4: a disc's rip log disc ID the index does not know is asked of MusicBrainz
                 # - on other releases, not on these: not joined; MusicBrainz not answering: not joined
-                # now, each disc planned alone - its own look-up noting the outage - and looked up again)
-                against = self._log_disc_ids_online(conn, discs, ranked)
+                # now, each disc planned alone - its own look-up noting the outage - and looked up again;
+                # what it answers weighed as the index's own disc IDs - REL-2, fourth review 2026-12-11)
+                against, more = self._log_disc_ids_online(conn, discs, ranked)
                 if against:
                     self.log.info("%s: '%s' (%s) holds its discs by their lengths, but %s: not joined", folder,
                                   info.get("title"), info["gid"], against)
                     return None
+                if any(more):
+                    was = set(carriers)
+                    guess, proven, carriers = rank(more)
+                    online = set(carriers) - was         # (carrying them by MusicBrainz's answer only)
         # (not proven: a holder your files name is never overridden by a guess - review P5)
         pick = guess if proven else next((x for x in gids if x in named), None)
         # (TAG-2, decision 56, third review 2026-12-11: the release another tagger's ID in your files names -
@@ -5586,7 +5686,11 @@ class Engine:
             floor = planmod._threshold(self.profile, "organize_min_confidence")
             prop.confidence = min(float(prop.confidence or 0), max(0.0, float(floor) - 0.1))
         elif files_name:
-            prop.notes = list(prop.notes or []) + [_named_kept_words(info["gid"], info.get("alts"))]
+            prop.notes = list(prop.notes or []) + [_named_kept_words(info["gid"], info.get("alts"), carriers)]
+            # (TAG-2 / PRF-1, fourth review 2026-12-11: only another tagger's ID names it - its pressing inferred,
+            # never "proven": Partial "pressing guessed", TIR-1; as 5ae110c wrote one release alone, merge review
+            # 2026-12-08)
+            prop.pressing_tier = "inferred"
         elif pick is None or pick == guess or pick not in named:
             # (several pressings hold these discs alike and nothing of your copy names one: written as
             # the closest - the index's best by lengths - without a tick (ARCHITECTURE_V2 1b), the
@@ -5615,6 +5719,8 @@ class Engine:
                 # (your disc IDs on several of them: REL-2's code tie, the pick among the carriers written
                 # as before - a guess, never filed unasked; lengths alone: the album only)
                 prop = self._lengths_album_only(prop, [info["gid"]] + list(info.get("alts") or []), conn, "SET-1")
+        if info["gid"] in online and prop.release_id:
+            prop.notes = list(prop.notes or []) + [_online_disc_id_words(info["gid"])]
         if extras:
             _ride_extras(prop, extras)
         names = f"{len(mapping)} discs in {len(parts)} folders"
@@ -5627,16 +5733,20 @@ class Engine:
         prop.set_key, prop.set_members = group_key(parts[0].folder, parts[0].files), list(parts)
         return {"own": {}, "members": set(range(len(parts))), "joined": [prop]}
 
-    def _log_disc_ids_online(self, conn, discs, ranked) -> str:
+    def _log_disc_ids_online(self, conn, discs, ranked) -> tuple:
         """SET-3 / OUT-4 (owner, 2026-12-11): what MusicBrainz says of the rip-log disc IDs of DISCS
         [(folder, its files in order)] the local index does not know (a newer submission), against the
-        holders RANKED [(gid, {disc index: position})] that hold them by their lengths: "" when nothing
-        is against them; why not, when a disc ID is attached to other releases only, none of the holders
-        at its place (SET-3), or MusicBrainz did not answer (OUT-4: an outage is no evidence of no match,
-        and the disc ID could have proven other releases - not joined by lengths now, looked up again).
-        Only a rip log's TOC (the disc that was ripped) is asked; a TOC rebuilt from lengths is not. A disc
-        whose folder is not told (IDX-1's one-folder album: _content_discs) has its album's folder's log
-        when it is the album's one disc (_log_folder)."""
+        holders RANKED [(gid, {disc index: position})] that hold them by their lengths: (why not, MORE).
+        Why not: "" when nothing is against them; why, when a disc ID is attached to other releases only,
+        none of the holders at its place (SET-3), or MusicBrainz did not answer (OUT-4: an outage is no
+        evidence of no match, and the disc ID could have proven other releases - not joined by lengths now,
+        looked up again). MORE (fourth review, 2026-12-11): for each disc, the media {(gid, position)}
+        MusicBrainz attaches its disc ID to (an empty set for a disc not asked) - weighed as the index's own
+        disc IDs by the caller (_disc_id_media, _holders_ranked: REL-2), never thrown away. Only a rip log's
+        TOC (the disc that was ripped) is asked; a TOC rebuilt from lengths is not. A disc whose folder is
+        not told (IDX-1's one-folder album: _content_discs) has its album's folder's log when it is the
+        album's one disc (_log_folder)."""
+        more = [set() for _d in discs]
         for i, (d, fs) in enumerate(discs):
             d = _log_folder(d, fs, len(discs) == 1)
             if d is None:
@@ -5651,11 +5761,12 @@ class Engine:
             rels = self._disc_id_releases(toc)
             if rels is None:
                 return (f"MusicBrainz did not answer for the disc ID of '{Path(d).name}' (its rip log), so it "
-                        f"could not be checked - it may prove another release (OUT-4)")
+                        f"could not be checked - it may prove another release (OUT-4)"), more
             if rels and not any(int(m.get(i, -1)) in rels.get(str(gid), (set(), 0))[0] for gid, m in ranked):
                 return (f"the disc ID of '{Path(d).name}' (its rip log) is on MusicBrainz release "
-                        f"{', '.join(sorted(rels)[:3])}, not on it (SET-3)")
-        return ""
+                        f"{', '.join(sorted(rels)[:3])}, not on it (SET-3)"), more
+            more[i] = {(str(g), int(p)) for g, (pos, _n) in rels.items() for p in pos}
+        return "", more
 
     def _lengths_album_only(self, prop, gids, conn=None, rule="SET-1"):
         """SET-1 / SET-2 / IDX-1 (PRF-1, ORG-1; owner, 2026-12-11, superseding decision 43's "inferred"
@@ -5690,15 +5801,16 @@ class Engine:
         return prop
 
     def _own_guess_taken_back(self, p) -> None:
-        """SET-1 / IDX-1 / TAG-3 (PRF-1; third review, 2026-12-11): album only P over files holding a release
-        ID TagMender's own earlier job wrote as its guess (_tagmender_guess: 0.9.40's release found by lengths
-        alone, TAGMENDER_PRESSING=inferred) takes back what that job wrote of it - its release IDs, release
-        track IDs, label, catalogue number, barcode, country, media, ASIN - as before the job, removed where
-        the field was empty (_restore_own: TagMender's job history; only what its job wrote and nobody changed
-        since; your field policy's preserved and locked fields stay; never a field the album only writes
-        itself). Nothing is taken back while a database is out or the guessed release cannot be read (no
-        evidence of what is its own). While such a release ID stays in a file - no job history shows what it
-        held before (pruned, another computer), or nothing could be taken back now - the mark stays
+        """SET-1 / IDX-1 / TAG-3 (PRF-1; third and fourth review, 2026-12-11): album only P over files holding a
+        release ID TagMender's own earlier job wrote that nothing of your copy decided (_tagmenders_own_id:
+        0.9.40's release found by lengths alone - marked TAGMENDER_PRESSING=inferred, or unmarked, "proven" by
+        implication) takes back what that job wrote of it - its release IDs, release track IDs, label,
+        catalogue number, barcode, country, media, ASIN - as before the job, removed where the field was empty
+        (_restore_own: TagMender's job history; only what its job wrote and nobody changed since; never a field
+        your field policy preserves or locks, nor one the album only writes itself). Nothing is taken back
+        while a database is out or the guessed release cannot be read (no evidence of what is its own). While
+        such a release ID stays in a file - your field policy keeps it, no job history shows what it held
+        before (pruned, another computer), or nothing could be taken back now - the mark stays
         TAGMENDER_PRESSING=inferred (P's pressing tier), never "original": a later plan never reads that ID as
         the release your files name (_files_named), and a run after this one changes nothing."""
         import tagio
@@ -5708,8 +5820,8 @@ class Engine:
                 t = tagio.read(str(f))
             except Exception:                            # noqa: BLE001 - unreadable: nothing of it known
                 continue
-            if not _tagmender_guess(t) or _your_id_under_own_guess(f, t):
-                continue                                 # (no guess of TagMender's: your files' own ID)
+            if not _tagmenders_own_id(f, t):
+                continue                                 # (no pick of TagMender's: your files' own ID)
             for field in ma.RELEASE_ID_FIELDS:
                 ids = {ma.norm_release_id(field, v) for v in t.get(field) or ()} - {""}
                 if ids:
@@ -5726,7 +5838,10 @@ class Engine:
             first = {str(v)[:4] for t in p.targets for k in ("originaldate", "originalyear") for v in t.get(k) or ()}
             back = self._restore_own(p.files, clash, facts, {}, {f: set() for f in ma.RELEASE_ID_FIELDS}, first)
             mine = {str(f): t for f, t in zip(p.files, p.targets or ())}
-            back = {f: {k: v for k, v in b.items() if not (mine.get(f) or {}).get(k)} for f, b in back.items()}
+            # (fourth review: a field your policy preserves or locks stays - the plan keeps it, plan.Planner - so
+            # it is never counted as taken back: a kept release ID keeps its mark below)
+            back = {f: {k: v for k, v in b.items() if not (mine.get(f) or {}).get(k)
+                        and self.profile.policy(k) not in ("preserve", "lock")} for f, b in back.items()}
             back = {f: b for f, b in back.items() if b}
         refs = ", ".join(f"{'MusicBrainz' if f == 'musicbrainz_albumid' else 'Discogs'} release {x}"
                          for f, ids in sorted(held.items()) for x in sorted(ids))
@@ -5736,14 +5851,17 @@ class Engine:
                 restore.setdefault(f, {}).update(b)
             p.restore = restore
             p.notes = list(p.notes or []) + [
-                f"what TagMender's earlier job wrote as its own guess, {refs}, is taken back - "
-                f"{', '.join(sorted({k for b in back.values() for k in b}))} as before that job (TAG-3)"]
+                f"what TagMender's earlier job wrote as its own pick, {refs}, which nothing of your copy proved, is "
+                f"taken back - {', '.join(sorted({k for b in back.values() for k in b}))} as before that job (TAG-3)"]
         if any(field not in back.get(f, {}) for f, fields in marked.items() for field in fields):
             p.pressing_tier = "inferred"
+            kept = sorted({fld for fields in marked.values() for fld in fields
+                           if self.profile.policy(fld) in ("preserve", "lock")})
+            why = (f"your field policy keeps {', '.join(kept)}" if kept else
+                   "what they held before that job is not in TagMender's job history, or could not be read now")
             p.notes = list(p.notes or []) + [
-                f"the release ID TagMender's earlier job wrote as its guess, {refs}, stays in your files (what they "
-                f"held before that job is not in TagMender's job history, or could not be read now): still marked "
-                f"inferred - never read as the release your files name (PRF-1)"]
+                f"the release ID TagMender's earlier job wrote as its own pick, {refs}, stays in your files ({why}): "
+                f"still marked inferred - never read as the release your files name (PRF-1)"]
 
     def _albums_chosen(self, parts):
         """DSC-11: the choices (force) with a release you chose for a joined row of album folders

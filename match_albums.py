@@ -1056,7 +1056,9 @@ def _own_job_files(job):
         if a.get("held") and a.get("held_ok") and set(ident.get("reason_codes") or ()) & {
                 "disc_not_proven", "disc_id_box_disc", "lengths_box_disc"}:
             decided = "pressing chosen by you"
-        albums.append((a.get("source_dir"), exact, files, decided))
+        # (TAG-2 / PRF-1, fourth review 2026-12-11: how the job found the release it wrote - "index": IDX-1's
+        # pick by the local release index's lengths - so a later plan tells that pick from a search's)
+        albums.append((a.get("source_dir"), exact, files, decided, str(ident.get("via") or "")))
     with _OWN_LOCK:
         _OWN_JOBS[job] = (mtime, albums)
     return albums
@@ -1097,13 +1099,13 @@ def _own_index():
     for i, (job, folder) in enumerate(rows):
         done.setdefault(job, set()).add(folder)
         last[job] = i
-    owned, wrote, why = {}, {}, {}
+    owned, wrote, why, vias = {}, {}, {}, {}
     # Jobs in order: a file a job moved carries what was owned at its old path to the new one
     # (a copy to both); an album identified exactly owns the IDs that job left in its files.
     # REP-1: wrote[path] = (the album folder the file was in before TagMender's first job on
     # it, {field: (value before TagMender, value it left)}): the earliest job's "before" stands
     for job in sorted(done, key=last.get):
-        for folder, exact, files, decided in _own_job_files(job):
+        for folder, exact, files, decided, via in _own_job_files(job):
             if folder not in done[job]:
                 continue
             for src, dst, op, mb, dg, fields, named, kept in files:
@@ -1115,6 +1117,10 @@ def _own_index():
                     if op != "copy":
                         owned.pop(src, None)
                     owned[dst] = carried
+                if src != dst and src in vias:
+                    vias[dst] = vias.pop(src) if op != "copy" else vias[src]
+                if exact and (mb or dg) and not all(kept):
+                    vias[dst] = via              # (the job that wrote the file's release ID: how it found it)
                 if src != dst and src in why:
                     why[dst] = why.pop(src) if op != "copy" else why[src]
                 if exact and (mb or dg) and decided:
@@ -1144,7 +1150,7 @@ def _own_index():
                 merged.update({f: v for f, v in earlier.items() if f not in merged})
                 wrote[dst] = (first_folder, first_dir, merged, was_foreign)
     with _OWN_LOCK:
-        _OWN_INDEX[:] = [sig, owned, wrote, why]
+        _OWN_INDEX[:] = [sig, owned, wrote, why, vias]
     return owned
 
 
@@ -1158,6 +1164,19 @@ def tagmender_decided(paths) -> str:
     with _OWN_LOCK:
         why = _OWN_INDEX[3] if len(_OWN_INDEX) > 3 else {}
     found = {why.get(str(p)) or why.get(os.path.realpath(str(p))) or "" for p in paths}
+    return found.pop() if len(found) == 1 else ""
+
+
+def tagmender_via(paths) -> str:
+    """TAG-2 / PRF-1 (fourth review, 2026-12-11): how TagMender's own job that wrote the release ID these files
+    carry found that release - "index" for IDX-1's pick by the local release index (Proposal.via), "" for a
+    search's or when no job recorded one - the same for every file, else ""."""
+    if not paths:
+        return ""
+    _own_index()
+    with _OWN_LOCK:
+        vias = _OWN_INDEX[4] if len(_OWN_INDEX) > 4 else {}
+    found = {vias.get(str(p)) or vias.get(os.path.realpath(str(p))) or "" for p in paths}
     return found.pop() if len(found) == 1 else ""
 
 

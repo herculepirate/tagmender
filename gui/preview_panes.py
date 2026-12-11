@@ -1656,7 +1656,7 @@ class PreviewPanes(QWidget):
         p.head_lay.insertWidget(0, self.tabs)
         p.subtitle.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         # MOV-5/MOV-6: an album kept where it is for want of evidence says why, and offers its
-        # filing (Album › Move into the Library Layout Anyway) over its tags
+        # filing (Album › File into Library) over its tags
         self.offer = QFrame()
         self.offer.setObjectName("offerBar")
         ol = QVBoxLayout(self.offer)                     # (the words over the button: a narrow pane cuts neither)

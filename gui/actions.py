@@ -105,11 +105,12 @@ COMMANDS = {
                         N_("Forget your cover: use the one the preview found")),
     "process_anyway": (N_("&Process Anyway"), "Ctrl+Shift+A", None,
                        N_("Rules will not exclude this album; preview again to include it")),
-    # MOV-5: its text is the operation's ("Move into…" / "Copy into…", file_anyway_words)
-    "file_anyway": (N_("Move into the Library La&yout Anyway"), None, None,
-                    N_("File this album into the profile's layout though its score is below the floor for "
-                       "moving or copying (Extra-careful matching's raised floor too); it is looked up again, "
-                       "nothing is written until you apply")),
+    # MOV-5/MOV-6: one name wherever it is offered (the row's menu reuses this command; the bar over
+    # the tags and the Inspector's button say it too: models.FILE_WORDS)
+    "file_anyway": (N_("File into Li&brary"), None, None,
+                    N_("File this album into the profile's layout though it was kept out - its score is below "
+                       "the floor for moving or copying (Extra-careful matching's raised floor too), or no "
+                       "release of it is proven; it is looked up again, nothing is written until you apply")),
     # MOV-6: an Unresolved album's closest release, shown to be filed (its text names the release)
     "use_candidate": (N_("Use the Closest Release &and File It…"), None, None,
                       N_("Show the tags of the closest release found for this Unresolved album, to be filed "

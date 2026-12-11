@@ -161,25 +161,30 @@ def applied_tip(a) -> str:
 
 
 def below_floor_text(a) -> str:
-    """MOV-5/MOV-6: an album tagged where it is (or not copied) only for want of evidence - its score
-    below the profile's floor for filing, or no release proven -, and how to have it filed: "tagged
-    in place (score 92 < 95): File into Library moves it". "" for any other album."""
+    """MOV-5/MOV-6: an album kept where it is (or not copied) only for want of evidence - its score
+    below the profile's floor for filing, or no release proven -, and how to have it filed. Before
+    Apply: "stays in place (score 92 < 95): File into Library moves it"; once nothing is left to
+    apply (tagged where it is before): "tagged in place (...)". "" for any other album."""
     bf = (a or {}).get("below_floor") or {}
     if not bf or (a or {}).get("status") == "done":
         return ""
     copy = bf.get("op") == "copy"
     why = tr("no release proven") if bf.get("reason") == "partial" else \
         tr("score {0:.0f} < {1:g}").format(float(bf.get("confidence") or 0), float(bf.get("floor") or 0))
-    return (tr("not copied ({0}): File into Library copies it") if copy else
-            tr("tagged in place ({0}): File into Library moves it")).format(why)
+    if copy:
+        words = tr("not copied ({0}): {1} copies it")
+    elif a.get("status") == "unchanged" and not can_apply(a):     # (tagged where it is before: nothing left)
+        words = tr("tagged in place ({0}): {1} moves it")
+    else:                                                          # (HIG review: not written yet)
+        words = tr("stays in place ({0}): {1} moves it")
+    return words.format(why, tr(FILE_WORDS))
 
 
 def offered(a) -> bool:
     """MOV-5/MOV-6: the album was kept where it is (or not copied) only for want of evidence - its
     score below the floor, or no release proven - and filing it is yours to ask: File into Library
-    (the row's menu, the bar over its tags, the Inspector), Move into the Library Layout Anyway (the
-    Album menu). Its box is Apply's as any row's: ticked, its plan is applied as shown (owner,
-    2026-12-11)."""
+    (the row's menu, the Album menu, the bar over its tags, the Inspector). Its box is Apply's as any
+    row's: ticked, its plan is applied as shown (owner, 2026-12-11)."""
     return bool((a or {}).get("below_floor")) and (a or {}).get("status") != "done"
 
 
@@ -260,32 +265,39 @@ def unresolved_reason(a, action="") -> str:
         tr("To file it with that release's tags, choose “Use … and File It…”: its tags are shown first.")
 
 
-# (MOV-6, owner 2026-12-11: its tick applies it as shown - tagged where it is; filing it is a command)
+# (MOV-6, owner 2026-12-11: its tick applies it as shown - tagged where it is; filing it is a command,
+# one name everywhere: the row's menu, the Album menu, the bar over its tags, the Inspector)
 FILE_WORDS = N_("File into Library")
-ASK_WORDS = N_("File into Library moves it into your library.")
-ASK_WORDS_COPY = N_("File into Library copies it into your library.")
+ASK_WORDS = N_("{0} moves it into your library.")              # ({0}: tr(FILE_WORDS))
+ASK_WORDS_COPY = N_("{0} copies it into your library.")
 
 
 def not_filed_reason(a) -> str:
-    """Why an offered album (offered) is not filed unasked, in plain words; "" for any other."""
+    """Why an offered album (offered) is not filed unasked, in plain words - whole sentences: what
+    Apply does (or did) with it, why it is not filed, and the command that files it; "" for any other."""
     if not offered(a):
         return ""
     bf = a["below_floor"]
     copy = bf.get("op") == "copy"
     if bf.get("reason") == "partial":
         prov = str((a.get("identification") or {}).get("provider") or "")
-        why = tr("no release is proven: it isn't on MusicBrainz or Discogs") if ("web" in prov or not prov) else \
-            tr("no release is proven: no single release of it is")
+        why = tr("No release of it is proven: it isn't on MusicBrainz or Discogs.") if ("web" in prov or not prov) \
+            else tr("No single release of it is proven.")
     else:
-        why = tr("its score {0:.0f} is below the {1:g} this profile asks for to file an album").format(
+        why = tr("Its score {0:.0f} is below the {1:g} this profile asks for to file an album.").format(
             float(bf.get("confidence") or 0), float(bf.get("floor") or 0))
-    head = tr("Not copied into your library because {0}.") if copy else \
-        tr("Tagged in place because {0}; not moved into your library.")
-    if a.get("status") == "skipped":
-        head = tr("Nothing written: not copied into your library because {0}.") if copy else \
-            tr("Nothing written: not moved into your library because {0}.")
+    skipped = a.get("status") == "skipped"
+    if copy:
+        head = tr("Nothing written: not copied into your library.") if skipped else \
+            tr("Not copied into your library.")
+    elif skipped:
+        head = tr("Nothing written: not moved into your library.")
+    elif can_apply(a):                                  # (HIG review: before Apply, what Apply will do)
+        head = tr("Apply tags it where it is; it isn't moved into your library.")
+    else:                                               # (tagged where it is before: nothing left to apply)
+        head = tr("Already tagged where it is; not moved into your library.")
     # (MOV-6, owner 2026-12-11: ticked, Apply applies it as shown; filing it is File into Library)
-    return head.format(why) + " " + tr(ASK_WORDS_COPY if copy else ASK_WORDS)
+    return " ".join((head, why, tr(ASK_WORDS_COPY if copy else ASK_WORDS).format(tr(FILE_WORDS))))
 
 
 def offer_of(a, page=None):

@@ -2,7 +2,7 @@
 # organize_min_confidence - is offered for filing (Saxon - Crusader 1984 LP, 92.9 < 95).
 # Owner decision 2026-12-11 (superseding 0.8.84's "its tick is the ask"): a tick always means "apply
 # this row as shown" - such an album is ticked as any ready row and Apply tags it where it is; filing
-# it is File into Library / Move into the Library Layout Anyway, never its box.
+# it is File into Library (the row's menu, the Album menu, over its tags), never its box.
 import sys
 import unittest
 from pathlib import Path

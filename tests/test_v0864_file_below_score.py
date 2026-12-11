@@ -1,9 +1,9 @@
 """MOV-5 (docs/MATCHING_RULES.md): an identified album scoring below organize_min_confidence is
-tagged where it is (or not copied) unasked, as before; when you ask - the app's "Move into the
-Library Layout Anyway" / "Copy into the Library Anyway" on its row, the CLI's
+tagged where it is (or not copied) unasked, as before; when you ask - the app's "File into
+Library" on its row or in the Album menu, the CLI's
 --file-below-score - it is filed into the profile's layout, for the albums you asked for only.
 Every other rule that keeps an album in place still does; the watcher and unattended runs never
-ask. The app shows such an album's state ("not moved (score 91 < 95)") so the ask can be found.
+ask. The app shows such an album's state ("stays in place (score 91 < 95)") so the ask can be found.
 Synthetic files only."""
 import os as _os, tempfile as _tempfile  # noqa: E401
 _os.environ["XDG_CONFIG_HOME"] = _tempfile.mkdtemp(prefix="tm-config-")
@@ -345,11 +345,12 @@ class MOV5_App(Base):
         self.assertEqual(a["status"], "unchanged")                  # (would read "Up to date" alone)
         ov = self.show(plan)
         text = ov.model.data(ov.model.index(0, 4))
-        # (owner decision 2026-12-11: the words say it is tagged in place, and how to file it)
+        # (owner decision 2026-12-11: the words say it is tagged in place - nothing left to apply -
+        # and how to file it; one name for the command, HIG review)
         self.assertIn("tagged in place (score 91 < 95): File into Library moves it", text)
         act = self.win.commands["file_anyway"]
         self.assertTrue(act.isEnabled())
-        self.assertEqual(act.text().replace("&", ""), "Move into the Library Layout Anyway")
+        self.assertEqual(act.text().replace("&", ""), "File into Library")
         self.assertIs(PlanModel, type(ov.model))
 
     def test_MOV5_the_action_replans_the_row_and_the_move_applies(self):
@@ -434,7 +435,9 @@ class MOV5_App(Base):
     def test_MOV5_copy_profile_words_and_no_offer_above_the_floor(self):
         prof = self.profile(operation="copy", destination=str(self.dest))
         self.show(pl.build([self.proposal(conf=91)], prof, offer_file_anyway=True))
-        self.assertEqual(self.win.commands["file_anyway"].text().replace("&", ""), "Copy into the Library Anyway")
+        self.assertEqual(self.win.commands["file_anyway"].text().replace("&", ""), "File into Library")
+        self.assertIn("not copied (score 91 < 95): File into Library copies it",
+                      self.win.pages["Overview"].model.data(self.win.pages["Overview"].model.index(0, 4)))
         self.show(pl.build([self.proposal(conf=97)], self.profile(operation="move", destination=str(self.dest)), offer_file_anyway=True))
         self.assertFalse(self.win.commands["file_anyway"].isEnabled())
 

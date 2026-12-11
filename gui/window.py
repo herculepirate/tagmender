@@ -32,7 +32,7 @@ from .common import (APP, HERE, _gui_prefs, _set_gui_pref, music_paths, open_fol
 from .work import _alive
 from .widgets import Segmented, SourceList
 from .inspector import TABS, Inspector
-from .overview import Overview, file_anyway_words
+from .overview import Overview
 from .jobs import Jobs
 from .watched import Watched
 from .profiles import Profiles
@@ -751,7 +751,6 @@ class Main(QMainWindow):
         # MOV-5: kept in place for its score alone - you may ask for it to be filed
         fa = self.commands["file_anyway"]
         fa.setEnabled(kind == "overview" and idle and bool(ov is not None and ov.may_file_anyway(x)))
-        fa.setText(file_anyway_words(x if kind == "overview" else None))
         # MOV-6: an Unresolved album's closest release, shown to be filed; a release you chose, forgotten
         from .models import use_candidate_words
         uc = self.commands["use_candidate"]
@@ -953,7 +952,7 @@ class Main(QMainWindow):
         """Apply's tooltip: when it is off for the albums selected, why (MOV-6: up to date, or kept
         out of your library for want of evidence - and how to have them filed). Only rows with nothing
         to apply as shown: a ticked row with changes is applied (owner, 2026-12-11)."""
-        from .models import can_apply, offered
+        from .models import FILE_WORDS, can_apply, offered
         a = self.commands["apply"]
         if a.property("plain_tip") is None:
             a.setProperty("plain_tip", a.toolTip())
@@ -963,8 +962,10 @@ class Main(QMainWindow):
             kept = [x for x in chosen if offered(x) and not can_apply(x)]
             if kept:
                 copy = all((x.get("below_floor") or {}).get("op") == "copy" for x in kept)
-                tip = (tr("Nothing to apply: not copied into your library: use File into Library") if copy
-                       else tr("Nothing to apply: tagged in place, not moved into your library: use File into Library"))
+                tip = (tr("Nothing to apply: not copied into your library. To copy it, choose {0} on its row "
+                          "or above its tags.") if copy else
+                       tr("Nothing to apply: already tagged where it is. To move it into your library, choose {0} "
+                          "on its row or above its tags.")).format(tr(FILE_WORDS))
             elif chosen and all(x.get("status") in ("unchanged", "done") for x in chosen):
                 tip = tr("Nothing to apply: the selected albums are up to date")
         if a.toolTip() != tip:

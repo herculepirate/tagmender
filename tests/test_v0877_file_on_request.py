@@ -164,14 +164,15 @@ class MOV6_App(Dirs, t864.Base):
         box = ov.model.index(0, 1)
         self.assertFalse(ov.model.flags(box) & Qt.ItemIsUserCheckable)
         tip = ov.model.data(ov.model.index(0, 0), Qt.ToolTipRole)
-        self.assertIn("Tagged in place because no release is proven: it isn't on MusicBrainz or Discogs; "
-                      "not moved into your library. File into Library moves it", tip)
+        self.assertIn("Already tagged where it is; not moved into your library. No release of it is proven: "
+                      "it isn't on MusicBrainz or Discogs. File into Library moves it into your library.", tip)
         self.assertIn("tagged in place (no release proven): File into Library moves it",
                       ov.model.data(ov.model.index(0, 4)))
         # Apply is off, and says why; the bar over its tags says why and offers the move
         self.assertFalse(self.win.commands["apply"].isEnabled())
         self.assertEqual(self.win.commands["apply"].toolTip(),
-                         "Nothing to apply: tagged in place, not moved into your library: use File into Library")
+                         "Nothing to apply: already tagged where it is. To move it into your library, choose "
+                         "File into Library on its row or above its tags.")
         self.assertTrue(ov.panes.offer.isVisibleTo(ov.panes))
         self.assertIn("isn't on MusicBrainz or Discogs", ov.panes.offer_words.text())
         self.assertEqual(ov.panes.offer_btn.text(), "File into Library")
@@ -229,7 +230,7 @@ class MOV6_App(Dirs, t864.Base):
         ov = self.show(plan)
         box = ov.model.index(0, 1)
         self.assertFalse(ov.model.flags(box) & Qt.ItemIsUserCheckable)
-        self.assertIn("its score 91 is below the 95", ov.model.data(ov.model.index(0, 0), Qt.ToolTipRole))
+        self.assertIn("Its score 91 is below the 95", ov.model.data(ov.model.index(0, 0), Qt.ToolTipRole))
         self.assertEqual(ov.to_apply(), [])                            # (nothing to apply: untouched)
         t = ov.tree
         idx = t.index_of(t.node_of(ov.model.albums[0]), 0)
@@ -246,8 +247,13 @@ class MOV6_App(Dirs, t864.Base):
         self.assertEqual(ov.to_apply(), [ov.model.albums[0]])
         self.assertEqual(self.ops(ov.model.albums[0]), {"tag"})
         tip = ov.model.data(ov.model.index(0, 0), Qt.ToolTipRole)
-        self.assertIn("Tagged in place because its score 91 is below the 95", tip)
-        self.assertIn("File into Library moves it", tip)
+        # (HIG review: not applied yet - what Apply will do, never "tagged in place")
+        self.assertIn("Apply tags it where it is; it isn't moved into your library. Its score 91 is below the 95",
+                      tip)
+        self.assertIn("File into Library moves it into your library.", tip)
+        self.assertNotIn("tagged in place", tip.lower())
+        self.assertIn("stays in place (score 91 < 95): File into Library moves it",
+                      ov.model.data(ov.model.index(0, 4)))
 
     def test_MOV6_an_unresolved_row_with_changes_is_tickable_one_without_is_not(self):
         from PySide6.QtCore import Qt

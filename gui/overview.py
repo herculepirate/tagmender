@@ -447,14 +447,6 @@ def listen_for_back_off(fn):
     return stop if callable(stop) else (lambda: off(fn)) if callable(off) else (lambda: None)
 
 
-def file_anyway_words(a) -> str:
-    """The Album menu's MOV-5 command, worded as the album's operation: a copy profile's album is
-    copied into the library, a move profile's moved into its layout."""
-    if ((a or {}).get("below_floor") or {}).get("op") == "copy":
-        return tr("Cop&y into the Library Anyway")
-    return tr("Move into the Library La&yout Anyway")
-
-
 class Overview(QWidget):
     """The profile picker, search field, progress bar and Preview / Apply / Cancel live in the
     window's toolbar (the window makes them); the album actions (Change Release: a link, Search for
@@ -916,7 +908,6 @@ class Overview(QWidget):
             self._profile_pane = "folders"
             items = []
         else:
-            # (MOV-6: the Album menu's Move into the Library Layout Anyway is File into Library here, below)
             keys = ("@release", "use_suggested_pressing", "match_files", None, "file_info", "tags_from_filenames", None, "process_anyway",
                     "use_candidate", "exclude_again", None, "play_pause", None, "search_web", "open_folder",
                     "copy_path")
@@ -943,12 +934,9 @@ class Overview(QWidget):
                 pm.setEnabled(any(a.isEnabled() for a in pm.actions()))
                 self._profile_menu = pm
                 mine.append(pm.menuAction())
-            from .models import FILE_WORDS, offered
+            from .models import offered
             if any(offered(a) for a in chosen):         # (MOV-6, owner 2026-12-11: filing is its own command)
-                act = QAction(tr(FILE_WORDS), self)
-                act.setEnabled(any(self.may_file_anyway(a) for a in chosen))
-                act.triggered.connect(lambda _=False, c=chosen: self.file_anyway_for(c))
-                mine.append(act)
+                mine.append(self.file_action(chosen, folders))
             for text, slot, on in ((tr("Apply Selected Albums…") if n > 1 else tr("Apply This Album…"),
                                     lambda c=chosen: self.apply_selected(c),
                                     any(can_apply(a) for a in chosen) and self.may_apply_now()),
@@ -4378,16 +4366,34 @@ class Overview(QWidget):
         self.file_anyway = {f: n for f, n in self.file_anyway.items()
                             if n == self.above() or n in own}
 
+    def file_action(self, chosen, folders=False):
+        """The row's menu's File into Library: the Album menu's own command (one name, one status
+        tip: HIG review 2026-12-11), on for CHOSEN. Your files' menu holds albums of its own
+        selection, not the list's: there a twin of the command, with its words, files those."""
+        from PySide6.QtGui import QAction
+        shared = self.win.act("file_anyway") if hasattr(self.win, "act") else None
+        on = any(self.may_file_anyway(a) for a in chosen)
+        if shared is not None and not folders:
+            shared.setEnabled(on)                            # (the albums selected: the command's own)
+            return shared
+        act = QAction(shared.text() if shared is not None else tr("File into Li&brary"), self)
+        if shared is not None:
+            act.setStatusTip(shared.statusTip())
+            act.setToolTip(shared.toolTip())
+        act.setEnabled(on)
+        act.triggered.connect(lambda _=False, c=chosen: self.file_anyway_for(c))
+        return act
+
     def file_anyway_selected(self):
-        """Album > Move into the Library Layout Anyway: the selected albums kept in place for their
-        score alone are looked up again with the floor lifted for their folders only (the rest of
-        the list stays as it is). Nothing is written until Apply."""
+        """Album > File into Library: the selected albums kept in place for want of evidence (their
+        score, or no release proven) are looked up again to be filed, their own files only (the rest
+        of the list stays as it is). Nothing is written until Apply."""
         self.file_anyway_for(self.selected_albums())
 
     def file_anyway_for(self, albums):
         """MOV-5/MOV-6: ALBUMS (those of them offered) looked up again to be filed as you ask - File
-        into Library, Move into the Library Layout Anyway (never their box: owner, 2026-12-11). The
-        album filed comes back ticked: you asked for it."""
+        into Library (never their box: owner, 2026-12-11). The album filed comes back ticked: you
+        asked for it."""
         chosen = [a for a in albums if self.may_file_anyway(a)]
         if not chosen:
             return

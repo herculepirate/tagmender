@@ -4,9 +4,11 @@ ask to file it" in the app): a tick always means "apply this row as shown". The 
 album up again to be filed into the library, and Apply then said "Apply 1 Album" - the ticked
 Partial rows were not counted. Now an offered row with tags to write is ticked like any ready row,
 Apply counts it and tags it where it is (its plan as shown); filing it into the library is a
-separate, visible action - File into Library, on the row's menu and over its tags (the Inspector, the
-bar in Albums) - besides the Album menu's Move into the Library Layout Anyway. A row with nothing to
-apply as shown has no box. Synthetic files only; no look-up reaches a database."""
+separate, visible action - File into Library, one command under one name on the row's menu and the
+Album menu, and over its tags (the Inspector, the bar in Albums). A row with nothing to apply as shown
+has no box. Wording amended after the HIG review (2026-12-11): before Apply the words say what Apply
+will do ("stays in place", "Apply tags it where it is"), never "tagged in place"; the command's name
+is a placeholder in the translated sentences. Synthetic files only; no look-up reaches a database."""
 import os
 import sys
 import time
@@ -56,19 +58,41 @@ class MOV6TickModel(unittest.TestCase):
         from gui.overview import Overview
         self.assertTrue(Overview.highlight_applies(partial_row()))
 
-    def test_MOV6_tick_row_and_changes_words_say_tagged_in_place(self):
-        from gui.models import album_changes_text, not_filed_reason, offer_of
+    def test_MOV6_tick_row_and_changes_words_say_what_apply_will_do(self):
+        """HIG review (2026-12-11): a row not applied yet is not "tagged in place" - the words say
+        what Apply will do, and name the command that files it; the name is the one command's."""
+        from gui.models import FILE_WORDS, album_changes_text, not_filed_reason, offer_of
         a = partial_row()
         changes = album_changes_text(a)
-        self.assertIn("tagged in place (no release proven)", changes)
-        self.assertIn("File into Library moves it", changes)
+        self.assertIn("stays in place (no release proven): File into Library moves it", changes)
+        self.assertNotIn("tagged in place", changes)
         tip = not_filed_reason(a)
-        self.assertIn("Tagged in place because no release is proven", tip)
-        self.assertIn("File into Library moves it", tip)
+        self.assertEqual(tip, "Apply tags it where it is; it isn't moved into your library. No release of it is "
+                              "proven: it isn't on MusicBrainz or Discogs. File into Library moves it into your "
+                              "library.")
         self.assertNotIn("Tick", tip)
         self.assertEqual(offer_of(a)[1], "File into Library")
-        b = dict(partial_row(), below_floor={"reason": "partial", "op": "copy"})
-        self.assertIn("File into Library copies it", not_filed_reason(b))
+        # (not from the web: no dangling "is")
+        mb = dict(partial_row(), identification={"provider": "musicbrainz"})
+        self.assertIn("No single release of it is proven. File into Library", not_filed_reason(mb))
+        # (below the floor, before Apply)
+        sc = dict(partial_row(), below_floor={"confidence": 92, "floor": 95, "op": "move"})
+        self.assertIn("stays in place (score 92 < 95): File into Library moves it", album_changes_text(sc))
+        self.assertIn("Its score 92 is below the 95 this profile asks for to file an album.", not_filed_reason(sc))
+        # (nothing left to apply - tagged where it is before: "tagged in place" there only)
+        done = dict(partial_row(), status="unchanged", files=[dict(partial_row()["files"][0], changes={})])
+        self.assertIn("tagged in place (no release proven): File into Library moves it", album_changes_text(done))
+        self.assertTrue(not_filed_reason(done).startswith("Already tagged where it is; not moved into your library."))
+        # (a copy profile: skipped, nothing written)
+        b = dict(partial_row(), status="skipped", below_floor={"reason": "partial", "op": "copy"})
+        self.assertIn("not copied (no release proven): File into Library copies it", album_changes_text(b))
+        self.assertTrue(not_filed_reason(b).startswith("Nothing written: not copied into your library."))
+        self.assertIn("File into Library copies it into your library.", not_filed_reason(b))
+        # (the command's name reaches the sentences as a placeholder: translated once, as the button's)
+        from gui import models as gm
+        with mock.patch.object(gm, "tr", lambda s: "Ranger" if s == FILE_WORDS else s):
+            self.assertIn("Ranger moves it into your library.", gm.not_filed_reason(a))
+            self.assertIn(": Ranger moves it", gm.below_floor_text(a))
 
 
 @unittest.skipIf(QApplication is None, "PySide6 not installed")
@@ -120,9 +144,17 @@ class MOV6TickApp(t864.MOV5_App):
         with mock.patch.object(govw, "popup_menu") as pm:
             ov.context_menu(QPoint(1, 1))
         acts = [a for a in pm.call_args[0][3] if a is not None]
-        mine = [a for a in acts if a.text() == "File into Library"]
+        mine = [a for a in acts if a.text().replace("&", "") == "File into Library"]
         self.assertEqual(len(mine), 1, [a.text() for a in acts])
         self.assertTrue(mine[0].isEnabled())
+        # (HIG review: the Album menu's own command - one name, its status tip - not a twin of it)
+        self.assertIs(mine[0], self.win.act("file_anyway"))
+        self.assertIn("no release of it is proven", mine[0].statusTip())
+        # (Your files' menu holds its own selection: a twin with the command's words and status tip)
+        twin = ov.file_action([ov.model.albums[0]], folders=True)
+        self.assertIsNot(twin, mine[0])
+        self.assertEqual((twin.text(), twin.statusTip()), (mine[0].text(), mine[0].statusTip()))
+        self.assertTrue(twin.isEnabled())
         seen = []
 
         def fake_plan_each(e, path, keys, emit, **kw):
@@ -148,7 +180,8 @@ class MOV6TickApp(t864.MOV5_App):
         ov2 = self.show(pl.build([self.proposal(conf=99)], prof, offer_file_anyway=True))
         with mock.patch.object(govw, "popup_menu") as pm:
             ov2.context_menu(QPoint(1, 1))
-        self.assertNotIn("File into Library", [a.text() for a in pm.call_args[0][3] if a is not None])
+        self.assertNotIn("File into Library", [a.text().replace("&", "") for a in pm.call_args[0][3]
+                                               if a is not None])
 
     def test_MOV6_tick_up_to_date_offered_row_has_no_box(self):
         """Nothing to apply as shown (tagged in place before): no box; the Inspector offers File into
@@ -162,7 +195,8 @@ class MOV6TickApp(t864.MOV5_App):
         self.assertFalse(ov.model.flags(ov.model.index(0, 1)) & Qt.ItemIsUserCheckable)
         self.assertFalse(self.win.commands["apply"].isEnabled())
         tip = self.win.commands["apply"].toolTip()
-        self.assertEqual(tip, "Nothing to apply: tagged in place, not moved into your library: use File into Library")
+        self.assertEqual(tip, "Nothing to apply: already tagged where it is. To move it into your library, choose "
+                              "File into Library on its row or above its tags.")
         insp = self.win.inspector
         insp.show_album(ov.model.albums[0])
         self.assertEqual(insp.offer_btn.text(), "File into Library")

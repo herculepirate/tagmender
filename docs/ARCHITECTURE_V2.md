@@ -1214,6 +1214,20 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    below-floor albums: ... ticking it is the ask ...; an offered row Apply tags where it is stays
    ticked for that, the command files it" and 0.8.84's "below the floor, the tick is the ask, also
    when it has tags to write" (test_v0884_below_floor_tick).
+   Wording amended after the HIG review (2026-12-11): one action, one name - the Album menu's
+   command is now "File into Library" too (`file_anyway`, its status tip covering a score below the
+   floor and no release proven), and the row's menu shows that same command (Your files' menu a twin
+   with its words and status tip, for its own selection). Before Apply the words no longer say
+   "tagged in place": the Changes column reads "stays in place (no release proven): File into Library
+   moves it" ("tagged in place (...)" only once nothing is left to apply), and the status tooltip
+   "Apply tags it where it is; it isn't moved into your library. No release of it is proven: it isn't
+   on MusicBrainz or Discogs. File into Library moves it into your library." (whole sentences; the
+   command's name a `{0}` placeholder from `tr(FILE_WORDS)`; the dangling "no single release of it
+   is" now "No single release of it is proven."). A greyed Apply says "Nothing to apply: already
+   tagged where it is. To move it into your library, choose File into Library on its row or above its
+   tags." (copy profile: "Nothing to apply: not copied into your library. To copy it, choose File into
+   Library on its row or above its tags."). Still open: `TIER_TIPS["partial"]` ("the release is
+   known, but which pressing is not proven") reads differently from "no release proven".
 55. **A rip log of a CD ripped with its gaps left out fits its files (TOC-6) (mine, 2026-12-11, open to
    the owner):** the root cause of the Great Sessions disc IDs going unused. Each disc folder's EAC log
    (in "misc/", read: `match_albums.rip_logs` walks sub-folders) says "Gap handling : Left out": EAC

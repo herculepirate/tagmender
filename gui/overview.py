@@ -2836,7 +2836,7 @@ class Overview(QWidget):
             if not had:
                 continue
             ks = {self.album_key(x) for x in had}
-            fs = {fe.get("src") for x in had for fe in x.get("files") or ()} - {None}
+            fs = {f for x in had for f in self.row_srcs(x)}
             for a in found:
                 if self.album_key(a) in ks or not fs.isdisjoint(self.srcs_of([a])):
                     a[flag] = True
@@ -2859,21 +2859,31 @@ class Overview(QWidget):
         out.discard(None)
         return out
 
+    @staticmethod
+    def row_srcs(a) -> list:
+        """The music files row A stands for: those it plans, or - a row listed, not looked up yet
+        (it plans none) - those it was listed with."""
+        files = [fe.get("src") for fe in a.get("files") or ()]
+        if not files:
+            files = list(a.get("album_files") or ())
+        return [f for f in files if f]
+
     def rows_held_by(self, found) -> list:
         """SET-0 / DSC-11 (decision 52): the rows, not applied, every file of which one of the albums
         FOUND accounts for (srcs_of: planned, or skipped by its plan) - a row of a set looked up before
         from its own folder, now joined into an album of the set found under another key. Its row is
         that album's now: kept, Apply would hold one file in two albums. Each row by itself: another
         row of its key is not one of them, nor a row sharing only some of its files (Apply refuses
-        two albums holding one file: files_twice)."""
+        two albums holding one file: files_twice). LKP-2: a row listed, not looked up yet, by the
+        files it was listed with - a box's album folders' rows go the moment the box's album is
+        found, never left Waiting… for a look-up of their own."""
         srcs = self.srcs_of(found)
         if not srcs:
             return []
         out = []
         for a in self.model.albums:
-            files = a.get("files") or ()
-            if files and a.get("status") != "done" and files[0].get("src") in srcs and \
-                    all(fe.get("src") in srcs for fe in files):
+            files = self.row_srcs(a)
+            if files and a.get("status") != "done" and files[0] in srcs and all(f in srcs for f in files):
                 out.append(a)
         return out
 

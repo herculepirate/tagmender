@@ -11015,7 +11015,9 @@ class Engine:
         lookup_workers > 1: several albums at once (_plan_each_at_once), the same results.
         feed: a LookupFeed holding KEYS (LKP-1): the albums that join it while this runs are
         looked up too, as if given after KEYS (their i: their place in feed.keys), each as soon
-        as a worker is free - so lookup_workers work from the start, even for one album."""
+        as a worker is free - so lookup_workers work from the start, even for one album.
+        LKP-2: an album a look-up of another reached (a set's albums are looked up with their
+        siblings) is not looked up again: it is given that look-up's answer for it."""
         given = feed is not None
         feed = feed if given else LookupFeed(keys)
         try:
@@ -11042,6 +11044,7 @@ class Engine:
                                    seed_claims=feed.seed(getattr(self, "seed_claims", None)),
                           offer_file_anyway=getattr(self, "offer_file_anyway", False))
         done, kept = [], {}                              # (key, its proposals); rows kept as listed
+        covered = {}                                     # (LKP-2: key -> the plan of the album that reached it)
         # (proposals: a changed album never takes another row's - this look-up's or, from the
         # app, any row of its list: listed_keys)
         self._listed_keys = set(keys) | set(getattr(self, "listed_keys", None) or ())
@@ -11052,6 +11055,10 @@ class Engine:
                     break
                 i, k = got
                 try:
+                    if k in covered:                     # (LKP-2: looked up already, with its set)
+                        done.append((k, []))
+                        emit(k, covered.pop(k))
+                        continue
                     self._listed_keys.add(k)             # (LKP-1: one that joined)
                     try:
                         with ex.meta_memo(meta, False) if meta is not None else contextlib.nullcontext():
@@ -11070,6 +11077,8 @@ class Engine:
                     with_keys(out["albums"], props)
                     _keep_row(self, k, props, out, kept)
                     out["provider_notes"] = notes()
+                    for r in set(getattr(self, "reached", ())) - {k} - set(covered):
+                        covered[r] = _covered_plan(out, r)     # (taken before the caller has OUT)
                     emit(k, out)
                 finally:
                     feed.done()
@@ -11117,6 +11126,8 @@ class Engine:
         failed = threading.Event()
         kept = {}                                        # (rows kept as listed: _keep_row)
         shared = SharedSets()                            # (LKP-1: each set of sibling albums once)
+        # (LKP-2: key -> the plan of the album that reached it; and the keys a worker has taken)
+        covered, covered_lock, taken_keys = {}, threading.Lock(), set()
 
         def planner(e):
             return planmod.Planner(e.profile, e.job, extra_roots=[root], edits=getattr(e, "edits", None),
@@ -11129,6 +11140,12 @@ class Engine:
 
         def one(e, i, k) -> bool:
             """Album K (i) looked up by worker engine E; False: cancelled before it."""
+            with covered_lock:
+                taken_keys.add(k)
+                mine = covered.pop(k, None)
+            if mine is not None:                         # (LKP-2: looked up already, with its set)
+                results.put(("done", i, k, [], mine))
+                return True
             e._listed_keys.add(k)                        # (LKP-1: one that joined)
             try:
                 with ex.meta_memo(meta, False) if meta is not None else contextlib.nullcontext():
@@ -11146,6 +11163,9 @@ class Engine:
             with_keys(out["albums"], props)
             _keep_row(e, k, props, out, kept)
             out["provider_notes"] = notes(e)
+            with covered_lock:
+                for r in set(e.reached) - {k} - set(covered) - taken_keys:
+                    covered[r] = _covered_plan(out, r)   # (taken before the coordinator has OUT)
             results.put(("done", i, k, props, out))
             return True
 
@@ -11496,6 +11516,15 @@ def _short(exc, most=120) -> str:
     """An error in a few words for a row's reason (the log has it whole)."""
     words = (str(exc).strip().splitlines() or [""])[0].strip() or type(exc).__name__
     return words if len(words) <= most else words[:most - 1].rstrip() + "…"
+
+
+def _covered_plan(out, key) -> dict:
+    """LKP-2: the plan plan_each gives album KEY when a look-up of another album of it reached it
+    (OUT: that look-up's plan) - a set's album is looked up with its sibling albums
+    (Engine.proposals), so each of them was looked up then: its own entries of OUT (none, when it
+    is in the joined album), never the set worked out again for each of its albums (52 album
+    folders of one box: the box's 418 files planned 52 times, half an hour)."""
+    return dict(out, albums=[copy.deepcopy(a) for a in out.get("albums") or () if a.get("key") == key])
 
 
 def _keep_row(e, key, props, out, kept):

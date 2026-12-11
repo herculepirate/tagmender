@@ -1,8 +1,10 @@
 """MOV-6 (docs/MATCHING_RULES.md, amending MOV-5): what you ask for is done. A Partial album (no
 release proven) is tagged where it is unasked, as before, but offered for filing; asked, it is
-moved or copied into the layout from the tags it has, its mark kept Partial. In the app an
-offered row with nothing to apply where it is can be ticked - the tick is the ask; its status
-tooltip, the bar over its tags and Apply's tooltip say why it is not filed. Synthetic files only."""
+moved or copied into the layout from the tags it has, its mark kept Partial. In the app (owner
+decision 2026-12-11, superseding "the tick is the ask") a tick applies the row as shown - an offered
+row with nothing to apply where it is has no box - and File into Library (the row's menu, the bar over
+its tags, the Inspector) asks for it to be filed; its status tooltip, the bar over its tags and
+Apply's tooltip say why it is not filed. Synthetic files only."""
 import os
 import sys
 import time
@@ -147,7 +149,9 @@ class MOV6_App(Dirs, t864.Base):
         self.assertIn("below_floor", plan["albums"][0])
         return plan
 
-    def test_MOV6_an_up_to_date_partial_row_can_be_ticked_and_ticking_files_it(self):
+    def test_MOV6_an_up_to_date_partial_row_has_no_box_and_file_into_library_files_it(self):
+        """Owner decision 2026-12-11 (superseding "ticking it is the ask"): nothing to apply as shown -
+        no box; File into Library over its tags asks, and the row comes back filed, ticked."""
         import engine
         from PySide6.QtCore import Qt
         from gui import overview as govw
@@ -158,24 +162,25 @@ class MOV6_App(Dirs, t864.Base):
         ov = self.show(plan)
         a = ov.model.albums[0]
         box = ov.model.index(0, 1)
-        self.assertTrue(ov.model.flags(box) & Qt.ItemIsUserCheckable)
-        self.assertEqual(ov.model.data(box, Qt.CheckStateRole), Qt.Unchecked)
+        self.assertFalse(ov.model.flags(box) & Qt.ItemIsUserCheckable)
         tip = ov.model.data(ov.model.index(0, 0), Qt.ToolTipRole)
-        self.assertIn("not moved into your library because it isn't on MusicBrainz or Discogs", tip)
-        self.assertIn("not moved (no release proven)", ov.model.data(ov.model.index(0, 4)))
+        self.assertIn("Tagged in place because no release is proven: it isn't on MusicBrainz or Discogs; "
+                      "not moved into your library. File into Library moves it", tip)
+        self.assertIn("tagged in place (no release proven): File into Library moves it",
+                      ov.model.data(ov.model.index(0, 4)))
         # Apply is off, and says why; the bar over its tags says why and offers the move
         self.assertFalse(self.win.commands["apply"].isEnabled())
         self.assertEqual(self.win.commands["apply"].toolTip(),
-                         "Nothing to apply: not moved into your library: use Move into Library Anyway")
+                         "Nothing to apply: tagged in place, not moved into your library: use File into Library")
         self.assertTrue(ov.panes.offer.isVisibleTo(ov.panes))
         self.assertIn("isn't on MusicBrainz or Discogs", ov.panes.offer_words.text())
-        self.assertEqual(ov.panes.offer_btn.text(), "Move into Library Anyway")
+        self.assertEqual(ov.panes.offer_btn.text(), "File into Library")
         self.assertTrue(ov.panes.offer_btn.isEnabled())
         self.assertTrue(self.win.commands["file_anyway"].isEnabled())
         insp = self.win.inspector                       # (the Inspector says it too, and offers it)
         insp.show_album(a)
         self.assertIn("isn't on MusicBrainz or Discogs", insp.offer_words.text())
-        self.assertEqual(insp.offer_btn.text(), "Move into Library Anyway")
+        self.assertEqual(insp.offer_btn.text(), "File into Library")
         self.assertTrue(insp.offer_btn.isEnabled())
         shots = os.environ.get("TAGMENDER_SHOTS877")
         if shots:                                       # (the bar over its tags, light and dark)
@@ -186,7 +191,7 @@ class MOV6_App(Dirs, t864.Base):
                 self.app.processEvents()
                 self.win.grab().save(str(Path(shots) / f"file_anyway_offer_{scheme}.png"))
             self.gui.style.apply(self.app, "light")
-        # ticked: the ask - looked up again with it, the row then moves
+        # File into Library: the ask - looked up again with it, the row then moves
         seen = []
 
         def fake_plan_each(e, path, keys, emit, **kw):
@@ -199,9 +204,8 @@ class MOV6_App(Dirs, t864.Base):
         with mock.patch.object(engine, "engine_for_thread", lambda *a, **k: type("E", (), {})()), \
                 mock.patch.object(govw, "plan_each", fake_plan_each), \
                 mock.patch.object(ov, "planning_profile", lambda *a, **k: prof):
-            ov.model.setData(box, Qt.Checked, Qt.CheckStateRole)
+            ov.panes.offer_btn.click()
             self.assertIn("Looking up 1 album again", self.win.statusBar().currentMessage())
-            self.assertEqual(ov.model.data(box, Qt.CheckStateRole), Qt.Checked)   # (shown ticked meanwhile)
             end = time.time() + 30
             while time.time() < end and (ov.running or not seen):
                 self.app.processEvents()
@@ -216,30 +220,34 @@ class MOV6_App(Dirs, t864.Base):
         self.assertEqual(len(list(self.dest.rglob("*.flac"))), 2)
         self.assertEqual(tagio.read(sorted(self.dest.rglob("*.flac"))[0])["tagmender"], ["Partial"])
 
-    def test_MOV6_a_row_below_the_floor_is_tickable_and_unticked_stays(self):
+    def test_MOV6_an_up_to_date_row_below_the_floor_has_no_box(self):
+        """Owner decision 2026-12-11 (a tick applies the row as shown): nothing to apply - no box,
+        here nor in the albums pane; Apply leaves it untouched."""
         from PySide6.QtCore import Qt
         prof = self.profile(operation="move", destination=str(self.dest))
         plan = self.up_to_date(prof, lambda: self.proposal(conf=91))
         ov = self.show(plan)
         box = ov.model.index(0, 1)
-        self.assertTrue(ov.model.flags(box) & Qt.ItemIsUserCheckable)
-        self.assertEqual(ov.model.data(box, Qt.CheckStateRole), Qt.Unchecked)
+        self.assertFalse(ov.model.flags(box) & Qt.ItemIsUserCheckable)
         self.assertIn("its score 91 is below the 95", ov.model.data(ov.model.index(0, 0), Qt.ToolTipRole))
-        self.assertEqual(ov.to_apply(), [])                            # (unticked: untouched)
-        # the albums pane's row has the box too
+        self.assertEqual(ov.to_apply(), [])                            # (nothing to apply: untouched)
         t = ov.tree
         idx = t.index_of(t.node_of(ov.model.albums[0]), 0)
-        self.assertTrue(t.flags(idx) & Qt.ItemIsUserCheckable)
+        self.assertFalse(t.flags(idx) & Qt.ItemIsUserCheckable)
 
-    def test_MOV6_a_ready_row_below_the_floor_starts_unticked_its_tick_files_it(self):
-        # (0.8.84: the tick is the ask to file it, also when it has tags to write - before, it
-        # started ticked and Apply only tagged it where it was)
+    def test_MOV6_a_ready_row_below_the_floor_is_ticked_and_applied_in_place(self):
+        # (owner decision 2026-12-11, superseding 0.8.84's "the tick is the ask to file it": a tick
+        # applies the row as shown - ticked as any ready row, Apply tags it where it is)
         from PySide6.QtCore import Qt
         prof = self.profile(operation="move", destination=str(self.dest))
         plan = pl.build([self.proposal(conf=91)], prof, offer_file_anyway=True)
         ov = self.show(plan)
-        self.assertEqual(ov.model.data(ov.model.index(0, 1), Qt.CheckStateRole), Qt.Unchecked)
-        self.assertIn("Tick it, or choose Move into Library Anyway", ov.model.data(ov.model.index(0, 0), Qt.ToolTipRole))
+        self.assertEqual(ov.model.data(ov.model.index(0, 1), Qt.CheckStateRole), Qt.Checked)
+        self.assertEqual(ov.to_apply(), [ov.model.albums[0]])
+        self.assertEqual(self.ops(ov.model.albums[0]), {"tag"})
+        tip = ov.model.data(ov.model.index(0, 0), Qt.ToolTipRole)
+        self.assertIn("Tagged in place because its score 91 is below the 95", tip)
+        self.assertIn("File into Library moves it", tip)
 
     def test_MOV6_an_unresolved_row_with_changes_is_tickable_one_without_is_not(self):
         from PySide6.QtCore import Qt

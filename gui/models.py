@@ -161,22 +161,25 @@ def applied_tip(a) -> str:
 
 
 def below_floor_text(a) -> str:
-    """MOV-5: an album tagged where it is (or not copied) only because its score is below the
-    profile's floor for filing: "not moved (score 92 < 95)". "" for any other album."""
+    """MOV-5/MOV-6: an album tagged where it is (or not copied) only for want of evidence - its score
+    below the profile's floor for filing, or no release proven -, and how to have it filed: "tagged
+    in place (score 92 < 95): File into Library moves it". "" for any other album."""
     bf = (a or {}).get("below_floor") or {}
     if not bf or (a or {}).get("status") == "done":
         return ""
-    if bf.get("reason") == "partial":                 # (MOV-6: no release proven)
-        return tr("not copied (no release proven)") if bf.get("op") == "copy" else tr("not moved (no release proven)")
-    words = tr("not copied (score {0:.0f} < {1:g})") if bf.get("op") == "copy" else \
-        tr("not moved (score {0:.0f} < {1:g})")
-    return words.format(float(bf.get("confidence") or 0), float(bf.get("floor") or 0))
+    copy = bf.get("op") == "copy"
+    why = tr("no release proven") if bf.get("reason") == "partial" else \
+        tr("score {0:.0f} < {1:g}").format(float(bf.get("confidence") or 0), float(bf.get("floor") or 0))
+    return (tr("not copied ({0}): File into Library copies it") if copy else
+            tr("tagged in place ({0}): File into Library moves it")).format(why)
 
 
 def offered(a) -> bool:
     """MOV-5/MOV-6: the album was kept where it is (or not copied) only for want of evidence - its
-    score below the floor, or no release proven - and filing it is yours to ask: its row's box
-    (ticking it is the ask), Move into the Library Layout Anyway."""
+    score below the floor, or no release proven - and filing it is yours to ask: File into Library
+    (the row's menu, the bar over its tags, the Inspector), Move into the Library Layout Anyway (the
+    Album menu). Its box is Apply's as any row's: ticked, its plan is applied as shown (owner,
+    2026-12-11)."""
     return bool((a or {}).get("below_floor")) and (a or {}).get("status") != "done"
 
 
@@ -257,9 +260,10 @@ def unresolved_reason(a, action="") -> str:
         tr("To file it with that release's tags, choose “Use … and File It…”: its tags are shown first.")
 
 
-ASK_WORDS = N_("Tick it, or choose Move into Library Anyway, to have it filed.")
-ASK_WORDS_COPY = N_("Tick it, or choose Copy into Library Anyway, to have it copied.")
-# (an album Apply tags where it is: its box says that already, the command files it)
+# (MOV-6, owner 2026-12-11: its tick applies it as shown - tagged where it is; filing it is a command)
+FILE_WORDS = N_("File into Library")
+ASK_WORDS = N_("File into Library moves it into your library.")
+ASK_WORDS_COPY = N_("File into Library copies it into your library.")
 
 
 def not_filed_reason(a) -> str:
@@ -268,32 +272,31 @@ def not_filed_reason(a) -> str:
         return ""
     bf = a["below_floor"]
     copy = bf.get("op") == "copy"
-    where = tr("not copied into your library") if copy else tr("not moved into your library")
-    tagged = tr("Tagged as far as the sources allow") if a.get("status") != "skipped" else tr("Nothing written")
     if bf.get("reason") == "partial":
         prov = str((a.get("identification") or {}).get("provider") or "")
-        why = tr("it isn't on MusicBrainz or Discogs") if ("web" in prov or not prov) else \
-            tr("no single release of it is proven")
+        why = tr("no release is proven: it isn't on MusicBrainz or Discogs") if ("web" in prov or not prov) else \
+            tr("no release is proven: no single release of it is")
     else:
         why = tr("its score {0:.0f} is below the {1:g} this profile asks for to file an album").format(
             float(bf.get("confidence") or 0), float(bf.get("floor") or 0))
-    ask = ASK_WORDS_COPY if copy else ASK_WORDS             # (MOV-6: its tick is the ask, tags to write or not)
-    if can_apply(a):                                   # (its tags not written yet: unticked, nothing is written)
-        tagged = tr("Not ticked: nothing written yet")
-    return tr("{0}; {1} because {2}.").format(tagged, where, why) + " " + tr(ask)
+    head = tr("Not copied into your library because {0}.") if copy else \
+        tr("Tagged in place because {0}; not moved into your library.")
+    if a.get("status") == "skipped":
+        head = tr("Nothing written: not copied into your library because {0}.") if copy else \
+            tr("Nothing written: not moved into your library because {0}.")
+    # (MOV-6, owner 2026-12-11: ticked, Apply applies it as shown; filing it is File into Library)
+    return head.format(why) + " " + tr(ASK_WORDS_COPY if copy else ASK_WORDS)
 
 
 def offer_of(a, page=None):
     """What the bar over an album's tags (and the Inspector) offers: (words, button, enabled,
-    kind) - kind "file" (MOV-5/MOV-6: Move/Copy into Library Anyway) or "use" (an Unresolved
+    kind) - kind "file" (MOV-5/MOV-6: File into Library) or "use" (an Unresolved
     album's closest release, shown to be filed); ("", "", False, "") for none. PAGE: the Overview."""
     if a is None:
         return "", "", False, ""
     words = not_filed_reason(a)
     if words:
-        copy = (a.get("below_floor") or {}).get("op") == "copy"
-        return (words, tr("Copy into Library Anyway") if copy else tr("Move into Library Anyway"),
-                bool(page is not None and page.may_file_anyway(a)), "file")
+        return words, tr(FILE_WORDS), bool(page is not None and page.may_file_anyway(a)), "file"
     if busy_held(a):                                  # (OUT-3: asked again, not filed by hand)
         return (busy_reason(a), tr("Look Up Again"),
                 bool(page is not None and hasattr(page, "may_look_up_busy") and page.may_look_up_busy(a)), "again")
@@ -305,10 +308,11 @@ def offer_of(a, page=None):
 
 
 def tickable(a) -> bool:
-    """MOV-6: the row's box can be ticked: it has changes Apply would make (can_apply), or its
-    filing is offered (ticking it asks for it). An Unresolved album's box keeps its meaning
-    (ticked: its unresolved action; unticked: nothing done)."""
-    return can_apply(a) or offered(a)
+    """The row's box can be ticked: it has changes Apply would make (can_apply) - a tick applies the
+    row as shown (MOV-6, owner 2026-12-11: an album whose filing is offered too; filing it is File
+    into Library). An Unresolved album's box keeps its meaning (ticked: its unresolved action;
+    unticked: nothing done)."""
+    return can_apply(a)
 
 
 def album_changes_text(a) -> str:
@@ -373,9 +377,7 @@ class PlanModel(QAbstractTableModel):
     LEAVE_OUT = "_leave_out"           # (an album's own mark: unticked, so Apply leaves it as it is)
     AWAIT = "_await_tick"              # (unticked by TagMender until you tick it: no highlight applies it, APL-2)
     ticked = Signal()
-    file_asked = Signal(list)          # (MOV-6: offered albums you ticked - to be filed as you ask)
     box_set = Signal(list)             # (albums whose box you clicked: APL-2, the tick is then yours)
-    ASKED = "_asked_file"              # (ticked, its filing asked for: shown ticked while planned again)
     BUSY_OK = "_busy_ticked"           # (OUT-3: an album held while a database was busy, ticked by you)
 
     def __init__(self):
@@ -429,10 +431,8 @@ class PlanModel(QAbstractTableModel):
 
     @classmethod
     def left_out(cls, a) -> bool:
-        """Unticked: left out by you, or held (WEB-1: planned, unticked until you tick it); an
-        album with nothing to apply where it is but its filing offered: until you tick it (MOV-6)."""
-        if offered(a):                     # (MOV-6: its tick is the ask to file it, changes or not)
-            return not a.get(cls.ASKED)
+        """Unticked: left out by you, or held (WEB-1: planned, unticked until you tick it). An album
+        whose filing is offered is ticked as any (MOV-6, owner 2026-12-11: applied as shown)."""
         # (OUT-3 / ARCHITECTURE_V2 1b: an album a busy database left Unresolved is ticked like any
         # other - its plan keeps an earlier mark and never moves it - and looked up again by itself)
         return bool(a.get(cls.LEAVE_OUT)) or planmod.held(a)
@@ -443,17 +443,7 @@ class PlanModel(QAbstractTableModel):
         return not cls.left_out(a)
 
     def set_left_out(self, albums, out):
-        asked = []
         for a in albums:
-            if offered(a):                          # (MOV-6: ticked, it is the ask to file it)
-                if out:
-                    a.pop(self.ASKED, None)
-                    a[self.LEAVE_OUT] = True
-                elif not a.get(self.ASKED):
-                    a[self.ASKED] = True
-                    a.pop(self.LEAVE_OUT, None)
-                    asked.append(a)
-                continue
             if can_apply(a):
                 if out:
                     a[self.LEAVE_OUT] = True
@@ -471,8 +461,6 @@ class PlanModel(QAbstractTableModel):
         if rows:
             self.dataChanged.emit(self.index(min(rows), 0), self.index(max(rows), len(self.COLS) - 1))
         self.ticked.emit()
-        if asked:
-            self.file_asked.emit(asked)
 
     def set_plan(self, plan):
         self.beginResetModel()

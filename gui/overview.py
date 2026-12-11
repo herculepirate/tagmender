@@ -620,7 +620,6 @@ class Overview(QWidget):
         self.model.profile_of = lambda a: (self.profile_of(a), bool(self.own_profile(a)))
         self.model.choose_profile = self.set_album_profile
         self.model.state_of = self.state_of
-        self.model.file_asked.connect(self.file_anyway_for)  # (MOV-6: an offered row ticked)
         self.model.unresolved_action = self.unresolved_action
         self.shown_kind = "all"                              # the toolbar's All / Ready / Needs Attention
         # 0.8.71: the list is the albums pane itself (Albums as they will be: an album a row, its
@@ -917,8 +916,9 @@ class Overview(QWidget):
             self._profile_pane = "folders"
             items = []
         else:
+            # (MOV-6: the Album menu's Move into the Library Layout Anyway is File into Library here, below)
             keys = ("@release", "use_suggested_pressing", "match_files", None, "file_info", "tags_from_filenames", None, "process_anyway",
-                    "file_anyway", "use_candidate", "exclude_again", None, "play_pause", None, "search_web", "open_folder",
+                    "use_candidate", "exclude_again", None, "play_pause", None, "search_web", "open_folder",
                     "copy_path")
             # (the four ways to choose the release: the Album menu's Change Release submenu, as there)
             release = self.win.menus["Change Release"].menuAction() if "Change Release" in getattr(
@@ -943,6 +943,12 @@ class Overview(QWidget):
                 pm.setEnabled(any(a.isEnabled() for a in pm.actions()))
                 self._profile_menu = pm
                 mine.append(pm.menuAction())
+            from .models import FILE_WORDS, offered
+            if any(offered(a) for a in chosen):         # (MOV-6, owner 2026-12-11: filing is its own command)
+                act = QAction(tr(FILE_WORDS), self)
+                act.setEnabled(any(self.may_file_anyway(a) for a in chosen))
+                act.triggered.connect(lambda _=False, c=chosen: self.file_anyway_for(c))
+                mine.append(act)
             for text, slot, on in ((tr("Apply Selected Albums…") if n > 1 else tr("Apply This Album…"),
                                     lambda c=chosen: self.apply_selected(c),
                                     any(can_apply(a) for a in chosen) and self.may_apply_now()),
@@ -3410,19 +3416,17 @@ class Overview(QWidget):
 
     def to_apply(self):
         """The albums Apply carries out: the ticked ones with changes (APL-2: a highlighted album is
-        ticked, sync_ticks). An album whose filing you asked for by its tick (MOV-6, offered) waits
-        for the plan that files it: never applied from the plan that only tags it where it is."""
-        from .models import offered
-        return [a for a in self.applicable() if not offered(a)]
+        ticked, sync_ticks) - each as shown: an album whose filing is offered (MOV-6) tagged where it
+        is (owner, 2026-12-11: a tick is never the ask to file it; File into Library is)."""
+        return self.applicable()
 
     @staticmethod
     def highlight_applies(a) -> bool:
         """APL-2: a highlight adds album A to Apply - unless TagMender waits for your tick on it: an
-        Unresolved album (MOV-6), one held (WEB-1), one whose filing is offered (MOV-6: the tick is
-        the ask, a highlight would only tag it where it is), or a release you chose shown to be
-        checked first (Use … and File It…)."""
-        from .models import offered
-        return can_apply(a) and a.get("status") != "unresolved" and not planmod.held(a) and not offered(a) \
+        Unresolved album (MOV-6), one held (WEB-1), or a release you chose shown to be checked first
+        (Use … and File It…). An album whose filing is offered is applied as shown, as any (MOV-6,
+        owner 2026-12-11)."""
+        return can_apply(a) and a.get("status") != "unresolved" and not planmod.held(a) \
             and not a.get(PlanModel.AWAIT)
 
     def boxes_yours(self, albums):
@@ -4381,18 +4385,18 @@ class Overview(QWidget):
         self.file_anyway_for(self.selected_albums())
 
     def file_anyway_for(self, albums):
-        """MOV-5/MOV-6: ALBUMS (those of them offered) looked up again to be filed as you ask - by
-        the command, or by ticking an offered row's box."""
+        """MOV-5/MOV-6: ALBUMS (those of them offered) looked up again to be filed as you ask - File
+        into Library, Move into the Library Layout Anyway (never their box: owner, 2026-12-11). The
+        album filed comes back ticked: you asked for it."""
         chosen = [a for a in albums if self.may_file_anyway(a)]
-        for a in albums:                                     # (not now: its tick taken back)
-            if all(a is not c for c in chosen) and a.pop(PlanModel.ASKED, None):
-                self.edited(a)
         if not chosen:
             return
         import engine
         for a in chosen:                                     # (the album's own files: not its folder's others)
+            a.pop(PlanModel.LEAVE_OUT, None)
             for f in engine.plan_entry_files(a):
                 self.file_anyway[os.path.realpath(f)] = self.profile_of(a)
+        self.boxes_yours(chosen)
         self.look_up(self.sources.currentData() or "profile", self.with_versions(chosen), again=True)
         self.win.statusBar().showMessage(
             tr("Looking up {0} again, to be filed into the library as you asked; nothing is written until you "

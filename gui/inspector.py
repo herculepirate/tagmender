@@ -1162,7 +1162,8 @@ class Inspector(QDockWidget):
         self.offer_words = _label("", "caption", wrap=True)
         self.offer_btn = QToolButton()
         self.offer_btn.setObjectName("offerButton")
-        self.offer_btn.setText(tr("Move into Library Anyway"))
+        from .models import FILE_WORDS
+        self.offer_btn.setText(tr(FILE_WORDS))
         self.offer_btn.setFocusPolicy(Qt.StrongFocus)
         self.offer_btn.clicked.connect(self.file_anyway)
         hl.addWidget(self.offer_words)

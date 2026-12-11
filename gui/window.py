@@ -951,7 +951,8 @@ class Main(QMainWindow):
 
     def apply_tip(self, ov, on_ov):
         """Apply's tooltip: when it is off for the albums selected, why (MOV-6: up to date, or kept
-        out of your library for want of evidence - and how to have them filed)."""
+        out of your library for want of evidence - and how to have them filed). Only rows with nothing
+        to apply as shown: a ticked row with changes is applied (owner, 2026-12-11)."""
         from .models import can_apply, offered
         a = self.commands["apply"]
         if a.property("plain_tip") is None:
@@ -962,8 +963,8 @@ class Main(QMainWindow):
             kept = [x for x in chosen if offered(x) and not can_apply(x)]
             if kept:
                 copy = all((x.get("below_floor") or {}).get("op") == "copy" for x in kept)
-                tip = (tr("Nothing to apply: not copied into your library: use Copy into Library Anyway") if copy
-                       else tr("Nothing to apply: not moved into your library: use Move into Library Anyway"))
+                tip = (tr("Nothing to apply: not copied into your library: use File into Library") if copy
+                       else tr("Nothing to apply: tagged in place, not moved into your library: use File into Library"))
             elif chosen and all(x.get("status") in ("unchanged", "done") for x in chosen):
                 tip = tr("Nothing to apply: the selected albums are up to date")
         if a.toolTip() != tip:

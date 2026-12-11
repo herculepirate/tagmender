@@ -123,7 +123,7 @@ be**, fills in as each album is found. The progress beside the toolbar counts al
 | **Ready** | The release is identified. The inspector below shows every tag change on **Tags**, and the evidence on **Why This Release**. |
 | **Ready · Pressing guessed** | The album is certain, but several pressings fit equally well. TagMender picks one by your country order, then the original release, then the oldest database entry. It writes that pressing in full, marked *Partial* with the reason "pressing guessed", so a later look-up that finds proof can replace it. |
 | **Ready · Album only** | The album is certain, but its pressing couldn't be picked. Only what every pressing shares is written. |
-| **Ready · Partial** | The album is known, but no release could be proven. Only what is certain is written. |
+| **Ready · Partial** | The album is known, but no release could be proven. Only what is certain is written, and the album is tagged where it is: ticked, Apply writes it there. To move it into your library anyway, choose **File into Library** on its row or above its tags. |
 | **Unresolved** | Not certain enough. *Why This Release* says what's missing. |
 | **Up to date** | Nothing would change. |
 

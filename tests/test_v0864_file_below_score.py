@@ -345,7 +345,8 @@ class MOV5_App(Base):
         self.assertEqual(a["status"], "unchanged")                  # (would read "Up to date" alone)
         ov = self.show(plan)
         text = ov.model.data(ov.model.index(0, 4))
-        self.assertIn("not moved (score 91 < 95)", text)
+        # (owner decision 2026-12-11: the words say it is tagged in place, and how to file it)
+        self.assertIn("tagged in place (score 91 < 95): File into Library moves it", text)
         act = self.win.commands["file_anyway"]
         self.assertTrue(act.isEnabled())
         self.assertEqual(act.text().replace("&", ""), "Move into the Library Layout Anyway")

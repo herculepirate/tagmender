@@ -45,7 +45,7 @@ from . import icons, style
 from .common import (_gui_prefs, _set_gui_pref, album_words, left_header, planmod, plural, popup_menu,
                      profile_colour, reasons, say)
 from .i18n import N_, tr
-from .models import (PlanModel, can_apply, fill_roles, status_words, tickable, R_ACCESSIBLETEXT, R_BACKGROUND, R_DECORATION, R_DISPLAY, R_EDIT, R_FONT, R_FOREGROUND, R_TEXTALIGNMENT,
+from .models import (FILE_WORDS, PlanModel, can_apply, fill_roles, status_words, tickable, R_ACCESSIBLETEXT, R_BACKGROUND, R_DECORATION, R_DISPLAY, R_EDIT, R_FONT, R_FOREGROUND, R_TEXTALIGNMENT,
                      R_TOOLTIP, R_USER)
 from .tagnames import display as tag_name
 from .widgets import Segmented
@@ -1666,7 +1666,7 @@ class PreviewPanes(QWidget):
         self.offer_words.setWordWrap(True)
         self.offer_btn = QToolButton()
         self.offer_btn.setObjectName("offerButton")
-        self.offer_btn.setText(tr("Move into Library Anyway"))
+        self.offer_btn.setText(tr(FILE_WORDS))
         self.offer_btn.setFocusPolicy(Qt.StrongFocus)
         self.offer_btn.clicked.connect(self.file_anyway)
         ol.addWidget(self.offer_words)

@@ -15,6 +15,9 @@
 #   IDX-1  one release whose medium carries the copy's rip-log disc ID is proven, not lengths alone
 #   SET-0  disc folders numbered as later discs than a release places them are not its discs
 #   SET-1  a release ID TagMender wrote as its guess (TAGMENDER_PRESSING=inferred) is not the files'
+# Third review (2026-12-11): the SET-3 and SET-0/IDX-1 tests below each also hold a layout only their own rule
+# refuses (tests/test_v0985_box_r3.py holds the review's other findings)
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -303,6 +306,21 @@ class SET3_RipLogDiscIdsFirst(GreatSessionsBase):
         self.assertEqual(http.calls, [])                 # (the local index answered: nothing asked online)
         got = self.written(eng.proposals(self.lib))
         self.assertFalse([w for w in got if w[3] == gids["enigma"] or len(w[0]) == 2], got)
+        # (third review, 2026-12-11: above, SET-0's numbering refuses "Enigma" first; below only SET-3 does - the
+        # same discs in two album folders, none numbered against it, under a parent named as a box, in which
+        # SET-1 joins any release of its folders: each disc's rip-log disc ID is on its single CD, every disc of
+        # the hypothesis so, and the parent does not name "Enigma")
+        shutil.rmtree(self.lib)
+        engine._INDEX_CONN.__dict__.clear()
+        top = self.great_sessions(names=VOLS, only=(2, 3))
+        top.rename(top.with_name(f"{SET} (Box Set)"))
+        gids = build(self.tmp)
+        http = BusyMB(mb=self.releases(gids))
+        eng = self.engine(http)
+        self.assertFalse([s for s in self.shapes(eng) if s[1] == "index"])
+        self.assertEqual(http.calls, [])
+        got = self.written(eng.proposals(self.lib))
+        self.assertFalse([w for w in got if w[3] == gids["enigma"] or len(w[0]) == 2], got)
 
     def test_SET3_a_release_listing_other_disc_ids_where_a_proven_disc_sits_is_refused(self):
         # (disc 2's ID on a 4-disc box - no album of its own - and the 2-CD release lists other IDs there)
@@ -383,7 +401,7 @@ class IDX1_OneHolderCarryingTheDiscId(GreatSessionsBase):
     whose medium carries the copy's own disc ID is proven by that disc ID, not found by lengths alone -
     written in full, as before 0.9.85, with MusicBrainz busy (the local index answers offline)."""
 
-    def lone(self, carried=True):
+    def lone(self, carried=True, discids=None):
         d = self.lib / "Some Artist" / "Lone Album"
         for i, s in enumerate(LONE):
             flac(d, f"{i + 1:02d}.flac", s, freq=300 + 20 * i, title=f"Song {i}", album="Lone Album",
@@ -400,7 +418,7 @@ class IDX1_OneHolderCarryingTheDiscId(GreatSessionsBase):
         ri.build_index(p, ri.default_index_path(), progress=_quiet, decompressor="python")
         rel = t10.release(gid, "Lone Album", ["Song"], barcode="0123456789012", artist="Some Artist",
                           lens={0: [s * 1000 for s in LONE]})
-        return gid, [p for p in self.engine(BusyMB(mb=[rel])).proposals(self.lib) if p.files]
+        return gid, [p for p in self.engine(BusyMB(mb=[rel], discids=discids)).proposals(self.lib) if p.files]
 
     def test_IDX1_PRF1_one_holder_carrying_the_rip_log_disc_id_is_proven(self):
         gid, props = self.lone()
@@ -412,10 +430,18 @@ class IDX1_OneHolderCarryingTheDiscId(GreatSessionsBase):
         self.assertFalse(any("PRF-1, ORG-1" in n for n in p.notes), p.notes)
 
     def test_IDX1_PRF1_one_holder_carrying_no_disc_id_is_album_only(self):
-        _gid, props = self.lone(carried=False)
+        # (MusicBrainz answering for the rip log's disc ID, which the local index does not know: on no release -
+        # third review, 2026-12-11: busy for it, OUT-4 holds the pick by lengths, below)
+        _gid, props = self.lone(carried=False, discids={})
         p = props[0]
         self.assertEqual((p.status, pl.tier_of(p), p.release_id), ("identified", "album_only", ""), p.notes)
         self.assertEqual({k for t in p.targets for k in PRESSING if t.get(k)}, set())
+
+    def test_OUT4_IDX1_one_holder_and_a_rip_log_disc_id_musicbrainz_could_not_check(self):
+        _gid, props = self.lone(carried=False)
+        p = props[0]
+        self.assertEqual(p.status, "unresolved", p.notes)
+        self.assertTrue(any("(OUT-4)" in n and "could not be checked" in n for n in p.notes), p.notes)
 
 
 class SET0_NumberedDiscFoldersStayOneSet(GreatSessionsBase):
@@ -479,6 +505,25 @@ class SET1_TagMendersOwnInferredPick(GreatSessionsBase):
         props = [p for p in self.engine(BusyMB(mb=self.releases(gids), discids={})).proposals(self.lib)
                  if p.files]
         self.assertFalse([w for w in self.written(props) if w[1] == "identified"], self.written(props))
+        # (third review, 2026-12-11: above, SET-0's numbering alone refuses "Enigma"; below no folder is
+        # numbered - one folder, its discs told by the disc numbers 0.9.40 wrote with its inferred "Enigma" - so
+        # only _files_named stands between TagMender's own guess and "the release your files name")
+        shutil.rmtree(self.lib)
+        engine._INDEX_CONN.__dict__.clear()
+        d = self.lib / ARTIST / "Enigma"
+        for k in (2, 3):
+            for i, sec in enumerate(secs(k)):
+                flac(d, f"{k - 1}-{i + 1:02d}.flac", sec, freq=300 + 90 * k + 10 * i, title=f"T{k}{i}",
+                     album="Enigma", albumartist=ARTIST, artist=ARTIST, track=str(i + 1), disc=str(k - 1))
+        gids = build(self.tmp, singles=False)
+        from mutagen.flac import FLAC
+        for f in d.glob("*.flac"):
+            a = FLAC(f)
+            a["musicbrainz_albumid"], a["tagmender_pressing"], a["label"] = gids["enigma"], "inferred", "Birdland"
+            a.save()
+        props = [p for p in self.engine(BusyMB(mb=self.releases(gids), discids={})).proposals(self.lib)
+                 if p.files]
+        self.assertFalse([w for w in self.written(props) if w[3] or w[4]], self.written(props))
 
     def test_SET1_PRF1_an_inferred_pick_without_logs_is_not_written_in_full_again(self):
         names = {2: "CD1 - Vol.1", 3: "CD2 - Vol.2"}

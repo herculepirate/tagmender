@@ -807,7 +807,8 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    also capped below the filing floor as a guess, so a partial box of one release was never filed
    (tests/test_v0943_partial_box.py). Its album is sure; only its pressing is not: it is now written
    with the pressing tier "inferred" (TAGMENDER_PRESSING, never "proven") and filed as any tagged album
-   is (3.6, 3.6b). Several pressings alike stay a guess, as before.
+   is (3.6, 3.6b). Several pressings alike stay a guess, as before. **Superseded 2026-12-11 by decision
+   56 (owner): the one holder by lengths is written album only, no pressing; its filing unchanged.**
    Gates (f187e4a, new scorer): boxes 85.4 %, 9, 6, 0, 69, idempotent 99.0 %; mix 93.0 %, 11, 3, 0, 0,
    99.5 % - unchanged. Tagged in place: boxes 699 (601 before the one-holder change, 795 with it capped),
    mix 806 (793, 840). The rest are albums whose score is below organize_min_confidence: they were filed
@@ -1147,3 +1148,195 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    they have one, are that disc's (`plan._tagged_as`): two discs of one release can share their track
    lengths, and a second copy of disc 1 the index places as disc 2 by lengths alone is no disc 2. Tests:
    tests/test_v0983_set0_lookup_together.py, tests/test_v0984_dsc12_held_by_sibling.py.
+
+53. **A set is looked up once; the album found takes its folders' listed rows (LKP-2) (mine,
+   2026-12-11, open to the owner):** the owner's case of 2026-12-10: the owner dropped
+   "Miles Davis/TheCompleteColumbiaAlbumCollection" (52 album folders, 70 discs, 18 of them with
+   Disc 1/Disc 2 inside) into a list being looked up. SET-1 joined the 52 albums into one release at
+   21:29:02 ("one release, 70 discs in 52 folders") and the list showed one joined row, Ready. From
+   21:29 to the owner's quit at 21:41, the log carried 937 "timing <folder>" lines for the box's
+   folders, in waves of 52, and the 51 other rows stayed in the list, "Waiting..." then
+   "Looking up...". It was no requeue loop. It was one look-up of 52 rows, each row's look-up working
+   the whole set out again. A look-up of one album of a set reads its sibling albums too
+   (`Engine.proposals`, "a set's album is looked up with its siblings": engine.py:10897 at 5ae110c),
+   so each of the 52 keys of `Engine.plan_each` (engine.py:11058 one worker, :11135 several)
+   iterated all 52 folders (52 "timing" lines) and redid the joined album's artwork, level and its
+   418-file plan (`identify_all` is memoised per set, `SharedSets`; `add_artwork`/`apply_level` and
+   the planner's build are not). That took 25 to 45 s per row, about half an hour for the box, and
+   replaced the joined row 52 times. The rows listed with no files of their own stayed because
+   `rows_held_by` (decision 52) took only rows with planned files (`gui/overview.py:2875` at 5ae110c):
+   a listed row has `files: []`, and it waited for its own key's turn. With DSC-10's sets
+   (SET_TRIAL_MAX_DISCS = 8) the waste was small. SET-1's index sets have no such bound.
+   Now (1) `Engine.plan_each` gives an album that a look-up of another album already reached (the
+   keys `proposals` iterated, `Engine.reached`) that look-up's answer for it, without looking it up
+   again: its own entries of that plan (`_covered_plan`, a snapshot taken before the caller has the
+   plan; none when it is in the joined album). This happens in both paths. In the several-worker
+   path, albums taken at the same moment as the set's first one are still looked up beside it.
+   `SharedSets` works the set out once between them, and the plan of them all keeps each album
+   once (`_once_each`: an album with files by its files, a row planned with no files - its look-up
+   failed - by its folder, key and listed files). Every look-up's albums go into it: a Cancel can
+   stop the first look-up to reach a set part-way through, while another worker's look-up reached
+   the rest and gave their keys its answer, so those albums are kept, never left out (a first
+   version kept only the first reacher's answer for the keys it reached; the review found that a
+   Cancel then gave the rest of the set no album at all, and they left the list). (2) `rows_held_by` counts a listed row by the files it was
+   listed with (`row_srcs`: its planned files, else `album_files`). The joined album takes the
+   box's listed rows the moment it is found, and it takes their marks too: a disc you left out
+   stays out (decision 52). Cancel after the joined album came leaves no listed row of the box. An
+   answer for one of its albums arriving after the join changes nothing. A second Look Up of the
+   box's row asks nothing ("already looked up"). Not changed: which albums are asked for
+   (`with_set_mates`, LKP-1 joins and waits), SET-1 itself, Apply and the executor.
+54. **A tick applies a row as shown; filing is File into Library (MOV-6 amended) (owner,
+   2026-12-11; the details marked "mine" are open to the owner):** the owner found two things
+   counter-intuitive. Ticking a "Ready - Partial" row (plan entry `below_floor`, reason "partial")
+   silently looked it up again to be filed into the library. Apply then did not count it: with
+   three rows ticked, it said "Apply 1 Album". Owner's decision: a tick always means "apply this row
+   as shown". For an offered album (MOV-5/MOV-6: below the floor, or no release proven), that is its
+   plan as it is, tagged where it is or not copied. Filing it into the library is a separate,
+   explicit action. Now `PlanModel.left_out`, `set_left_out` and `tickable`, and `Overview.to_apply`
+   and `highlight_applies`, treat an offered row as any ready row: its box is Apply's, Apply counts
+   it, and a highlight ticks it (APL-2). There is no `file_asked` signal and no `ASKED` mark.
+   File into Library is on the row's menu, offered rows only (in place of the Album menu's command
+   there), and is the button over its tags (Albums' bar and the Inspector). It calls
+   `file_anyway_for` and comes back ticked: you asked for it. The Album menu keeps "Move into the
+   Library Layout Anyway" / "Copy into the Library Anyway". The Changes column reads
+   "tagged in place (no release proven): File into Library moves it" (or "(score 92 < 95)", or "not
+   copied (...): File into Library copies it"). The status tooltip reads "Tagged in place because no
+   release is proven: ...; not moved into your library. File into Library moves it into your
+   library." A greyed Apply, with only offered rows that have nothing to apply selected, says
+   "Nothing to apply: tagged in place, not moved into your library: use File into Library". It never
+   says ticked rows are skipped. Mine, open to the owner: (a) an offered row with tags to write
+   starts ticked, as any ready row (0.8.84 started it unticked only because the tick was then the
+   ask to file it; unattended runs tag it in place unasked, MOV-5/MOV-6); (b) an offered row with
+   nothing to apply as shown (Up to date, not copied) has no box, as any row with nothing to write;
+   (c) WEB-1 holds, Unresolved boxes, OUT-3 busy holds and Use ... and File It...'s AWAIT are
+   unchanged, because their reasons were never "the tick is the ask to file". Watcher and command
+   line unchanged (`--file-below-score`). Supersedes MOV-6's "In the app a tick files Partial and
+   below-floor albums: ... ticking it is the ask ...; an offered row Apply tags where it is stays
+   ticked for that, the command files it" and 0.8.84's "below the floor, the tick is the ask, also
+   when it has tags to write" (test_v0884_below_floor_tick).
+55. **A rip log of a CD ripped with its gaps left out fits its files (TOC-6) (mine, 2026-12-11, open to
+   the owner):** the root cause of the Great Sessions disc IDs going unused. Each disc folder's EAC log
+   (in "misc/", read: `match_albums.rip_logs` walks sub-folders) says "Gap handling : Left out": EAC
+   cut each track's pre-gap from the files, so every file but the last is shorter than its TOC track by
+   the next track's pre-gap (CD1: track 1 11645 sectors on the CD, 11446 in the file, track 2's pre-gap
+   "0:00:02.65" = 199 sectors; checked on all 12 tracks to within one sector). TOC-1's fit to the sector
+   (`toc_fits_audio`) took every log for another rip's (R10 / Cynic - Traced in Air): `fitting_logs` set
+   it aside as foreign, `read_album` never read its TOC, so no disc ID was looked up - not locally (the
+   local MusicBrainz copy answers disc IDs: mb_local), not online. It was neither "read but looked up
+   only online" nor an ordering problem. Now a log that says "Gap handling : Left out" lists each
+   track's pre-gap ("Pre-gap length h:mm:ss.hh"), and its TOC fits files each that track less the next
+   pre-gap (the last whole), within two sectors (`_log_pregaps`, `_gaps_cut`, `_fit_lengths`). The fit
+   stays exact: files shorter by other amounts, or a log that appends the gaps, are still another rip.
+   The TOC (and its disc ID) is the log's, unchanged. Limits: English EAC logs only (the label and
+   "Pre-gap length" are matched in English); the pre-gaps are remembered per TOC string for the
+   process (a TOC some log said was ripped so, whose files fit the cut lengths exactly).
+56. **A release found by its discs' lengths alone writes no pressing (SET-1, SET-2, IDX-1; owner,
+   2026-12-11, the "go" on "pressings written from track lengths"; supersedes decision 43's one-holder
+   "inferred" and its 2026-12-08 merge correction):** CD2 and CD3 were joined by SET-1 as discs 1-2 of
+   MusicBrainz ef107a09 ("Enigma / The Complete Blue Note Sessions, 1952 - 1953", Birdland, IT, 2003) and
+   written with its release ID, label, catalogue number, country, ASIN and 2003 date: the one-holder
+   branch of `Engine._index_set` set pressing_tier "inferred" and kept every field (decision 43,
+   corrected 2026-12-08 so a partial box would be filed). 1b item 4a and PRF-1 say lengths never select
+   a pressing. Now every pick of the index by lengths that nothing of the copy proves - SET-1's joined
+   album (one holder or several alike) and IDX-1 / SET-2's album by content - is written album only
+   (`Engine._lengths_album_only` -> `_album_only(unproven)`): no release IDs, label, catalogue number,
+   barcode, country, ASIN, pressing date (the album's first date instead) or media; disc and track
+   numbers kept where every holder has one layout (the join itself - disc order and numbering - stays);
+   TAGMENDER_PRESSING=original; the notes say "found by its discs' lengths alone (SET-1): the album's
+   tags, no pressing's ... (PRF-1, ORG-1)". Kept as before: a holder the copy's disc IDs prove (REL-2
+   proven), the pick your files' own release ID names, a pick your folder's barcode or catalogue number
+   chooses (decision 48), and REL-2's code tie (your disc ID or folder number on several holders: the
+   pick among them written in full as a guess, as REL-2 (2) says). Under the test hook
+   TAGMENDER_TESTS_UNPROVEN_EXACT the old behaviour stays (fixtures written before PRF-1). Corrected after
+   the second review (2026-12-11): (1) IDX-1's one holder whose media carry the copy's disc ID of every
+   disc (a rip log's - also the log of a one-folder album, `_log_folder` - else the TOC its exact lengths
+   give, as SET-1's one holder already checked) is not a pick by lengths: written in full as before
+   0.9.85, with MusicBrainz busy too (the local index answers). Before this correction such an album was
+   demoted to album only with a note saying no disc ID proved it - false. (2) A release ID TagMender's own
+   earlier job wrote as its guess - the files carrying TAGMENDER_PRESSING=inferred (0.9.40's lengths-only
+   pick, a tie-break's) or marked Partial "pressing guessed" - is not "the release your files name"
+   (`_files_named`, for IDX-1 and SET-1): it was read back as the copy's own, so a second plan over 0.9.40's
+   Great Sessions writes wrote Enigma in full again, the rip logs never weighed against it. What 0.9.40
+   already wrote in the files (label, catalogue number, country) is not taken back by this plan (the
+   album-only path keeps values it does not write): undoing job 20261210-212824-92f8 does. Filing is
+   unchanged: an album-only album is organised as before (`plan.Planner`: only Partial is never filed),
+   so one holder's join at or above organize_min_confidence is still filed as any tagged album (3.6,
+   3.6b: a partial box into the box's folder), several alike stay capped below the floor (a guess, never
+   filed unasked).
+57. **Rip-log disc IDs are read before SET-1 joins by lengths, and refuse a join they contradict
+   (SET-3) (owner's request, 2026-12-11; the rule's scope mine, open to the owner):** at the scan,
+   before SET-1 accepts a hypothesis, each disc folder's own rip log (one log TOC in the folder or its
+   sub-folders, fitting the disc's files: TOC-1 / TOC-6) gives its disc ID, looked up in the local
+   release index (`_discs_log_ids`, `_disc_id_media`; no request). A disc whose ID the index finds on
+   some medium, not on the hypothesis's medium where the disc would sit, refuses the hypothesis when
+   that medium lists other disc IDs (another disc, TOC-3), or - the hypothesis of SET_DISCID_OWN_MAX (3)
+   audio discs or fewer - when a release carrying the disc ID holds one audio disc (that album's own
+   CD): two or three albums side by side are more often separate, as SET-1 already judged them. A
+   disc ID no medium carries is unknown, never against; a big box whose discs are its albums' CDs (its
+   media listing no disc IDs) keeps its join. Refused, the next hypothesis is tried and the folders keep
+   the set their names gave (DSC-10). At plan time `_disc_ids` now takes a disc folder's fitting log TOC
+   before the TOC rebuilt from lengths (REL-2's proof among holders, IDX-1), and a log disc ID the index
+   does not know is asked of MusicBrainz (`Engine._log_disc_ids_online`, the look-up each album's own
+   match makes, cached): attached to other releases only - none of the holders at its place - the join
+   is refused. Also: SET-1's "the folders are named as its discs" (`_set_said`) no longer counts disc
+   folders numbered otherwise than the release places them ("CD2 - Vol.1" and "CD3 - Vol.2" as discs 1
+   and 2, their "CD1" beside them): a set's names, not this release's. With the real index (the RVG
+   single CDs are standalone releases there), that alone refuses the Enigma join even without logs.
+   Corrected after the second review (2026-12-11): IDX-1 (an album already one group - by its folder or,
+   as after 0.9.40's write, by the "Enigma" disc 1 / disc 2 tags TagMender put on CD2 and CD3) applies the
+   same rip-log disc ID check to the releases its lengths find (a refused release still counts as SET-2's
+   rival). The `_set_said` folder-number check is replaced by SET-0's numbering (decision 60).
+58. **A provider outage on a rip-log disc ID holds the join by lengths (OUT-4) (owner's request,
+   2026-12-11):** when the copy's own rip-log disc ID is unknown to the local index and MusicBrainz does
+   not answer for it (503/429, any outage), the disc ID could have proven other releases: SET-1's join by
+   lengths is not written; each disc is planned alone (each its own look-up, OUT-1's note and retry
+   schedule) and the set stays tied (SET-0, not filed). An outage is not evidence of no match. Only a
+   rip log's TOC is asked so; a TOC rebuilt from the files' lengths (not certain to be the disc's) is not,
+   so a box without logs is not held by every busy minute of MusicBrainz.
+59. **A folder named as a set, its sub-folders its discs, is one album named after it (DSC-24) (owner's
+   request, 2026-12-11; the rule mine, open to the owner):** "Miles Davis/Great Sessions" holds "CD1 -
+   Birth Of The Cool", "CD2 - Vol.1", "CD3 - Vol.2" (and its scans "Great_Sessions_cd_0N_cover.jpg"). Each
+   disc alone is proven its 2001 RVG single CD by its disc ID; DSC-10 (B) never searched for the set,
+   because folders each matched for sure to a release of their own are a series' volumes, and a whole-set
+   search was accepted only when proven exact. Now a set named by its folder (`_disc_set_named`: no music
+   of its own, each part one disc folder "CDn - Title" / "Disc n", numbered 1 to k, the folder's own name
+   a title, never its artist's folder - `_named_artist`) is searched for whole as its artist and its name
+   (`_set_title` gives "Great Sessions"). Where every disc is already proven a release of its own, only
+   when the set's name is there a second time - a scan or document named after it
+   (`_scans_name_set`: "Great_Sessions_cd_01_cover.jpg") - so DSC-10's "a series of separate releases
+   stays apart" (Drops (2001-2004)/Disc 1, Disc 2 beside a 2-CD pack of them) holds. The matcher's album
+   only is taken in that one trial (no Partial, web or other fallback: `Engine._trial_album_only`), and
+   accepted (`_named_set_pick`) when identified at the auto threshold, titled as the folder is named
+   (`_own_title_is`), holding exactly k audio discs, each folder its disc at its number (`_discs_as`), no
+   file carrying another tagger's IDs, and each disc's own proof its disc ID only (a barcode or catalogue
+   number proves the album's own product: that disc stays its release - DSC-10's existing case), on a
+   release of that one disc whose every track title the set's disc there has (the single CD the box
+   holds). How disc IDs pointing at the single CDs meet a box found
+   by name and track counts: a disc ID proves which pressed disc it is, not the product it came in
+   (decision 43 C); the box's discs are those CDs (its tracks, titles and lengths those of each CD), so
+   the disc IDs agree with the box but prove nothing of the box's own pressing (its barcode 094635276725
+   is nowhere in the copy; Discogs lists no disc IDs, MusicBrainz lacks the box). So the album is the box,
+   album only (PRF-1 / ORG-1): its title, artist, disc n of 3 by CDn, its tracks - no Discogs release ID,
+   no MusicBrainz ID (none manufactured for the Discogs box), no label, catalogue number, barcode or
+   country. A release of that name holding the discs in another order, or a disc proven of another set,
+   is no such set: each disc keeps its own proven CD. DSC-11 ("2016 - Title/The Album" + "/The Story":
+   "albums" shape), SET-0 and DSC-22 (titled) paths are unchanged.
+   Not done: skipping cover OCR when every disc is proven by its TOC - not safe as asked: OCR starts
+   before the disc ID answers arrive (`match_albums._process`, scans read alongside the searches), and
+   the scans are where a box's own barcode would prove the set's pressing (exactly what keeps Great
+   Sessions album only). Time of the 282 s plan (job 20261210-212305-a075, its "timing" line): Discogs
+   72.4 s + back-off 30.7 s + queue 9.0 s (112 s, rate limits), OCR 72.1 s (the box's three LP-cover
+   scans and covers, cached afterwards), MusicBrainz back-off 25.6 s + queue 14.4 s + 8.5 s (48.5 s,
+   503s), web 26.8 s, fingerprint 0.9 s, other 21.5 s.
+60. **Disc folders numbered as later discs than a release places them are their set's, not its discs
+   (SET-0, DSC-24) (second review, 2026-12-11; the rule mine, open to the owner):** the first version only
+   stopped "CD2 - Vol.1" and "CD3 - Vol.2" (beside "CD1") from counting as "named as the release's discs";
+   where no disc of them was an album of its own in the index, SET-1 still joined them as discs 1 and 2 of
+   Enigma, splitting the set and renumbering its discs (the release group, dates, release type, disc 1/2 of 2
+   written; the reviewer's case; three tests had asserted that split). Now a release whose place for a
+   numbered disc folder ("CDn", "Disc n", "CD n - Title"; counted among its audio discs, so a DVD before
+   them moves nothing) is earlier than the folder's number is not taken - at SET-1's join (the next
+   hypothesis tried, the folders keeping the set their names give) and at IDX-1 (one album of such
+   folders). A later place is no contradiction: a box holding the set ("Middle/Disc 1", "/Disc 2" as a
+   box's discs 2 and 3, SET-1 and SET-2 as before). Limit: a user's own "CD1", "CD2" for what are discs 3
+   and 4 of a release is refused (left as before: unresolved or each disc alone), never written wrongly.

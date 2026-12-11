@@ -172,6 +172,57 @@ class PlanEach(te.Base):
         self.check(keys, emits)
 
 
+class CancelledBehindAWholerReach(te.Base):
+    """LKP-2 with two workers and a Cancel: the album taken first is looked up with only part of
+    its siblings (Cancel stops Engine.proposals at its next album) while the other worker's
+    look-up, done first, reached them all and took their keys with its answer. The plan of them
+    all keeps every album a look-up found: none listed as found is given no album at the end."""
+    NAMES = ("01 - A", "02 - B", "03 - C", "04 - D")
+
+    def test_LKP2_cancel_partial_reach_keeps_the_albums_another_reach_found(self):
+        import plan as planmod
+        for n in self.NAMES:
+            self.album("Artist", n, n=1, folder=n)
+        eng = self.engine(CloningDiscHttp(mb=[]))
+        eng.lookup_workers = 2
+        listed = eng.listing(str(self.lib / "Artist"))["albums"]
+        key = {Path(a["source_dir"]).name: a["key"] for a in listed}
+        keys = [key[n] for n in self.NAMES]
+        d_given, stop = threading.Event(), threading.Event()
+
+        def prop(n):
+            k = key[n]
+            q = planmod.Proposal(source_dir=k.split("|")[0], files=k.split("|")[1:], status="unresolved",
+                                 reason="x")
+            q.group_key = k
+            return q
+
+        def proposals(e, path, progress=None, cancel=None, only=None, **_k):
+            k = next(iter(only))
+            if k == key["01 - A"]:                  # (stopped by Cancel after A and B: C is next)
+                d_given.wait(30)
+                stop.set()
+                e.reached = {key["01 - A"], key["02 - B"]}
+                return [prop("01 - A"), prop("02 - B")]
+            e.reached = set(keys)                   # (B's look-up reached all four, A's still on)
+            return [prop(n) for n in self.NAMES]
+        emits = []
+
+        def emit(k, plan):
+            emits.append((k, plan))
+            if k == key["04 - D"]:
+                d_given.set()
+        with mock.patch.object(engine.Engine, "proposals", proposals):
+            eng.plan_each(str(self.lib / "Artist"), keys, emit, cancel=stop.is_set)
+        last = {}
+        for k, plan in emits:
+            last[k] = plan
+        self.assertEqual(set(last), set(keys))
+        for n in self.NAMES:
+            got = [a for a in last[key[n]]["albums"] if a.get("files")]
+            self.assertEqual([Path(a["source_dir"]).name for a in got], [n], n)
+
+
 @unittest.skipIf(tg.QApplication is None, "PySide6 not installed")
 class LookedUpOnce(tg.Gui):
     cloning = False

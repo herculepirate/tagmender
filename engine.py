@@ -11144,7 +11144,7 @@ class Engine:
                 taken_keys.add(k)
                 mine = covered.pop(k, None)
             if mine is not None:                         # (LKP-2: looked up already, with its set)
-                results.put(("done", i, k, [], mine, frozenset()))
+                results.put(("done", i, k, [], mine))
                 return True
             e._listed_keys.add(k)                        # (LKP-1: one that joined)
             try:
@@ -11166,7 +11166,7 @@ class Engine:
             with covered_lock:
                 for r in set(e.reached) - {k} - set(covered) - taken_keys:
                     covered[r] = _covered_plan(out, r)   # (taken before the coordinator has OUT)
-            results.put(("done", i, k, props, out, frozenset(e.reached)))
+            results.put(("done", i, k, props, out))
             return True
 
         def worker(clone):
@@ -11211,8 +11211,8 @@ class Engine:
                 if progress:
                     progress(msg[1], msg[2])
             else:
-                _kind, i, k, props, out, reach = msg
-                done[i] = (k, props, reach)
+                _kind, i, k, props, out = msg
+                done[i] = (k, props)
                 told.update(out["provider_notes"])       # (a note one worker's album gave stays shown)
                 out["provider_notes"] = {**outage_notes(getattr(self, "http", None)), **told}
                 emit(k, out)
@@ -11223,13 +11223,10 @@ class Engine:
         self.reached = {d[0] for d in done.values()}
         if len(done) > 1:
             # (LKP-2: an album taken while another worker looked up its set - each found the set -
-            # is that album's in the plan of them all, as one worker plans it: once)
-            parts, seen = [], set()
-            for i in sorted(done):
-                k, ps, reach = done[i]
-                parts.append([] if k in seen else ps)
-                seen |= reach if k not in seen else set()
-            whole, groups = _build_despite_gone(lambda: planner(self), _once_each(parts), getattr(self, "log", None))
+            # is planned once: _once_each. Every look-up's albums are kept - a Cancel can stop the
+            # first to reach a set before it reached all of it, the other having reached the rest)
+            whole, groups = _build_despite_gone(lambda: planner(self), _once_each([done[i][1] for i in sorted(done)]),
+                                                getattr(self, "log", None))
             allp = [q for g in groups for q in g]
             with_keys(whole["albums"], allp)
             whole["provider_notes"] = {**outage_notes(getattr(self, "http", None)), **notes(self), **told}
@@ -11466,16 +11463,27 @@ def engine_for_thread(*args, **kw) -> "Engine":
 
 def _once_each(groups) -> list:
     """Each album's proposals once (DSC-10: a set's one album is what each of its folders'
-    look-ups found - in a plan of them all, it is planned once)."""
-    seen, out = set(), []
+    look-ups found - in a plan of them all, it is planned once). LKP-2: a row planned with no
+    files (an album whose look-up failed) that another album's look-up gave already - two
+    workers each found its set - once too; one look-up's own rows are all kept."""
+    seen, rows, out = set(), set(), []
     for ps in groups:
-        mine = []
+        mine, theirs = [], set()
         for q in ps:
+            if not q.files:
+                r = (os.path.realpath(str(q.source_dir)), getattr(q, "group_key", None),
+                     tuple(sorted(map(str, getattr(q, "group_files", None) or ()))))
+                if r in rows:
+                    continue
+                theirs.add(r)
+                mine.append(q)
+                continue
             k = (os.path.realpath(str(q.source_dir)), tuple(sorted(os.path.realpath(str(f)) for f in q.files)))
-            if q.files and k in seen:
+            if k in seen:
                 continue
             seen.add(k)
             mine.append(q)
+        rows |= theirs
         out.append(mine)
     return out
 

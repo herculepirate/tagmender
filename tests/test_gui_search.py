@@ -427,7 +427,9 @@ class SearchAndVersions(unittest.TestCase):
                 t.join()
         v._LAST.clear()
         self.assertEqual(state["most"], 1)                    # (one at a time across the two lookups)
-        self.assertGreaterEqual(abs(state["times"][1] - state["times"][0]), 0.19)
+        # (paced at the reservation; urlopen of the first can start a little after its own on a busy
+        # machine - 0.1898 s seen in a pre-push run - so a margin; unpaced the gap is about 0)
+        self.assertGreaterEqual(abs(state["times"][1] - state["times"][0]), 0.15)
 
     def test_other_albums_in_the_folder_and_the_discogs_cut_off(self):
         from _review14b_common import make

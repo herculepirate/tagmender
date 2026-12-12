@@ -1641,6 +1641,18 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
      proof that that album is from that particular release". TagMender already wrote 1216703; no code changed.
    - **tools/real_test.py:** a folder your exclusion rules keep TagMender from ("[no vox]") is "excluded" and
      not counted; a release ID TagMender guessed itself is no ground truth.
+   - **Measured (9c322f5 against a672529, 2026-12-12):** the 32 folders planned again, MusicBrainz often
+     answering 503: 25 of 31 the right release as tagged (one folder excluded by the owner's rules), 23 of 31
+     without the release IDs; 0 wrong albums as tagged, 0 splits, 0 wrong moves. The first run's 22 and 20 of 32
+     are not a like-for-like baseline: the three gained as tagged are truths researched since (Radiohead,
+     Azimuth, Unattended Luggage), not changed choices. "Great Sessions" is now one album, album only. Of the six not
+     right: four have no release in their files to judge by (Columbia, Cairn, Forgotten Memories, Freedom Jazz
+     Dance), one is unresolved (SF Jazz Collective's Stevie Wonder set), one is Great Sessions, its pressing not
+     proven. Without the IDs it is still three albums, two of them counted wrong: the test takes the mark off
+     but leaves the disc numbers the guess wrote. Open: a catalogue number only in a rip's ".info" text (Cairn) is not read.
+     Generated boxes (--real --n 1000 --seed 11): no case differs. Mix, same settings: one case differs, the
+     same release group, no longer held. Replay of 111 folders: 69 pass, 17 fail, 25 inconclusive in both, the same
+     releases chosen; recordings are missing in many (misses above zero), so it shows no difference, not a pass.
    Tests: `DSC24_SetNamedByItsFolder` (the case's own tags, MusicBrainz answering and busy; the numbers without
    TagMender's mark), tests/test_v0986_own_guess_in_a_set.py (written and planned again, with and without job
    history; other formats), `test_NAM17_*`, tests/test_v0976_real_test.py. Mutants: the old gate and no gate at all

@@ -1,5 +1,19 @@
 # Release notes
 
+## 0.9.41
+
+**Box sets** (SET-1, SET-3, TOC-6, DSC-24, LKP-2)
+- A large box is looked up once. A 52-folder, 70-disc collection that took about half an hour now takes a minute or two, and its folders become one row in the list.
+- A pressing is never written from track lengths alone. The disc IDs in your rip logs are weighed first, also for CDs ripped with their gaps left out, and MusicBrainz's own disc IDs count against a release that merely has the same lengths.
+- A folder named as a set ("Great Sessions/CD1 - ...", "CD2 - ...") is looked up by its name and tagged as one album.
+- A release an earlier version guessed no longer stands in the way: its guessed release ID, label and catalogue number are taken back, or stay marked as a guess, and its disc numbers never hide the set your folders show. Values you wrote yourself are kept.
+
+**Ticking and filing** (MOV-6)
+- A tick always means "apply this row as shown". Moving an album whose release is not proven into your library is its own command, File into Library.
+
+**Names** (NAM-17)
+- An artist's name spaced otherwise is the same name: "SF Jazz Collective" finds "SFJazz Collective".
+
 ## 0.9.40
 
 **Every album is tagged without waiting for you, and says how sure it is** (REL-2, HLD-1, TIR-1, OUT-2)

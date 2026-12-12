@@ -968,7 +968,7 @@ def release_set_shape(folder: Path, dirs, files, keys, metas, found) -> str:
             # "CD2 - Vol.1", "CD3 - Vol.2" as its inferred release's discs 1 and 2: no evidence, PRF-1)
             against = [f for f in files if Path(f).parent == d
                        and _disc_tag(metas.get(f) or {})[0] not in ("", str(numbers[d]))]
-            if any(not _tagmenders_own_id(f, metas.get(f) or {}) for f in against):
+            if against and _files_own_ids(against):
                 discs = False                           # (a disc tag against the folder's number)
     return "discs" if discs else "numbered"
 
@@ -3177,6 +3177,19 @@ def _tagmenders_own_id(f, meta) -> bool:
         return _tagmender_guess(meta) or (ma.tagmender_via([str(f)]) == "index" and
                                           not _decided_by_copy(ma.tagmender_decided([str(f)])))
     return _tagmender_guess(meta) and not _your_id_under_own_guess(f, meta)
+
+
+def _files_own_ids(files) -> bool:
+    """DSC-10 / DSC-24 (decision 62): whether any of FILES (any format: tagio, as _files_named) holds no pick of
+    TagMender's own that nothing of your copy decided (_tagmenders_own_id) - its other tags then count as yours."""
+    import tagio
+    for f in files:
+        try:
+            if not _tagmenders_own_id(f, tagio.read(str(f))):
+                return True
+        except Exception:                                # noqa: BLE001 - unreadable: never called a guess
+            return True
+    return False
 
 
 def _files_named(files) -> set:
@@ -7268,6 +7281,9 @@ class Engine:
                     # (ORG-1: the album's tags from all its releases), the reason in the notes
                     ao.pressing_tier = "original"
                     ao.pressing_notes = ORIGINAL_NOTE
+                    # (TAG-3, decision 62: over files holding TagMender's own earlier guess - a set DSC-24
+                    # finds - that guess is taken back, or keeps its mark: never left as your files' own)
+                    self._own_guess_taken_back(ao)
                 guess = (out.get("best") or {}).get("tie_guess")
                 if guess and ao.status == "identified":
                     # TIE-1 (amended by PRF-1, 2026-12-02): the pressing a tie-break chose is only

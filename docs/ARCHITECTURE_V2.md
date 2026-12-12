@@ -1624,16 +1624,24 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
      evidence against the folders' numbers, gave "numbered" and not "discs", and the whole-set search (DSC-24)
      was never made. Decision 59's fixture had no disc tags, so its tests passed. Now a disc number counts
      against the folder's only where the file's release ID is not TagMender's own guess
-     (`_tagmenders_own_id`, as `_files_named` reads it). Numbers of yours or another tagger's count as before.
-   - **NAM-17:** "SF Jazz Collective" against MusicBrainz's "SFJazz Collective" scored 0.79 as an artist, for a
-     space. The same letters in whole words, six at least, are the same name (1.0; 0.95 as the lead of a longer
-     credit). Two-word names already passed the 0.85 floor spaced either way ("Black Bird"), so no new kind of
-     name passes by it.
+     (`_files_own_ids`, on the tags as `_files_named` reads them, any format). Known limit: the check is who wrote
+     the release ID, not the number, so a number of yours beside a guessed ID is set aside too; the set is still
+     joined only as DSC-10 (B) and DSC-24 prove it, each folder its disc at its number.
+   - **The guess is taken back there too (TAG-3; the independent review's finding):** the album-only write of a
+     search (`Engine.identify`) marked the files TAGMENDER_PRESSING=original and left the guessed "Enigma" ID,
+     label and catalogue number in them, so the next plan would read them as the release your files name. It
+     now calls `_own_guess_taken_back`, as SET-1's and IDX-1's album-only writes do: what the job history shows
+     is restored, else the mark stays inferred. This covers every album-only search result, not only sets.
+   - **NAM-17:** "SF Jazz Collective" against MusicBrainz's "SFJazz Collective, Miguel Zenon, ..." scored 0.79 as
+     an artist (0.86 against the bare name), for a space. The same letters in whole words, six at least, are the same name (1.0; 0.95 as the lead of a longer
+     credit). Two different artists whose names differ by a space only ("Black Bird", "Blackbird") now pass the
+     artist check too: their titles and tracks must still agree, as for two artists of one name.
    - **The barcode wins over the files' release ID (owner, 2026-12-12, confirming decision 46):** Radiohead's
      7-CD box names Discogs 2412294 in its files, its barcode 5099951722920 gives 1216703: "you have physical
      proof that that album is from that particular release". TagMender already wrote 1216703; no code changed.
    - **tools/real_test.py:** a folder your exclusion rules keep TagMender from ("[no vox]") is "excluded" and
      not counted; a release ID TagMender guessed itself is no ground truth.
    Tests: `DSC24_SetNamedByItsFolder` (the case's own tags, MusicBrainz answering and busy; the numbers without
-   TagMender's mark), `test_NAM17_*`, tests/test_v0976_real_test.py. Mutants: the old gate and no gate at all
+   TagMender's mark), tests/test_v0986_own_guess_in_a_set.py (written and planned again, with and without job
+   history; other formats), `test_NAM17_*`, tests/test_v0976_real_test.py. Mutants: the old gate and no gate at all
    are both killed.

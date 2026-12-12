@@ -964,8 +964,11 @@ def release_set_shape(folder: Path, dirs, files, keys, metas, found) -> str:
     discs = all(is_disc_dir(d) for d in dirs) and sorted(numbers.values()) == list(range(1, len(dirs) + 1))
     if discs:
         for d in dirs:
-            tags = {_disc_tag(metas.get(f) or {})[0] for f in files if Path(f).parent == d}
-            if not tags <= {"", str(numbers[d])}:
+            # (DSC-24, decision 62: not the numbers TagMender's own guess gave them - 0.9.40 numbered
+            # "CD2 - Vol.1", "CD3 - Vol.2" as its inferred release's discs 1 and 2: no evidence, PRF-1)
+            against = [f for f in files if Path(f).parent == d
+                       and _disc_tag(metas.get(f) or {})[0] not in ("", str(numbers[d]))]
+            if any(not _tagmenders_own_id(f, metas.get(f) or {}) for f in against):
                 discs = False                           # (a disc tag against the folder's number)
     return "discs" if discs else "numbered"
 

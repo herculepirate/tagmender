@@ -593,6 +593,58 @@ class DSC24_SetNamedByItsFolder(GreatSessionsBase):
         p = self.assert_box(props)
         self.assertTrue(any("(OUT-1)" in n for n in p.notes), p.notes)
 
+    def tag_as_the_case(self, top, gid, mark="inferred"):
+        """The case's own tags (2026-12-12): 0.9.40's job wrote its guess "Enigma" on CD2 and CD3 - as that
+        release's discs 1 and 2 of 2 - each with its own album title and year, and CD1 as disc 1 of 1."""
+        from mutagen.flac import FLAC
+        for k, (disc, total, album, date) in {1: ("1", "1", "Birth of the Cool", "1957-02"),
+                                              2: ("1", "2", "Volume One", "1952"),
+                                              3: ("2", "2", "Volume Two", "1953")}.items():
+            for f in (top / DISCS[k][0]).glob("*.flac"):
+                a = FLAC(f)
+                a["discnumber"], a["totaldiscs"], a["disctotal"] = disc, total, total
+                a["album"], a["date"] = album, date
+                if mark:
+                    a["tagmender"] = "Partial"
+                if k > 1:
+                    a["musicbrainz_albumid"], a["label"], a["catalognumber"] = gid, "Birdland", "BLJ 205"
+                    if mark:
+                        a["tagmender_pressing"] = mark
+                a.save()
+
+    def plan_tagged(self, search=True, mark="inferred"):
+        top = self.great_sessions()
+        gids = build(self.tmp)
+        self.tag_as_the_case(top, gids["enigma"], mark)
+        http = BusyMB(mb=self.releases(gids), discids=self.singles_answered(gids), dg=[dg_box()], search=search)
+        return gids, [p for p in self.engine(http).proposals(self.lib) if p.files]
+
+    def test_DSC24_disc_numbers_of_tagmenders_own_guess_do_not_hide_the_set(self):
+        # (the real folder: TagMender's guess numbered CD2 and CD3 as "Enigma" discs 1 and 2, against their
+        # folders - its own guess is no evidence, so the set's name is searched for all the same)
+        _gids, props = self.plan_tagged()
+        self.assert_box(props)
+
+    def test_DSC24_tagmenders_own_guess_and_musicbrainz_busy(self):
+        _gids, props = self.plan_tagged(search=False)
+        self.assert_box(props)
+
+    def test_DSC10_disc_numbers_another_tagger_wrote_still_count(self):
+        # (the same numbers: TagMender's guess is no evidence; with no mark of it they are yours or another
+        # tagger's, and against the folders' numbers no whole-set search is tried, as before)
+        import exclusions
+        for mark, shape in (("inferred", "discs"), ("", "numbered")):
+            with self.subTest(mark=mark):
+                shutil.rmtree(self.lib, ignore_errors=True)
+                top = self.great_sessions()
+                self.tag_as_the_case(top, "ef107a09-9d28-4193-b08b-fa57d03d9765", mark)
+                dirs = sorted(d for d in top.iterdir() if d.is_dir())
+                found = {d: sorted(d.glob("*.flac")) for d in dirs}
+                files = [f for d in dirs for f in found[d]]
+                metas = {f: exclusions.read_meta(f) for f in files}
+                keys = engine.album_keys(files, top, metas)
+                self.assertEqual(engine.release_set_shape(top, dirs, files, keys, metas, found), shape)
+
     def test_DSC24_a_release_of_that_name_holding_the_discs_in_another_order_is_not_the_set(self):
         # (Discogs's "Great Sessions" holds Vol. 2 as its disc 2: the folders' CDn are not its discs - each
         # disc stays its own single CD, proven)

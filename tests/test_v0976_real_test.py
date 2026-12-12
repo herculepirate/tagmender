@@ -90,6 +90,27 @@ class RealTestScoring(unittest.TestCase):
         self.assertEqual([g["named"] for g in sbd], [False])
         self.assertEqual(rt.truth_text(sbd[0]), "none named")
 
+    def test_PRF1_tagmenders_own_guess_is_no_ground_truth(self):
+        # (Great Sessions, 2026-12-12: 0.9.40's guessed "Enigma" scored the right plan WRONG)
+        for e in self.box_skel["files"]:
+            if e.get("kind") == "audio":
+                e["tags"] = dict(e["tags"], tagmender_pressing=["inferred"])
+        (g,) = rt.ground_truth(self.box_skel)
+        self.assertEqual((g["named"], g["mb"], g["discogs"], g["files"]), (False, [], [], self.box_rels))
+
+    def test_a_folder_your_rules_exclude_is_not_counted(self):
+        from unittest import mock
+        import exclusions
+        box = self.tmp / "Box [no vox]"
+        shutil.copytree(self.tmp / "Box", box)
+        with mock.patch.object(rt, "locate", return_value=("Any", [])):
+            r = rt.run_folder(box, "box", self.tmp / "case-x", [], self.tmp / "none.sqlite", {}, None)
+        self.assertEqual(r["status"], "excluded", r)
+        self.assertIn(exclusions.load_rules()[0].name, r["error"])
+        text = rt.report([r], "now", None)
+        self.assertIn("| boxes right (right release) | 0/0 | 0/0 |", text)
+        self.assertIn("| 1 | Box [no vox] | box | - | excluded | excluded |", text)
+
     def test_owners_correction_of_the_ground_truth(self):
         # the owner says the files name the wrong release: the corrected release is the one judged
         truth = rt.corrected_truth(rt.ground_truth(self.box_skel), {"discogs": ["1216703"], "why": "barcode"})

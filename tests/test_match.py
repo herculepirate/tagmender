@@ -218,6 +218,19 @@ class Core(unittest.TestCase):
         self.assertGreater(mc.title_sim("First Light (Remastered 2019)", "First Light"), 0.95)
         self.assertGreater(mc.title_sim("Fate_ The Best Of", "Fate: The Best Of"), 0.9)
 
+    def test_NAM17_a_name_spaced_otherwise_is_the_same_name(self):
+        # (the owner's "SF Jazz Collective" box, 2026-12-12: MusicBrainz's "SFJazz Collective" scored 0.79)
+        members = "SFJazz Collective, Miguel Zenon, Mark Turner, Avishai Cohen"
+        self.assertEqual(mc.artist_sim("SF Jazz Collective", "SFJAZZ Collective"), 1.0)
+        self.assertEqual(mc.artist_sim("SFJAZZ Collective", "SF Jazz Collective"), 1.0)
+        self.assertEqual(mc.artist_sim("SF Jazz Collective", members), 0.95)          # (the lead of a longer credit)
+        # another name, a part of a longer word, and names too short to tell stay as they were
+        self.assertLess(mc.artist_sim("SF Jazz Collective", "SF Jazz Orchestra"), 0.85)
+        self.assertLess(mc.artist_sim("SF Jazz", "SFJazzmatazz Collective"), 0.85)
+        self.assertLess(mc.artist_sim("A B C", "ABC"), 0.95)
+        # a collaborator the credit lacks is still missing
+        self.assertLessEqual(mc.artist_sim("SF Jazz Collective & Blaine Reininger", "SFJAZZ Collective"), 0.8)
+
     def test_perfect_single_candidate_is_auto(self):
         r = mc.classify([mc.score_candidate(album(), cand(), CFG)], CFG)
         self.assertEqual(r["status"], "auto", r["why"])

@@ -774,6 +774,12 @@ def _artist_sim(tag_artist, cand_artist):
     # collaborator ("Blaine L. Reininger" for "Steven Brown & Blaine L. Reininger").
     contained = 0.9 if len(a) >= 2 and set(a) <= set(b) else 0.0
     best = max(full, lead * 0.95, contained)
+    # NAM-17: the same name spaced otherwise ("SF Jazz Collective", "SFJAZZ Collective"), whole or the
+    # lead of a longer credit - whole words only, six letters at least
+    one = "".join(a)
+    if len(one) >= 6 and a != b:
+        n = next((k for k in range(1, len(b) + 1) if "".join(b[:k]) == one), 0)
+        best = max(best, 0.0 if not n else 1.0 if n == len(b) else 0.95)
     if missing_collaborators(tag_artist, [cand_artist]):
         best = min(best, MISSING_COLLABORATOR_SIM)
     return best

@@ -1615,3 +1615,25 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    and M4 (the outage / unreadable-release guards of the take-back: the IDX-1 pick that reaches it has already read
    that same release, so neither can be reached with a fixture without patching internals).
 
+62. **TagMender's own guess never hides the set; a name spaced otherwise is the same name (DSC-24, DSC-10,
+   NAM-17); what the real test counts (2026-12-12; the rules mine, open to the owner; the Radiohead ruling
+   the owner's):** the real test of 2026-12-11 (seed 20261211, 30 random boxes and the owner's two) still
+   planned "Miles Davis/Great Sessions" as three albums, though decision 59 makes it one.
+   - **Cause, not MusicBrainz's outage:** 0.9.40's job had tagged "CD2 - Vol.1" and "CD3 - Vol.2" as discs 1
+     and 2 of its guessed "Enigma" (TAGMENDER_PRESSING=inferred). `release_set_shape` read those disc numbers as
+     evidence against the folders' numbers, gave "numbered" and not "discs", and the whole-set search (DSC-24)
+     was never made. Decision 59's fixture had no disc tags, so its tests passed. Now a disc number counts
+     against the folder's only where the file's release ID is not TagMender's own guess
+     (`_tagmenders_own_id`, as `_files_named` reads it). Numbers of yours or another tagger's count as before.
+   - **NAM-17:** "SF Jazz Collective" against MusicBrainz's "SFJazz Collective" scored 0.79 as an artist, for a
+     space. The same letters in whole words, six at least, are the same name (1.0; 0.95 as the lead of a longer
+     credit). Two-word names already passed the 0.85 floor spaced either way ("Black Bird"), so no new kind of
+     name passes by it.
+   - **The barcode wins over the files' release ID (owner, 2026-12-12, confirming decision 46):** Radiohead's
+     7-CD box names Discogs 2412294 in its files, its barcode 5099951722920 gives 1216703: "you have physical
+     proof that that album is from that particular release". TagMender already wrote 1216703; no code changed.
+   - **tools/real_test.py:** a folder your exclusion rules keep TagMender from ("[no vox]") is "excluded" and
+     not counted; a release ID TagMender guessed itself is no ground truth.
+   Tests: `DSC24_SetNamedByItsFolder` (the case's own tags, MusicBrainz answering and busy; the numbers without
+   TagMender's mark), `test_NAM17_*`, tests/test_v0976_real_test.py. Mutants: the old gate and no gate at all
+   are both killed.

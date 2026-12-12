@@ -83,13 +83,16 @@ def _vals(v):
 def ground_truth(skel: dict) -> list[dict]:
     """The folder's albums as its ORIGINAL files name them: files grouped by release ID (MB,
     else Discogs), else by album artist and album. Per album: the MB and Discogs release IDs
-    named, the release groups / masters named, and whether every file is TAGMENDER=Resolved."""
+    named, the release groups / masters named, and whether every file is TAGMENDER=Resolved.
+    A release ID TagMender itself guessed (TAGMENDER_PRESSING=inferred) names none."""
     groups = {}
     for e in skel.get("files") or ():
         if e.get("kind") != "audio":
             continue
         t = e.get("tags") or {}
         mb, dg = _first(t.get("musicbrainz_albumid")).lower(), _first(t.get("discogs_release_id"))
+        if _first(t.get("tagmender_pressing")).casefold() == "inferred":
+            mb = dg = ""                          # (TagMender's own earlier guess: no truth to score it by, PRF-1)
         key = f"mb:{mb}" if mb else f"dg:{dg}" if dg else \
             f"tag:{_first(t.get('albumartist')) or _first(t.get('artist'))} - {_first(t.get('album'))}"
         g = groups.setdefault(key, {"key": key, "files": [], "mb": set(), "discogs": set(), "rg": set(),
@@ -480,6 +483,14 @@ def run_folder(folder: Path, kind: str, cdir: Path, roots, user_cache: Path, fps
     prof_name, parents = locate(roots, str(folder))
     if not prof_name:
         return {"status": "no_root"}
+    # a folder the owner's exclusion rules keep TagMender away from ("[no vox]") is not tested:
+    # nothing is planned for it by design (the rules read the original files, read only)
+    import exclusions
+    dec = exclusions.check_folder(folder)
+    if dec.excluded and not dec.kept:
+        ex = next(iter(dec.excluded.values()))
+        return {"status": "excluded", "kind": kind, "folder": str(folder),
+                "error": f"excluded by your rule '{ex.rule.name}' ({ex.action}): not tested"}
     truth = corrected_truth(ground_truth(skel), fix)
     case = {"id": cdir.name, "folder": str(folder), "name": folder.name, "profile_name": prof_name,
             "profile": dict(pf.load(prof_name).data), "parents": parents, "had_index": engine._index_conn() is not None}
@@ -561,6 +572,9 @@ def report(results: list[dict], started: str, wall: float | None) -> str:
     for n, r in enumerate(results, 1):
         kind = r.get("kind", "?")
         name = Path(r.get("folder", "?")).name
+        if r.get("status") == "excluded":         # (by the owner's rule: not counted either way)
+            L.append(f"| {n} | {_cell(name)} | {kind} | - | excluded | excluded | {_cell(r.get('error', ''))} | | |")
+            continue
         if r.get("status") != "ok":
             L.append(f"| {n} | {_cell(name)} | {kind} | - | {r.get('status')} | | {_cell(r.get('error', ''))[:200]} | | |")
             cnt[kind] = cnt.get(kind, 0) + 1

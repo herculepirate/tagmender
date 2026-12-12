@@ -64,6 +64,10 @@ trap 'rm -rf "$(dirname "$APPDIR")"' EXIT
 mkdir -p "$APPDIR/usr/lib/tagmender"
 cp -a "$PYDIR" "$APPDIR/usr/python"
 rm -f "$APPDIR"/usr/python/lib/python3.*/EXTERNALLY-MANAGED     # our own private copy: pip may install into it
+# (never the builder's own packages, ~/.local/lib/python3.12: pip took PySide6 there as already installed and left
+# it out of the AppImage, whose window then could not open; 2026-12-12)
+export PYTHONNOUSERSITE=1 PIP_USER=0
+unset PYTHONPATH PYTHONHOME PIP_TARGET PIP_PREFIX
 "$APPDIR/usr/python/bin/python3" -m pip install --quiet --no-warn-script-location --disable-pip-version-check \
   -r packaging/requirements-appimage.txt
 if [ "$PLAYER" = 1 ]; then          # PySide6-Addons at the pinned PySide6 version, for QtMultimedia only
@@ -73,6 +77,22 @@ if [ "$PLAYER" = 1 ]; then          # PySide6-Addons at the pinned PySide6 versi
   MM=""                             # keep libQt6Multimedia*, QtMultimedia*.so and its FFmpeg libraries
 else
   MM=Multimedia,
+fi
+# every pinned package is in the AppImage itself, or no AppImage is made
+SP=$(echo "$APPDIR"/usr/python/lib/python3.*/site-packages)
+for want in $(sed -n 's/^\([A-Za-z0-9_-]*\)==.*/\1/p' packaging/requirements-appimage.txt); do
+  found=$(find "$SP" -maxdepth 1 -iname "$(echo "$want" | tr - _)-*.dist-info" | head -1)
+  [ -n "$found" ] || { echo "$want was not installed into the AppImage: not built" >&2; exit 1; }
+done
+# what the player's sound plugin links to, kept through the trim below: it needs Qt Quick and Qml, and without
+# them it cannot load and nothing plays (0.9.40's AppImage; decision 63)
+MMPLUGIN=$SP/PySide6/Qt/plugins/multimedia/libffmpegmediaplugin.so
+KEEP=$(dirname "$APPDIR")/keep
+if [ "$PLAYER" = 1 ]; then
+  mkdir -p "$KEEP"
+  for lib in $(ldd "$MMPLUGIN" | sed -n 's/^[[:space:]]*\(libQt6[^ ]*\) => \/.*/\1/p'); do
+    if [ -e "$SP/PySide6/Qt/lib/$lib" ]; then cp -a "$SP/PySide6/Qt/lib/$lib" "$KEEP/"; fi
+  done
 fi
 # trim what a runtime never needs
 rm -rf "$APPDIR"/usr/python/lib/python3.*/test "$APPDIR"/usr/python/lib/python3.*/idlelib \
@@ -85,6 +105,10 @@ eval "rm -rf \"\$SP\"/PySide6/Qt{WebEngine,Pdf,Quick3D,3D,Designer,Qml,Quick,Cha
 if [ "$PLAYER" = 1 ]; then          # the rest of PySide6-Addons: not used
   rm -rf "$SP"/PySide6/Qt/lib/libQt6MultimediaQuick* \
          "$SP"/PySide6/Qt/plugins/{qmltooling,sceneparsers,geometryloaders,renderers,renderplugins,position,sensors,texttospeech,webview,designer}
+  cp -a "$KEEP"/. "$SP/PySide6/Qt/lib/"
+  if ldd "$MMPLUGIN" | grep 'libQt6.*not found' >&2; then
+    echo "the player's sound plugin lacks these libraries: not built" >&2; exit 1
+  fi
 fi
 find "$APPDIR/usr/python" -name __pycache__ -prune -exec rm -rf {} +
 LIBDISCID=$(ldconfig -p 2>/dev/null | sed -n 's/.*libdiscid\.so\.0 (libc6,x86-64) => //p' | head -1)

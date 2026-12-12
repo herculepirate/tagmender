@@ -1657,3 +1657,13 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    TagMender's mark), tests/test_v0986_own_guess_in_a_set.py (written and planned again, with and without job
    history; other formats), `test_NAM17_*`, tests/test_v0976_real_test.py. Mutants: the old gate and no gate at all
    are both killed.
+63. **The AppImage build refuses an app with parts missing (packaging; mine, 2026-12-12, open to the owner):** two
+   faults found building 0.9.41 on a desktop machine.
+   - pip saw the builder's own packages (~/.local), took PySide6 there as installed and left it out: the window
+     could not open. The build now sets PYTHONNOUSERSITE=1 and checks that every pinned package is in the AppImage.
+     GitHub's build machines have no such packages, so the published ones were whole.
+   - The trim of unused Qt parts removed Qt Quick and Qml, which Qt Multimedia's FFmpeg plugin links to, so the
+     plugin could not load and the player never played: in the published 0.9.40 (checked) and any AppImage built by
+     the same trim. What the plugin links to is now kept (6 MB more), and the build stops if any of it is missing.
+   Checked on the built AppImage: its window opens, and its own Qt plays a FLAC. Test:
+   tests/test_v0810_packaged_assets.py (the order of these steps; the checks themselves run in every build).

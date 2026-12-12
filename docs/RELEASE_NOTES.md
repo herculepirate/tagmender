@@ -14,6 +14,9 @@
 **Names** (NAM-17)
 - An artist's name spaced otherwise is the same name: "SF Jazz Collective" finds "SFJazz Collective".
 
+**AppImage**
+- The player plays again: the sound plugin's Qt libraries had been left out of the AppImage.
+
 ## 0.9.40
 
 **Every album is tagged without waiting for you, and says how sure it is** (REL-2, HLD-1, TIR-1, OUT-2)

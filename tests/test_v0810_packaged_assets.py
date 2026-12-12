@@ -55,6 +55,22 @@ class Packaged(unittest.TestCase):
         for f in NEEDED:
             self.assertTrue(taken(f), f)
 
+    def test_the_appimage_build_refuses_one_with_parts_missing(self):
+        """Decision 63: the builder's own packages are never taken for the AppImage's (its window could not open),
+        and the player's sound plugin keeps the Qt libraries it links to (nothing played)."""
+        lines = (REPO / "packaging/build_appimage.sh").read_text().splitlines()
+
+        def at(part):
+            found = [i for i, ln in enumerate(lines) if part in ln and not ln.lstrip().startswith("#")]
+            self.assertTrue(found, part)
+            return found[0]
+        trim = at("libQt6{WebEngine")
+        self.assertLess(at("export PYTHONNOUSERSITE=1 PIP_USER=0"), at("-m pip install"))
+        self.assertLess(at("was not installed into the AppImage: not built"), trim)
+        self.assertLess(at('cp -a "$SP/PySide6/Qt/lib/$lib" "$KEEP/"'), trim)
+        self.assertLess(trim, at('cp -a "$KEEP"/. "$SP/PySide6/Qt/lib/"'))
+        self.assertLess(at('cp -a "$KEEP"/. "$SP/PySide6/Qt/lib/"'), at("sound plugin lacks these libraries: not built"))
+
 
 if __name__ == "__main__":
     unittest.main()

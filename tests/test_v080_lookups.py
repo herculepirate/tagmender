@@ -294,16 +294,23 @@ class Breaker(unittest.TestCase):
         self.assertIn("ok", self.get(3, "discogs"))                      # the other host is not affected
 
     def test_a_429_storm_never_trips_it(self):
-        for mode in (429, 503):                                          # (MusicBrainz's 503: slow down)
-            self.mode["mb"] = mode
-            for n in range(3):
-                before = self.live["mb"]
-                with self.assertRaises(ma.ProviderUnavailable) as e:
-                    self.get(f"{mode}-{n}")
-                self.assertEqual(e.exception.kind, "rate_limited")
-                self.assertEqual(self.live["mb"] - before, 6)            # each request really asked
+        # (amended 2026-12-13, BRK-2, the owner's decision: MusicBrainz busy to most of its requests now opens
+        # its breaker, as "rate_limited", and Discogs' 429s too - tests/test_v0987_mb_busy_breaker.py; one busy
+        # request alone still does not)
+        self.mode["mb"] = 503
+        with self.assertRaises(ma.ProviderUnavailable) as e:
+            self.get("503-0")
+        self.assertEqual(e.exception.kind, "rate_limited")
+        self.assertEqual(self.live["mb"], 6)                             # its whole ladder really asked
+        self.mode["discogs"] = 429                                       # one Discogs busy request: neither
+        before = self.live["discogs"]
+        with self.assertRaises(ma.ProviderUnavailable) as e:
+            self.get("429-0", "discogs")
+        self.assertEqual(e.exception.kind, "rate_limited")
+        self.assertEqual(self.live["discogs"] - before, 6)
 
     def test_discogs_5xx_outage_trips_it_and_429_does_not(self):
+        # (since BRK-2, decision 64: one 429 ladder does not; 8 busy answers of 10 do, as "rate_limited")
         self.mode["discogs"] = 429
         with self.assertRaises(ma.ProviderUnavailable):
             self.get(1, "discogs")

@@ -1667,3 +1667,31 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
      the same trim. What the plugin links to is now kept (6 MB more), and the build stops if any of it is missing.
    Checked on the built AppImage: its window opens, and its own Qt plays a FLAC. Test:
    tests/test_v0810_packaged_assets.py (the order of these steps; the checks themselves run in every build).
+64. **A busy database is skipped for a while, the album decided from the other one (BRK-2; owner, 2026-12-13):**
+   "I am open to switching to Discogs only if MB is busy... as a fall back since it's taking so long to tag",
+   and the other way around, MusicBrainz preferred and Discogs refusing: "I'm open to going MusicBrainz only".
+   - **Why:** the owner's Great Sessions look-up took 544 s, 355 s of them MusicBrainz (198 s waiting out
+     retries, 109 s queued, 48 s answering), with 26 of every 30 MusicBrainz requests answered 503. Every request
+     sat through its own ladder of retries (up to 6 tries, 3 to 15 s apart); the outage breaker (S6) skipped a
+     host that did not answer, but never one that answered busy.
+   - **What:** a database busy to 8 of its last 10 answers (MusicBrainz 503/429, Discogs 429; Discogs' 503
+     stays an outage) opens the same breaker with kind "rate_limited": its uncached requests fail at once for
+     BREAKER_S (5 minutes), then one trial; a busy trial opens it 5 minutes more, an answer closes it with its
+     count started afresh. A request waiting out its retries stops when it opens. Saved and local answers still
+     count.
+   - **Policy unchanged:** a busy database is no verdict (OUT-1, HF-4, OUT-3): the preferred one busy, the album
+     takes the other one's album tags only, never its pressing; the other one busy, the preferred one's release
+     as found. The album says which database was busy and is looked up again (OUT-3, the watcher's
+     provider_error schedule). What changes is how long that takes, not what is written.
+   - **Supersedes** S6's "never after rate_limited" for these two hosts, and test_a_429_storm_never_trips_it's
+     expectation (amended, citing this decision). MusicBrainz's usual shedding of a fifth never opens it.
+   - **Independent review (2026-12-13):** no data-safety finding. A late busy answer could hold an open breaker
+     open longer or change its kind: answers while it is open are no longer counted (test). Its concern that
+     OUT-3's retry 30 s after a look-up would meet the breaker does not arise: the app and the watcher make an
+     Engine, so an Http and its breaker, for each look-up (test). Hence a busy database is found again by each
+     look-up's own requests (8 busy answers), not shared between a look-up and the watcher running beside it.
+   Tests: tests/test_v0987_mb_busy_breaker.py (`BRK2_*`: the count, a retry stopped, the trial, late answers,
+   a new look-up, the local data, Discogs' 429 and 5xx, three albums through the engine each way). Mutants: 7 of
+   8 killed; the survivor (counting Discogs' 503 as busy) changes nothing, as a 503 ladder opens the outage
+   breaker first.
+

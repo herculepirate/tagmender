@@ -227,6 +227,7 @@ Discogs answers with `python3 tools/discogs_local_oracle.py`.
 | no token / key | `missing_credentials` | that provider is skipped; the others still identify |
 | token rejected (401/403) | `missing_credentials` | as above |
 | HTTP 429, or MusicBrainz 503 after retries | `rate_limited` | album retried later (watcher: 10 min, growing) |
+| busy to 8 of its last 10 requests (MusicBrainz 503/429, Discogs 429; BRK-2) | `rate_limited`, the host skipped 5 minutes, then one trial | album decided from the other database (OUT-1, HF-4), retried later |
 | network errors, 5xx after retries | `<provider>_unavailable` | album retried later |
 | answer is not valid JSON | `<provider>_unavailable` (invalid response; cache entry dropped) | album retried later |
 | nothing found | `no_candidate` | unresolved; retried after `retry.after_days` |

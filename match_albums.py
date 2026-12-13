@@ -25,6 +25,7 @@ import copy
 import csv
 import http.client
 import io
+import collections
 import json
 import os
 import random
@@ -5535,14 +5536,24 @@ class Http:
     # (kind "outage": every attempt a network error or a 5xx that is no request to slow
     # down), the host's requests that miss the cache fail at once for BREAKER_S seconds,
     # instead of each sitting through its own 6-try ladder (about 10 minutes); then one real
-    # request is the trial. Never after "rate_limited": that is the host asking us to slow
-    # down, which the pacing does. A request skipped so is still that provider's outage:
+    # request is the trial. Never after one "rate_limited" give-up: that is the host asking us to
+    # slow down, which the pacing does (but see BRK-2 below: busy to most of its requests). A request skipped so is still that provider's outage:
     # the album is an error, retried later, never a no match.
+    # BRK-2 (owner, 2026-12-13: "switching to Discogs only if MB is busy... as a fall back", and
+    # "the other way around": Discogs refusing, MusicBrainz's answer goes on alone): a database
+    # busy (MusicBrainz 503/429, Discogs 429) to BUSY_OF of its last BUSY_WINDOW answers opens it
+    # too, as "rate_limited" - the album decided from the other database and the local data as
+    # OUT-1 / HF-4 have it (the preferred one busy: album-wide only; the other busy: the preferred
+    # one's release as found), looked up again later - and a request waiting out its retries
+    # then stops. MusicBrainz's usual shedding (about a fifth, SPD-13) never opens it.
     BREAKER_HOSTS = ("mb", "discogs")
     BREAKER_S = 300
+    BUSY_HOSTS = ("mb", "discogs")
+    BUSY_WINDOW, BUSY_OF = 10, 8
 
     def _breaker(self):
-        """(state, lock): state is {host: [open until, trial request under way]}."""
+        """(state, lock): state is {host: [open until, trial request under way, kind]} (kind "outage", or
+        "rate_limited" when BRK-2 opened it), and state["_busy"] {host: its last answers, True when busy}."""
         lock = self.__dict__.get("_breaker_lock")
         if lock is None:
             lock = self.__dict__.setdefault("_breaker_lock", threading.Lock())
@@ -5558,22 +5569,46 @@ class Http:
             st = state.get(host)
             if not st:
                 return False
-            until, trial = st
+            until, trial, *kind = st
+            kind = kind[0] if kind else "outage"
             if until > time.time() or trial:          # (another thread is making the trial)
                 left = max(0, int(until - time.time()))
-                raise ProviderUnavailable(host, "outage", "skipped: it gave up on an earlier request; "
-                                          + (f"asked again in {left} s" if left else "a trial request is under way"))
+                why = (f"skipped: busy to {self.BUSY_OF} of its last {self.BUSY_WINDOW} requests; "
+                       if kind == "rate_limited" else "skipped: it gave up on an earlier request; ")
+                raise ProviderUnavailable(host, kind, why + (f"asked again in {left} s" if left
+                                                             else "a trial request is under way"))
             st[1] = True
             return True
 
-    def _breaker_trip(self, host):
+    def _breaker_trip(self, host, kind="outage"):
         if host not in self.BREAKER_HOSTS:
             return
         state, lock = self._breaker()
         with lock:
-            state[host] = [time.time() + self.BREAKER_S, False]
-        _tell(f"    {host} is not answering: its uncached requests are skipped for "
-              f"{self.BREAKER_S // 60} minutes, then tried again")
+            state[host] = [time.time() + self.BREAKER_S, False, kind]
+            state.setdefault("_busy", {}).pop(host, None)        # (counted afresh once it is closed)
+        _tell(f"    {host} is {'busy' if kind == 'rate_limited' else 'not answering'}: its uncached requests are "
+              f"skipped for {self.BREAKER_S // 60} minutes, then tried again")
+
+    def _busy_note(self, host, busy, trial=False) -> bool:
+        """BRK-2: one answer of HOST (busy: 503/429; else an answer, a 404 too) counted; True when this
+        answer opened the breaker (or a busy trial opened it again)."""
+        if host not in self.BUSY_HOSTS:
+            return False
+        state, lock = self._breaker()
+        with lock:
+            st = state.get(host) or [0, False]
+            was_busy = st[2:3] == ["rate_limited"]
+            if not trial and st[0] > time.time():
+                # (open already - another request opened it meanwhile: a busy request stops too; its
+                # answer is not counted, so late answers never hold it open longer nor change its kind)
+                return bool(busy and was_busy)
+            seen = state.setdefault("_busy", {}).setdefault(host, collections.deque(maxlen=self.BUSY_WINDOW))
+            seen.append(bool(busy))
+            opened = busy and (trial and was_busy or sum(seen) >= self.BUSY_OF)
+        if opened:
+            self._breaker_trip(host, "rate_limited")
+        return opened
 
     def _breaker_trial_done(self, host):
         """The trial request finished: closed, unless it gave up again (re-tripped)."""
@@ -5860,6 +5895,7 @@ class Http:
                 with open_kept(urllib.request.Request(url, headers=headers), timeout) as r:
                     body = r.read().decode("utf-8")
                 _PACE_LOG.note(limit, "ok", time.time() - asked)
+                self._busy_note(host, False)
                 if host not in self.ANSWER_CHECKED:
                     down.pop(host, None)
                 if host == "mb":                           # every answer wears the 503 slow-down off
@@ -5877,6 +5913,7 @@ class Http:
             except urllib.error.HTTPError as e:
                 _PACE_LOG.note(limit, "not found" if e.code == 404 else "busy" if e.code in (429, 503) else "failed")
                 if e.code == 404:
+                    self._busy_note(host, False)
                     self._health(host)                     # an answer: there is no such thing
                     if host == "mb":
                         self._missing(key, time.time())
@@ -5896,6 +5933,8 @@ class Http:
                     else:
                         pause = retry_after(e.headers) or 15 * (attempt + 1)
                     pause += random.uniform(0, 1)                   # jitter: parallel runs do not retry in step
+                    if last_kind == "rate_limited" and self._busy_note(host, True, trial):
+                        break                                       # (BRK-2: opened - no more waits now)
                     if attempt == attempts - 1:
                         # giving up: no sleep now, but the host's next request still waits the
                         # pause out (the pacing wait is delay - (now - last))

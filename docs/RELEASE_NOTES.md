@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.9.42
+
+**A busy database no longer holds up the look-up** (BRK-2)
+- When MusicBrainz or Discogs answers "busy" to 8 of its last 10 requests, TagMender stops asking it for 5 minutes, then tries one request; the local copies of both databases on this computer still answer.
+- MusicBrainz busy: the album is decided from Discogs. Discogs busy while MusicBrainz is preferred: MusicBrainz's answer is used on its own. As before, the other database's answer gives album tags only and no pressing, the notes say which database was busy, and the album is looked up again later.
+- MusicBrainz's usual turning away of about one request in five never stops it being asked.
+
 ## 0.9.41
 
 **Box sets** (SET-1, SET-3, TOC-6, DSC-24, LKP-2)

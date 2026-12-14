@@ -1694,4 +1694,32 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    a new look-up, the local data, Discogs' 429 and 5xx, three albums through the engine each way). Mutants: 7 of
    8 killed; the survivor (counting Discogs' 503 as busy) changes nothing, as a 503 ladder opens the outage
    breaker first.
-
+65. **One CD split into two folders is one album of it (DSC-25; mine, 2026-12-13, open to the owner):** the owner,
+   on Miles Davis "2009 - Legrand Jazz + Ascenseur Pour L'Echafaud" ("Disc Legrand Jazz" tracks 1-11, "Disc
+   Ascenseur Pour L'Echafaud" tracks 12-21, one rip log of 21 tracks): "Why is it asking me various other
+   choices? There is a single choice that is there in the covers."
+   - **Why:** the Ascenseur half was proven to be the 2009 CD (Discogs 6390588) by its scans' barcode, tracks 1-11
+     missing; the Legrand Jazz half was planned alone as the 1958 LP, Partial, and the app offered other releases
+     for it. DSC-22 lets a proven release claim its sibling folders only as its other discs, and here both are the
+     same disc.
+   - **What:** in a set of two folders (DSC-22's "titled" shape), the folder matched for sure to a one-disc release,
+     its match resting on its own copy (barcode, catalogue number or disc ID), holding one run of its tracks with
+     the others all before or all after, claims the other folder when that folder holds exactly as many files as
+     the tracks it lacks, the parent folder's name names the release, and the other folder names no other release
+     (by another tagger's IDs, by its own match resting on its own copy, or by its tags' own codes or year), and
+     unless its own copy proves the CD too, its files are the lacking tracks to the second. The two are read as the one disc and
+     kept only when the whole is that release, exact, every track there and every length agreeing; else each
+     folder is planned alone, as before. Never on lengths alone; never more than two folders.
+   - **Unchanged:** the release tiers (1b 4a). The pressing is the one the copy's barcode proves; the other half
+     is that pressing's own tracks, shown by the parent's name, the count and every length.
+   - **Independent review (2026-12-13):** no wrong write found; one policy point, taken: the half without its own
+     proof joined on the name, the count and lengths within the matcher's 3 s, so a rip of another pressing of the
+     same album under a folder named as the CD could join. Now that half must be the lacking tracks to the second
+     (TIGHT_S, by title, in order) and its tags must not show another release (_separate_releases: its own
+     barcode, catalogue number or year) - unless its own copy proves the same CD too (both halves' scans: joined).
+     A split numbered from 1 in each folder interleaves when read as one disc, fails the lengths and stays apart
+     (missed, never wrong).
+   Tests: tests/test_v0988_dsc25_split_disc.py (`DSC25_*`: the join either way round, both halves proven,
+   idempotent, a parent not named so, a half proving another release, other lengths, lengths 2 s off, another
+   year, another tagger's IDs, no copy proof, a track too many). Mutants: 9 of 10 killed; the survivor (the early
+   file count) is covered by the whole's own track check after it.

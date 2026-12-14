@@ -2393,7 +2393,7 @@ def _index_set_groups(eng, groups, found, path) -> list:
         try:
             hyps = release_index.releases_any_order(conn, lengths, loose=True)
         except Exception as exc:                         # noqa: BLE001 - a broken index: as before
-            eng.log.info("%s: the release index could not be read: %s", parent, exc)
+            eng._logger().info("%s: the release index could not be read: %s", parent, exc)
             continue
         tag_artists = {_first(ex.read_meta(g.files[0]), "albumartist") or _first(ex.read_meta(g.files[0]), "artist")
                        for g in members if g.files}
@@ -2417,11 +2417,11 @@ def _index_set_groups(eng, groups, found, path) -> list:
             against = _disc_ids_against(conn, h, media, ids, parent) if any(ids) else ""
             off = _numbered_against(discs, h)
             if off:
-                eng.log.info("%s: %d of its folders' discs fit '%s' (%s) by their lengths, but %s: not joined "
+                eng._logger().info("%s: %d of its folders' discs fit '%s' (%s) by their lengths, but %s: not joined "
                              "(SET-0)", parent, len(h["mapping"]), h.get("title"), h["gid"], off)
                 continue
             if against:
-                eng.log.info("%s: %d of its folders' discs fit '%s' (%s) by their lengths, but %s: not joined "
+                eng._logger().info("%s: %d of its folders' discs fit '%s' (%s) by their lengths, but %s: not joined "
                              "(SET-3)", parent, len(h["mapping"]), h.get("title"), h["gid"], against)
                 continue
             bigger.append(mine)
@@ -2443,7 +2443,7 @@ def _index_set_groups(eng, groups, found, path) -> list:
                 alike = [dict(x, mapping={j: x["mapping"][i] for j, i in enumerate(idx)}) for x in hyps
                          if x is not h and set(x["mapping"]) == set(idx)]
                 if _part_tags_other_album(conn, sub, [(discs[i][0], discs[i][1]) for i in idx], [sub] + alike):
-                    eng.log.info("%s: %d of its folders' discs are discs of '%s' (%s) but their files are tagged "
+                    eng._logger().info("%s: %d of its folders' discs are discs of '%s' (%s) but their files are tagged "
                                  "as another album: not joined (SET-1, A1)", parent, len(idx), h.get("title"),
                                  h["gid"])
                     continue
@@ -2463,7 +2463,7 @@ def _index_set_groups(eng, groups, found, path) -> list:
         if pick is None:
             best = hyps[0] if hyps else None
             if best and len({discs[i][2] for i in best["mapping"]}) >= 2:
-                eng.log.info("%s: %d of its %d discs are in '%s' (%s) in the release index, %d of its discs missing: "
+                eng._logger().info("%s: %d of its %d discs are in '%s' (%s) in the release index, %d of its discs missing: "
                              "not joined", parent, best["matched"], len(discs), best.get("title"), best.get("gid"),
                              len(best["missing"]))
             continue
@@ -2495,7 +2495,7 @@ def _index_set_groups(eng, groups, found, path) -> list:
                 g.siblings, g.set_folder, g.set_shape = [], None, ""
         for g in joined:
             g.siblings, g.set_folder, g.set_shape, g.index_set = joined, parent, "index", info
-        eng.log.info("%s: %d albums, %d discs, are '%s' (%s) by their discs' lengths (SET-1)%s%s", parent,
+        eng._logger().info("%s: %d albums, %d discs, are '%s' (%s) by their discs' lengths (SET-1)%s%s", parent,
                      len(joined), len(mapping), h.get("title"), h["gid"],
                      f", discs {', '.join(map(str, h['missing']))} missing" if h["missing"] else "",
                      f"; also {len(alts)} other release(s) holding them all" if alts else "")
@@ -5223,6 +5223,8 @@ class Engine:
                 if kept.get("joined") and len(kept["members"]) == len(parts):
                     return kept
                 got = self._claim(folder, parts, per, named_only=True)
+                if got is None and not kept.get("joined"):
+                    got = self._claim_split(folder, parts, per)          # DSC-25: one CD in two folders
                 if got is None:
                     return kept if kept.get("joined") else self._alone_discs(parts, out)
             else:
@@ -5238,6 +5240,8 @@ class Engine:
         prop, mapping, how = got
         names = ", ".join(f"'{d.name}' -> disc {n}" for d, n in sorted(mapping.items(), key=lambda x: x[1]))
         note = f"one release, {len(mapping)} discs: {names} ({_release_words(prop)}{how})"
+        if len(mapping) > 1 and len(set(mapping.values())) == 1:
+            note = f"one release, one CD in {len(mapping)} folders: {how}"          # (DSC-25)
         members = {i for i, part, _ps in per if {Path(f).parent for f in part.files} <= set(mapping)}
         left = []
         for i, part, ps in per:
@@ -6218,6 +6222,115 @@ class Engine:
     def _complete(p) -> bool:
         """DSC-10: an album matched to a release it holds whole (no track of it missing)."""
         return p.status == "identified" and "incomplete_album" not in (p.reason_codes or [])
+
+    def _fits_run(self, part, cand, positions) -> bool:
+        """DSC-25: PART's files, in their track order, are the release cand's tracks at POSITIONS
+        (1-based, one disc) - each title agreeing and each length within TIGHT_S of the listed one
+        (a track listing no length fits none)."""
+        d = next(iter({Path(f).parent for f in part.files}))
+        mine = {str(f) for f in part.files}
+        album = ma.read_album(d, d.parent.name, d.name)
+        tracks = [t for t in album.get("tracks") or [] if str(t.get("path")) in mine]
+        ct = [t for t in cand.get("tracks") or [] if int(t.get("disc") or 1) == 1]
+        if len(tracks) != len(mine) or len(tracks) != len(positions) or max(positions, default=0) > len(ct):
+            return False
+        want = [ct[n - 1] for n in positions]
+        return all(mc.track_titles_agree(a.get("title"), b.get("title")) and float(b.get("secs") or 0) > 0
+                   and float(a.get("secs") or 0) > 0 and abs(float(a["secs"]) - float(b["secs"])) <= self.TIGHT_S
+                   for a, b in zip(tracks, want))
+
+    def _claim_split(self, folder: Path, parts, per):
+        """DSC-25 (decision 65): one CD split into two folders of a folder named as that CD
+        ("2009 - Legrand Jazz + Ascenseur Pour L'Echafaud": "Disc Legrand Jazz" its tracks 1-11,
+        "Disc Ascenseur Pour L'Echafaud" its tracks 12-21). The folder matched for sure (_sure) to a
+        release of one audio disc, resting on its own copy (_own_proof: its barcode, catalogue number
+        or disc ID), whose tracks it holds only in part - one run of them, the others all before or
+        all after it - claims the other folder when that folder's files are as many as the tracks
+        it lacks, the parent's name names the release (_names_release), and the other folder names
+        no other release: not by IDs another tagger wrote (_foreign_ids), not by its own match
+        resting on its own copy, nor by its tags showing a release apart (_separate_releases: its
+        own barcode, catalogue number or year). Unless its own copy proves the same release too
+        (both halves' scans), its files are the lacking tracks to the second (TIGHT_S, as a disc's
+        table of contents gives them) and by title, in order. The two are read as the one disc
+        (Engine._forced, every file on disc 1, in the order the files' own track numbers give -
+        a split numbered from 1 in each folder interleaves and fails the lengths: never joined)
+        and kept only when the whole is that release, exact, every track there and every length
+        agreeing - never a pressing the copy does not prove. Then (its Proposal, {folder: 1}, the
+        words for the note) - or None."""
+        if len(parts) != 2 or len(per) != 2 or any(len(ps) != 1 for _i, _part, ps in per):
+            return None
+        dirs = {i: {Path(f).parent for f in part.files} for i, part, _ps in per}
+        if any(len(d) != 1 for d in dirs.values()) or len({next(iter(d)) for d in dirs.values()}) != 2:
+            return None
+
+        def first(t, k):
+            return str((t.get(k) or [""])[0]).partition("/")[0].strip()
+        claims = []
+        for i, part, (p,) in per:
+            key = self._release_of(p)
+            if key is None or not self._sure(p) or self._complete(p) or not self._own_proof(p, key[0]):
+                continue
+            ts = p.targets or []
+            nums = [first(t, "tracknumber") for t in ts]
+            if len(ts) != len(p.files or []) or not all(n.isdigit() for n in nums) or \
+                    {first(t, "discnumber") or "1" for t in ts} != {"1"} or \
+                    {first(t, "totaldiscs") or "1" for t in ts} != {"1"}:
+                continue                                 # (a release of one audio disc only)
+            totals = {first(t, "totaltracks") for t in ts}
+            if len(totals) != 1 or not next(iter(totals)).isdigit():
+                continue
+            total, own = int(next(iter(totals))), sorted(int(n) for n in nums)
+            if own != list(range(own[0], own[-1] + 1)) or len(own) >= total or own[0] != 1 and own[-1] != total:
+                continue                                 # (its tracks one run, the others before or after)
+            claims.append((i, part, p, key, own, total))
+        both = len(claims) == 2 and claims[0][3] == claims[1][3] and \
+            not set(claims[0][4]) & set(claims[1][4]) and claims[0][5] == claims[1][5]
+        if len(claims) != 1 and not both:
+            return None                                  # (both halves proven: the same CD, its runs apart)
+        i, part, p, key, own, total = claims[0]
+        j, other, (q,) = next((j, o, ps) for j, o, ps in per if j != i)
+        if len(other.files) != total - len(own):
+            return None
+        cand = self._release_cand(*key)
+        if not cand:
+            return None
+        if any(not self._same_key(key, x, cand) for x in self._foreign_ids(other.files)):
+            return None                                  # (another tagger's IDs name another release)
+        if self._own_proof(q, key[0]) and not self._same_release(key, q, cand):
+            return None                                  # (its own copy proves another release)
+        if _separate_releases([part, other]):
+            return None                                  # (their own codes or years: two releases)
+        if not both and not self._fits_run(other, cand, [n for n in range(1, total + 1) if n not in own]):
+            self.log.info("%s: '%s' is not the tracks %s lacks to the second: its two folders planned alone",
+                          folder, Path(other.files[0]).parent.name, key[1])
+            return None
+        if not _names_release(folder.name, cand.get("title") or "", cand.get("year") or "", cand.get("label") or "",
+                              tuple(cand.get("catnos") or ()) + tuple(cand.get("barcodes") or ())):
+            self.log.info("%s: not named as %s: its two folders planned alone", folder, key[1])
+            return None
+        before = own[0] != 1                             # (the other folder's tracks come first)
+        lead, tail = (other, part) if before else (part, other)
+        files = list(lead.files) + list(tail.files)
+        mapping = {next(iter(dirs[i])): 1, next(iter(dirs[j])): 1}
+        ref = f"https://musicbrainz.org/release/{key[1]}" if key[0] == "mb" else \
+            f"https://www.discogs.com/release/{key[1]}"
+        prop = self._forced(Group(folder, files, []), ref, discs=mapping, claimed=p, release=key)
+        if prop.status != "identified" or planmod.tier_of(prop) != "exact" or not self._complete(prop) or \
+                not getattr(prop, "all_lengths", False) or len(prop.files or []) != total:
+            self.log.info("%s: its two folders are not %s whole, every length agreeing: planned alone", folder, key[1])
+            return None
+        if not self._sure(prop):
+            # (scored as one album its title is the CD's, which one half's tags do not carry: proven
+            # by the claiming half's copy and every length of the whole)
+            prop.confidence = max(float(prop.confidence or 0), float(p.confidence or 0))
+        n_lead = len(lead.files)
+        how = (f"'{Path(lead.files[0]).parent.name}' -> tracks 1-{n_lead}, "
+               f"'{Path(tail.files[0]).parent.name}' -> tracks {n_lead + 1}-{total} "
+               f"({_release_words(prop)}; proven by '{Path(part.files[0]).parent.name}', every length agreeing: DSC-25)")
+        prop.evidence = list(prop.evidence or []) + [
+            f"one CD in 2 folders: '{Path(part.files[0]).parent.name}' proves it by its own copy, "
+            f"'{Path(other.files[0]).parent.name}' holds the {len(other.files)} tracks it lacks (DSC-25)"]
+        return prop, mapping, how
 
     def _claim(self, folder: Path, parts, per, named_only=False):
         """DSC-10 (A): a folder matched for sure (_sure) to a release of more audio discs than it
@@ -13826,10 +13939,12 @@ def _dedupe_tracklist(tracklist, dm):
 
 def discogs_without_repeats(doc, dm=None):
     """A Discogs release or master (a copy) whose release and track credits name each artist
-    once (dedupe_discogs_artists)."""
+    once (dedupe_discogs_artists), its title without spaces around it (DGT-1)."""
     if not isinstance(doc, dict):
         return doc
     out = dict(doc)
+    if isinstance(doc.get("title"), str) and doc["title"] != doc["title"].strip():
+        out["title"] = doc["title"].strip()             # DGT-1: " Legrand Jazz + ..." (Discogs 6390588)
     if doc.get("artists"):
         out["artists"] = dedupe_discogs_artists(doc["artists"], dm)
         if len(out["artists"]) < len(doc["artists"]) and doc.get("artists_sort") and dm is not None:

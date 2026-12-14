@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.9.43
+
+**One CD split into two folders is one album** (DSC-25)
+- A CD you split into two folders, inside a folder named after it ("2009 - Legrand Jazz + Ascenseur Pour L'Echafaud": "Disc Legrand Jazz" and "Disc Ascenseur Pour L'Echafaud"), is tagged as that one CD when one half's scans prove it (its barcode) and the other half's tracks are the ones it lacks, to the second. Before, the half without scans was looked up alone, as another album, and other releases were offered for it.
+
+**Fixes**
+- The Needs Attention list no longer fails on a folder recognised as a box set by its discs' lengths (LOG-1).
+- A Discogs title listed with a space in front (" Legrand Jazz + ...") is written without it, in the tags and the folder name (DGT-1).
+
 ## 0.9.42
 
 **A busy database no longer holds up the look-up** (BRK-2)

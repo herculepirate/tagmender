@@ -1781,5 +1781,64 @@ class TitleSpellings(Base):
         self.assertEqual(p.targets[0].get("title"), ["Condemned to the Gallows"])   # MusicBrainz's
 
 
+class BRK3_PartialFromDiscogsWhileMusicBrainzBusy(Base):
+    """BRK-3: MusicBrainz busy while the album's tags are gathered - the album Discogs establishes
+    is tagged from Discogs alone (never left to the web or the recordings' tier)."""
+
+    def entries(self):
+        return [("mb", "mb-a", 90.0), ("mb", "mb-b", 90.0), ("discogs", "901", 90.0), ("discogs", "902", 90.0)]
+
+    def http(self, busy=True):
+        class Busy(FakeHttp):
+            def get_json(self, url, host):
+                if host == "mb" and busy:
+                    raise ma.ProviderUnavailable("mb", "rate_limited", "skipped: busy to 8 of its last 10 requests")
+                return super().get_json(url, host)
+        return Busy(mb=[mb_release("mb-a"), mb_release("mb-b")], dg=[dg_release(901), dg_release(902)],
+                    masters=[dg_master(500)],
+                    versions={500: {"versions": [{"id": 901}, {"id": 902}], "pagination": {"pages": 1}}})
+
+    def out(self):
+        entries = self.entries()
+        alts = [f"{s}:{i} {c} Band P - Album P (2005)" for s, i, c in entries]
+        return dict(review(dict(MB_BEST, confidence=90.0), alts=alts), pool=pool_of(*entries))
+
+    def test_BRK3_discogs_master_album_tags(self):
+        _e, p, _d = self.run_partial(self.http(), self.out())
+        self.assertEqual((p.status, p.tier, p.provider), ("identified", "partial", "discogs"))
+        t = p.targets[0]
+        self.assertEqual(t["discogs_master_id"], ["500"])
+        self.assertEqual(t["album"], ["Album P"])
+        for k in PRESSING_ALL:
+            self.assertNotIn(k, t)
+        self.assertNotIn("musicbrainz_albumid", t)
+        self.assertTrue(any("BRK-3" in w for w in p.why), p.why)
+        self.assertEqual(p.provider_errors.get("musicbrainz"), "rate_limited")      # (looked up again)
+
+    def test_BRK3_another_discogs_album_as_good_still_refuses(self):
+        http = self.http()
+        http.dg[903] = dg_release(903, artist="Band Q", master=600)      # (another band's album, as good)
+        http.masters[600] = dg_master(600, artist="Band Q")
+        entries = self.entries() + [("discogs", "903", 90.0)]
+        alts = [f"{s}:{i} {c} Band P - Album P (2005)" for s, i, c in entries]
+        out = dict(review(dict(MB_BEST, confidence=90.0), alts=alts), pool=pool_of(*entries))
+        eng, p, _d = self.run_partial(http, out)
+        self.assertNotEqual((p.tier, p.provider), ("partial", "discogs"))
+        self.assertIn("fits about as well", self.logged(eng))           # (refused by the rival, no crash)
+        self.assertNotIn("partial tags from Discogs for", self.logged(eng))
+
+    def test_BRK3_a_musicbrainz_album_clearly_better_is_not_decided_without_it(self):
+        entries = [("mb", "mb-a", 99.0), ("discogs", "901", 80.0), ("discogs", "902", 80.0)]
+        alts = [f"{s}:{i} {c} Band P - Album P (2005)" for s, i, c in entries]
+        out = dict(review(dict(MB_BEST, confidence=99.0), alts=alts), pool=pool_of(*entries))
+        _e, p, _d = self.run_partial(self.http(), out)
+        self.assertFalse(any("BRK-3" in w for w in p.why or ()), p.why)
+        self.assertNotEqual((p.tier, p.provider), ("partial", "discogs"))
+
+    def test_BRK3_musicbrainz_answering_is_unchanged(self):
+        _e, p, _d = self.run_partial(self.http(busy=False), self.out())
+        self.assertFalse(any("BRK-3" in w for w in p.why or ()), p.why)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7446,6 +7446,21 @@ class Engine:
                 self.log.warning("partial tags for %s: %s", g.folder, exc)
                 errors[{"mb": "musicbrainz"}.get(exc.host, exc.host)] = exc.kind
                 p = None
+                if exc.host == "mb":
+                    # BRK-3: MusicBrainz busy or down while the album's tags are gathered - the album
+                    # Discogs establishes is tagged from Discogs alone (BRK-2, OUT-1: looked up again)
+                    try:
+                        p = self._partial_from_discogs(out, album, files, base)
+                    except ma.ProviderUnavailable as exc2:
+                        self.log.warning("partial tags from Discogs for %s: %s", g.folder, exc2)
+                        p = None
+                    except Exception as exc2:
+                        self.log.warning("partial tags from Discogs for %s failed: %s", g.folder, exc2)
+                        p = None
+                    if p:
+                        words = ("MusicBrainz did not answer: the album's tags are Discogs' alone, "
+                                 "MusicBrainz's releases not compared (BRK-3)")
+                        p.why = list(p.why or []) + [words]
             except Exception as exc:                      # never more than the fallback it is
                 self.log.warning("partial tags for %s failed: %s", g.folder, exc)
                 p = None
@@ -10326,6 +10341,33 @@ class Engine:
             names |= {str(tr.get("title") or "") for m in (rel or {}).get("media") or [] for tr in m.get("tracks") or []}
         folded = {mc.fold(x): x for x in names if x}
         return {i: folded[mc.fold(files[i]["title"])] for i in odd if mc.fold(files[i]["title"]) in folded}
+
+    def _partial_from_discogs(self, out, album, files, base):
+        """BRK-3: _partial with MusicBrainz left out - its candidates dropped from the matcher's
+        pool, the best Discogs candidate the anchor, nothing asked of MusicBrainz - for an album
+        whose MusicBrainz look-up failed while its tags were gathered. None when Discogs cannot
+        be read, the result has no pool, or holds no Discogs candidate; otherwise as _partial."""
+        if not self._can_read("discogs") or not isinstance(out.get("pool"), list):
+            return None
+        best = out.get("best") or {}
+        pool = [e for e in out["pool"] if str(e).startswith("discogs:")]
+        ranked = [x for x in (_pool({"pool": pool}, {}) or []) if x[0] == "discogs"]
+        if not ranked:
+            return None
+        top_mb = max([c for s, _i, c in (_pool(out, best) or []) if s == "mb"], default=None)
+        if top_mb is not None and top_mb - ranked[0][2] >= float(self.cfg["auto_min_margin"]):
+            # (a MusicBrainz candidate clearly better than every Discogs one is the matcher's own
+            # album: not decided without it - looked up again, review 2026-12-14)
+            return None
+        if best.get("source") != "discogs":
+            _src, rid, score = ranked[0]
+            best = {"source": "discogs", "id": rid, "confidence": score}
+        view = copy.copy(self)                       # (this look-up only: other threads keep MusicBrainz)
+        view.use_mb = False
+        for memo in ("_members_memo", "_band_ids_memo"):
+            if memo in view.__dict__:                # (never filled with answers given without MusicBrainz)
+                setattr(view, memo, {})
+        return view._partial(dict(out, best=best, pool=pool), album, files, base)
 
     def _can_read(self, src) -> bool:
         if src == "mb":

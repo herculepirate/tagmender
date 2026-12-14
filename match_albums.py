@@ -10458,8 +10458,15 @@ def _investigate_codes(http, base, album, cfg, dm, mb_res, dg_res, final, text, 
         if use_mb:
             try:
                 found["mb"] = mb_search(http, probe, cfg)
-            except Exception:
+            except ProviderUnavailable as exc:
                 # (BAR-4: a barcode whose search failed is never "on no release")
+                album["investigation_search_failed"] = True
+                if not use_discogs:
+                    raise
+                # INV-2: MusicBrainz busy or down is no reason not to ask Discogs (OUT-1, BRK-2)
+                notes.append(f"MusicBrainz search of codes from the investigation failed ({exc}); "
+                             "Discogs asked")
+            except Exception:
                 album["investigation_search_failed"] = True
                 raise
         if use_discogs:
@@ -10508,8 +10515,15 @@ def _investigate_codes(http, base, album, cfg, dm, mb_res, dg_res, final, text, 
     have = {c["id"] for c in found["mb"]} | {s["cand"]["id"] for s in (mb_res or {}).get("scored", [])}
     for rid in mb_ids:
         if use_mb and rid not in have:
-            det = http.get_json(f"https://musicbrainz.org/ws/2/release/{rid}"
-                                f"?inc=recordings+artist-credits+labels+url-rels&fmt=json", "mb")
+            try:
+                det = http.get_json(f"https://musicbrainz.org/ws/2/release/{rid}"
+                                    f"?inc=recordings+artist-credits+labels+url-rels&fmt=json", "mb")
+            except ProviderUnavailable as exc:
+                if not use_discogs:
+                    raise
+                # INV-2 (OUT-1): a release MusicBrainz cannot give now is not compared
+                notes.append(f"MusicBrainz lookup failed ({exc}); a release it holds was not compared")
+                break
             if det:
                 found["mb"].append(mb_candidate(det))
     # (a barcode only typed in the notes or a saved page is searched, never your copy's own)

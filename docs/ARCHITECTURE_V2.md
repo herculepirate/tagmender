@@ -1723,3 +1723,33 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
    idempotent, a parent not named so, a half proving another release, other lengths, lengths 2 s off, another
    year, another tagger's IDs, no copy proof, a track too many). Mutants: 9 of 10 killed; the survivor (the early
    file count) is covered by the whole's own track check after it.
+66. **A busy MusicBrainz never stops Discogs' search of the scans' codes, nor Discogs' album tags (INV-2, BRK-3,
+   WEB-6; mine, 2026-12-14, open to the owner):** the owner's job of 2026-12-14 left five Miles
+   Davis albums under "Needs your decision" with pressings to choose from. Two of them ("Modern Jazz Giants",
+   "Miles Davis And Horns" [Remastered Prestige]) are discs of the 14-CD box All Miles - The Prestige Albums
+   (Discogs 2259979): their files carry the box's barcode, their scans the box's art with each disc's own code.
+   MusicBrainz answered busy to most requests that day (BRK-2): the investigation's MusicBrainz search of the
+   codes raised, ending it before Discogs was asked; an album's album-only tags, MusicBrainz busy, fell to a web
+   shop's tags or the recordings' tier; a web credit's split, MusicBrainz busy, failed the whole look-up.
+   - **What:** INV-2: MusicBrainz busy in the investigation is noted and Discogs asked (BAR-4 still records the
+     failed search). BRK-3: MusicBrainz busy while
+     an album's album-only tags are gathered - Discogs' album tags alone (it fell to the web or the recordings'
+     tier: Early Minor, In Person at the Blackhawk). WEB-6: a web credit's split no longer fails the look-up
+     when MusicBrainz is busy.
+   - **Unchanged:** the release tiers (1b 4a); a box's disc is still that disc of the release the barcode proves,
+     its tracks by count, title and lengths.
+   - **Tried and withdrawn the same day - BOX-6** (`_box_disc` taking LEN-1's sleeve times, Discogs listing the
+     box's lengths up to 4 s short): it made the box a rival as good as the one-disc LP, so with MusicBrainz busy
+     BRK-3 refused Discogs' album tags and the album fell to a web shop's tags. It needs the box to win on the
+     files' own barcode first (below).
+   - **Not fixed here:** a box whose listing swaps two lengths ("Horns": Blue Room and its alternate take) or has a
+     typo (The New Miles Davis Quintet: two tracks 37 and 44 s off) is still not recognised as the disc. The box's
+     scans in every disc folder print the other discs' own codes (Discogs lists them as "Other, Disc N"), read
+     as a barcode against the box; and the files' own barcode tag (the box's, 600753217566) does not yet make
+     the box win over the one-disc LP: Modern Jazz Giants stays album-only (ORG-1) - open. Double Image (a
+     download whose UPC is on no database) is album-only by 1b 4a.
+   Tests: tests/test_v0989_inv_mb_busy.py (`INV2_*`, `WEB6_*`), tests/test_partial.py (`BRK3_*`).
+   - **Independent review (2026-12-14):** no wrong write. Taken: a MusicBrainz candidate better than every Discogs
+     one by the auto margin is the matcher's own album, so BRK-3 does not decide without it
+     (`BRK3_a_musicbrainz_album_clearly_better_*`); the engine copy BRK-3 uses starts with empty band memos, so
+     nothing computed without MusicBrainz is kept for other albums; the rival test asserts the refusal itself.

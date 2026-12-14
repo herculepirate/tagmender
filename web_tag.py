@@ -629,9 +629,15 @@ def album_artists(http, cand, cache) -> list:
     whole credit as one artist of this album, it is not split. Kept in cand["album_artists"]."""
     credit = cand.get("artist") or ""
     parts = _each_once([a.strip() for a in re.split(_CREDIT_SPLIT, credit) if a.strip()])
-    if len(parts) > 1 and http is not None and mb_artist_id(http, credit, cache, cand.get("title") or "",
-                                                            cand.get("year")):
-        parts = [credit]
+    if len(parts) > 1 and http is not None:
+        try:
+            whole = mb_artist_id(http, credit, cache, cand.get("title") or "", cand.get("year"))
+        except ma.ProviderUnavailable:
+            # (OUT-1: MusicBrainz busy or down says nothing of the credit: split as when it knows
+            # no such artist, the album still tagged - never the whole look-up failed; WEB-6)
+            whole = ""
+        if whole:
+            parts = [credit]
     cand["album_artists"] = parts or [credit]
     return cand["album_artists"]
 

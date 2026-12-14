@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.9.44
+
+**MusicBrainz busy no longer stops Discogs** (INV-2, BRK-3, WEB-6)
+- When MusicBrainz refuses requests, the codes read off your scans are still searched on Discogs. Before, the whole search of the scans stopped and Discogs was never asked.
+- An album whose album-only tags could not be gathered because MusicBrainz was busy now gets Discogs' album tags (title, credits, master), looked up again later. Before, it fell to a web shop's tags or to song-by-song tags. Not when MusicBrainz had clearly the better match.
+- A web album credited to several names ("A & B") no longer fails the whole look-up when MusicBrainz is busy.
+
+**Known, not fixed yet**
+- Discs of a box kept as separate albums (All Miles - The Prestige Albums) are not yet tagged as the box's discs when the box's barcode is in the files but its scans print each disc's own code.
+
 ## 0.9.43
 
 **One CD split into two folders is one album** (DSC-25)

@@ -7072,6 +7072,23 @@ def discogs_discs(rel, dm):
     return out, media
 
 
+_DISC_WORD = re.compile(r"\b(?:disc|cd)\s*\d+", re.I)
+
+
+def disc_codes_of(rel) -> list:
+    """BAR-20: a Discogs box's own per-disc codes - identifiers of type "Other" described as a
+    disc ("Disc 7", "CD 2") whose value is a valid barcode (All Miles - The Prestige Albums,
+    2259979: fourteen of them, one a disc). Sorted, as written (spaces left out)."""
+    out = set()
+    for i in rel.get("identifiers") or ():
+        if i.get("type") != "Other" or not _DISC_WORD.search(str(i.get("description") or "")):
+            continue
+        digits = re.sub(r"\D", "", str(i.get("value") or ""))
+        if len(digits) in (12, 13) and mc.valid_barcode(digits):
+            out.add(digits)
+    return sorted(out)
+
+
 def discogs_candidate(rel, dm, whole_works=False):
     # The credit exactly as the plugin writes it (format_artist_credit honours
     # Discogs' "credited as" names and join words), plus the canonical names,
@@ -7170,7 +7187,8 @@ def discogs_candidate(rel, dm, whole_works=False):
                    if l.get("catno") and str(l["catno"]).casefold() != "none"},
         "catno_shown": ", ".join(dict.fromkeys(l["catno"] for l in labels
                                                if l.get("catno") and str(l["catno"]).casefold() != "none")),
-        "barcodes": barcodes, "disc_count": disc_count, "tracks": tracks, "disc_titles": disc_titles,
+        "barcodes": barcodes, "disc_codes": disc_codes_of(rel), "disc_count": disc_count, "tracks": tracks,
+        "disc_titles": disc_titles,
         # CAT-7: the numbers it lists among its "Other" identifiers - a set's discs' own product
         # numbers ("0602557093414": Enigma - The Fall Of A Rebel Angel, disc 2) - distinctive only
         "other_codes": {k for k in (mc.norm_code(i["value"]) for i in rel.get("identifiers", [])

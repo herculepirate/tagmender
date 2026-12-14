@@ -1178,6 +1178,48 @@ def _track_order(f):
     return (num("discnumber"), num("tracknumber"), ma._natural_key(Path(f).name))
 
 
+_ORDERS: dict = {}
+WARM_THREADS = 16                  # (SPD-18: a network share answers each file's read in a round trip)
+
+
+def _order_of(f):
+    """_track_order, remembered while the file is unchanged - its inode and change time too (a
+    retag keeping the size and, with preserved timestamps, the modification time: review)."""
+    try:
+        st = os.stat(f)
+        key = (str(f), st.st_size, st.st_mtime_ns, st.st_ino, st.st_ctime_ns)
+    except OSError:
+        return _track_order(f)
+    if key in _ORDERS:
+        return _ORDERS[key]
+    if len(_ORDERS) > 200_000:
+        _ORDERS.clear()
+    _ORDERS[key] = got = _track_order(f)
+    return got
+
+
+def _warm(files, lengths=False) -> None:
+    """SPD-18: the track order (and LENGTHS: the length) of FILES read WARM_THREADS at a time and
+    remembered, so the set checks that follow (index_kid_sets, _whole_tree_exactly) read none of
+    them one by one - an artist's folder of a hundred albums on a network share took minutes."""
+    files = list(files)
+    if len(files) < 8:
+        return
+
+    def one(f):
+        try:
+            _order_of(f)
+            if lengths:
+                _length_ms(f)
+        except Exception:                                # noqa: BLE001 - read again, one by one, as before
+            pass
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+    here = contextvars.copy_context()                    # (the caller's: its remembered tags, as read_many)
+    with ThreadPoolExecutor(WARM_THREADS, thread_name_prefix="tagmender-warm") as pool:
+        list(pool.map(lambda f: here.copy().run(one, f), files))
+
+
 def _discs_of(g):
     """SET-1: an album's discs in order, each (its folder, its files in track order): one per
     folder its files are in ("Big Fun/Disc 1", "Big Fun/Disc 2"), the folders in natural order."""
@@ -1236,7 +1278,7 @@ _KID_SETS: dict = {}
 INDEX_PROBE_KIDS = 4               # (PRF-3: the sub-folders a folder's content is first probed by)
 
 
-def _kid_discs(k: Path, strict=False):
+def _kid_discs(k: Path, strict=False, order=True):
     """SET-0 / SET-1: a sub-folder's discs - its own tracks, then its own sub-folders' (an album
     and its disc folders; music deeper is not looked at) - each (its folder, its audio files in
     track order). STRICT (PRF-3's probe, run on any folder a scan meets): None when music lies
@@ -1251,14 +1293,15 @@ def _kid_discs(k: Path, strict=False):
         fs = [Path(e.path) for e in ents if e.is_file(follow_symlinks=False) and Path(e.name).suffix.lower() in ex.AUDIO_EXT]
         ds = [Path(e.path) for e in ents if e.is_dir(follow_symlinks=False)]
         return fs, ds
+    key = _order_of if order else (lambda f: ma._natural_key(Path(f).name))   # (ORDER False: names only)
     own, subs = audio_of(k)
-    out = [(k, sorted(own, key=_track_order))] if own else []
+    out = [(k, sorted(own, key=key))] if own else []
     for d in sorted(subs, key=lambda x: ma._natural_key(x.name)):
         fs, deeper = audio_of(d)
         if strict and (any(audio_of(x)[0] for x in deeper) or (fs and not _disc_like(k, d.name))):
             return None                                  # (albums, not one album's discs)
         if fs:
-            out.append((d, sorted(fs, key=_track_order)))
+            out.append((d, sorted(fs, key=key)))
     return out
 
 
@@ -1288,7 +1331,16 @@ def index_kid_sets(parent, kids=None) -> list:
         return _KID_SETS[key]
     import release_index
     discs, owner, dirs = [], [], []
-    for k in (every if kids is None else [Path(x) for x in kids]):
+    looked = every if kids is None else [Path(x) for x in kids]
+    # (SPD-18: every file's track order and length read at once first; past the disc cap, none)
+    names = [_kid_discs(k, strict=kids is not None, order=False) for k in looked]
+    if any(n is None for n in names):
+        return []
+    if sum(len(n) for n in names) > INDEX_SET_MAX_DISCS:
+        looked = []                                      # (no one release's: nothing read, as before)
+    else:
+        _warm((f for n in names for _d, fs in n for f in fs), lengths=True)
+    for k in looked:
         got = _kid_discs(k, strict=kids is not None)
         if got is None:
             return []
@@ -7805,7 +7857,7 @@ class Engine:
             bad = next(p for p in props if p.status != "identified")
             return None, bad.reason or "a version's release does not fit its files"
         for p in props:
-            p.why = [w for w in p.why if not str(w).startswith("the release you chose")]
+            p.why = [w for w in p.why if not str(w).startswith(("the release you chose", "release "))]
             p.why.insert(0, "the release of the album's release group whose track lengths these files fit")
         return (props, got), ""
 
@@ -8076,7 +8128,10 @@ class Engine:
                 else:
                     twin_note = (f"MusicBrainz release {twin[1]} is not this Discogs pressing (or could not be "
                                  "read): tagged from Discogs alone")
-        why = [f"the release you chose ({ref}); the matcher scores it {sc.get('confidence', 0):.0f}"] \
+        # (only a release you chose is called so: one TagMender took itself - DSC-12a's own album, a
+        # set's release - says which, never "you chose" it)
+        why = ([f"the release you chose ({ref}); the matcher scores it {sc.get('confidence', 0):.0f}"]
+               if chosen_by_you else [f"release {ref}; the matcher scores it {sc.get('confidence', 0):.0f}"]) \
             if claimed is None else []
         if kind != "mb" and twin_note:
             why.append(twin_note)
@@ -12024,8 +12079,9 @@ class Engine:
 
 
 # albums looked up at once: enough to use the waiting on scans, images and files, few enough
-# for a home machine and a network share (the providers' pace is shared and does not change)
-LOOKUP_WORKERS = 3
+# for a home machine and a network share (the providers' pace is shared and does not change).
+# LKP-3 (owner, 2026-12-14: "only three lookups at a time, can we increase it?"): 6, was 3
+LOOKUP_WORKERS = 6
 
 
 class LookupSlots:

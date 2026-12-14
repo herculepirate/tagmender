@@ -113,6 +113,53 @@ class SET0OriginalAlbumsBox(Base):
         self.assertEqual(engine.index_families(top), {})
 
 
+class SPD18_SetCheckReadsEachFileOnce(Base):
+    """SPD-18: the set checks read each file's tags once, several at a time - an artist's folder of a
+    hundred albums on a network share took six minutes, one file after another, three times over."""
+    tree = SET0OriginalAlbumsBox.tree
+    index = SET0OriginalAlbumsBox.index
+
+    def test_SPD18_same_ties_each_file_read_once_on_worker_threads(self):
+        import threading
+        top = self.tree(f"{ARTIST} – The Collection")
+        self.index()
+        for memo in (engine._ORDERS, engine._LENGTHS, engine._KID_SETS, engine._TIES):
+            memo.clear()
+        reads, threads = {}, set()
+        real = engine.ex.read_meta
+
+        def counted(f, *a, **k):
+            reads[str(f)] = reads.get(str(f), 0) + 1
+            threads.add(threading.current_thread().name)
+            return real(f, *a, **k)
+        with mock.patch.object(engine, "WARM_THREADS", 4), mock.patch.object(engine.ex, "read_meta", counted):
+            got = engine.index_families(top)
+        self.assertEqual({k.name: len(v) for k, v in got.items()},
+                         {f"{y} - {s.WORDS[k]}": 2 for k, y in enumerate((1990, 1991, 1993))})
+        self.assertEqual(len(reads), 12)
+        self.assertEqual(set(reads.values()), {1})
+        self.assertTrue(any(t.startswith("tagmender-warm") for t in threads), threads)
+
+    def test_SPD18_a_retag_keeping_size_and_time_is_read_again(self):
+        # (review: a job keeping file times rewrites the tags in place - the remembered order is not reused)
+        f = next(iter(sorted(self.tree(f"{ARTIST} – The Collection").rglob("*.flac"))))
+        engine._ORDERS.clear()
+        st = os.stat(f)
+        with mock.patch.object(engine, "_track_order", return_value=(1, 1, ())) as first:
+            engine._order_of(f)
+            engine._order_of(f)
+        self.assertEqual(first.call_count, 1)
+        os.replace(str(f), str(f) + ".x")
+        os.replace(str(f) + ".x", str(f))
+        import shutil as _sh
+        _sh.copy2(str(f), str(f) + ".y")
+        os.replace(str(f) + ".y", str(f))                 # (a new inode, the same size and times)
+        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+        with mock.patch.object(engine, "_track_order", return_value=(2, 1, ())) as again:
+            self.assertEqual(engine._order_of(f), (2, 1, ()))
+        self.assertEqual(again.call_count, 1)
+
+
 class SET0PartialBoxOfOriginals(Base):
     """c0386: discs 1-4 of a five-album set in an inbox ("New folder"), each disc also its own album:
     one filed, the others kept for their scores - the partial box split."""

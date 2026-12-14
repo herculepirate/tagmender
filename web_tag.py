@@ -623,6 +623,22 @@ def _each_once(names) -> list:
 _CREDIT_SPLIT = r"\s*(?:,|&| and )\s*"
 
 
+def credit_once(credit: str) -> str:
+    """WEB-7: a credit naming one artist twice ("Miles Davis & Miles Davis & The Modern Jazz
+    Giants", as a shop lists it) with each name once, the separators kept; unchanged otherwise."""
+    bits = re.split(f"({_CREDIT_SPLIT})", credit or "")
+    names, seps = bits[0::2], bits[1::2]
+    seen, out = set(), []
+    for i, n in enumerate(names):
+        key = mc.fold(n.strip())
+        if key and key in seen:
+            continue
+        seen.add(key)
+        out.append((seps[i - 1] if i and out else "") + n)
+    joined = "".join(out)
+    return joined if len(out) < len(names) else credit
+
+
 def album_artists(http, cand, cache) -> list:
     """The album's artists from the web credit: "A & B" is two artists, but a band whose
     name holds the separators ("Emerson, Lake & Palmer") is one - when MusicBrainz knows the
@@ -955,7 +971,7 @@ def album_tags_for(album, cand, pairs, http, artist_cache, token="", numbers=Tru
     per_disc = {}
     for t in cand["tracks"]:
         per_disc[t.get("disc") or 1] = per_disc.get(t.get("disc") or 1, 0) + 1
-    common = {"album": cand["title"], "albumartist": cand["artist"], "genre": genre_list(cand.get("genre")),
+    common = {"album": cand["title"], "albumartist": credit_once(cand["artist"]), "genre": genre_list(cand.get("genre")),
               "musicbrainz_albumartistid": [m for m, _d in alb if m],
               "discogs_albumartist_id": [d for _m, d in alb if d]}
     if first:
@@ -1034,7 +1050,7 @@ def tags_for(album, cand, http, artist_cache, source_name, token="", text=""):
     for t in cand["tracks"]:
         per_disc[t.get("disc") or 1] = per_disc.get(t.get("disc") or 1, 0) + 1
     common = {
-        "album": cand["title"], "albumartist": cand["artist"], "date": cand["date"] or (str(cand["year"] or "")),
+        "album": cand["title"], "albumartist": credit_once(cand["artist"]), "date": cand["date"] or (str(cand["year"] or "")),
         "label": cand["label"], "barcode": web_barcode(album, cand, text), "genre": genre_list(cand.get("genre")),
         "totaldiscs": str(total_discs), "media": web_media(album, cand),
         "musicbrainz_albumartistid": [i for i in alb_ids if i],

@@ -1753,3 +1753,39 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
      one by the auto margin is the matcher's own album, so BRK-3 does not decide without it
      (`BRK3_a_musicbrainz_album_clearly_better_*`); the engine copy BRK-3 uses starts with empty band memos, so
      nothing computed without MusicBrainz is kept for other albums; the rival test asserts the refusal itself.
+67. **The All Miles box's discs, the Blackhawk box, the set check's speed, six look-ups (REL-3, TRK-14, BOX-6,
+   BOX-7, BAR-20, WEB-7, SPD-18, LKP-3; mine, 2026-12-14, open to the owner; LKP-3 the owner's):** the owner asked
+   to investigate and fix every issue left open by decision 66, and to look up more than three albums at once.
+   - **All Miles - The Prestige Albums (Discogs 2259979), its discs in folders of their own ("[Remastered
+     Prestige]"):** the files carry the box's barcode (600753217566) or none; every folder's scans are the box's
+     art, printing each disc's own code (Discogs "Other: Disc N"). Four things kept the box's disc from being
+     written: (1) Discogs lists the lengths off the sleeve, up to 4 s short (BOX-6, adopted again); (2) a one-disc
+     LP scoring higher on the folder's year alone held the barcode-proven box back as "likely another pressing"
+     (REL-3: of the pressings within the margin, the one your barcode is on leads - 1b 4a's first tier; the audio
+     not being whole CD sectors and the replica sleeves' "Made in U.S.A." do not outweigh it, BAR-1); (3) the scans'
+     per-disc codes were read as barcodes on no release (BAR-20: two or more of a box's disc codes on your copy
+     are that box's codes; one alone is not, a single CD may carry it); (4) DSC-12a swapped a disc the scans prove
+     for a one-disc release of its album by lengths alone (a 1973 Japanese LP for Collectors' Items): the pick your
+     copy's barcode proves now counts as "the files say the box". Horns' listing swaps two takes' lengths: your
+     barcode and every title in order name the disc (BOX-7). DSC-12a's own-album pick no longer says "the release
+     you chose" - nobody chose it.
+   - **In Person Friday And Saturday Nights At The Blackhawk, Complete (4CD, C4K 87106, Discogs 24753143):** the
+     files (29) are the box; the 13-track Friday 2CD (C2K 87097) shares the scans' barcode and its catalogue number is
+     printed on them, so it held the box back and then won the country-order tie. A release of fewer tracks than the
+     files ties nothing with one holding them all (TRK-14).
+   - **Speed (SPD-18):** planning waited about 6 minutes after identification on an artist folder of 127 albums on
+     the network share: SET-0's check read every file's tags, then its header, one at a time, twice. Now once,
+     sixteen at a time: 117 s against 370 s (warm) and 422 s (cold), the same ties.
+   - **WEB-7:** a shop's credit naming an artist twice is written with each name once.
+   - **LKP-3 (owner):** LOOKUP_WORKERS 3 -> 6.
+   - **Unchanged:** the release tiers (1b 4a); a pressing is never written from lengths alone; another tagger's
+     barcode proves nothing.
+   - **Still open:** The New Miles Davis Quintet [Remastered Prestige]: no barcode in its files, and its second and
+     third tracks are in the other order from Discogs' disc 10 - not matched to the box.
+   - **Independent review (2026-12-14):** no wrong write in these cases; four points, all taken: TRK-14 keeps a
+     shorter release carrying a code of yours none of the releases holding every file carries (a 13-track CD your
+     barcode proves, two bonus files beside it, never lost to a 15-track deluxe); BAR-20 counts only codes read off
+     your scans, never tags or folder names; the remembered track order is keyed by inode and change time too (a
+     retag keeping size and times); the parallel reads keep the scan's remembered tags (contextvars).
+   Tests: tests/test_v0989_inv_mb_busy.py (`REL3_*`, `TRK14_*`, `BOX6_*`, `BOX7_*`, `BAR20_*`, `WEB7_*`),
+   tests/test_v0969_box_safety.py (`SPD18_*`).

@@ -350,7 +350,7 @@ def scans_barcode_why(final, album, ocr_txt, results):
     printed = [b for b in printed if mc.barcode_key(b) not in typed]
     seen = sorted(album.get("ocr_barcodes") or ()) + mc.barcodes_read_whole(ocr_txt or "", printed)
     listed = {mc.barcode_key(b) for res in results for s in (res or {}).get("scored") or ()
-              for b in s["cand"].get("barcodes") or ()}
+              for b in list(s["cand"].get("barcodes") or ()) + list(s["cand"].get("disc_codes") or ())}
     unlisted = {mc.barcode_key(x) for x in album.get("unlisted_barcodes") or ()}
     ignored = ""
     for b in seen:
@@ -528,6 +528,20 @@ def pressing_proof(final, mb_res, dg_res) -> tuple:
     twin_id = (final.get("dg_twin") or best["cand"].get("discogs_id")) if src == "mb" else final.get("mb_twin")
     twin = next((s for s in other if twin_id and str(s["cand"]["id"]) == str(twin_id)), None)
     return mc.pressing_proven(best, own, (twin, other)), own + other
+
+
+def own_barcodes_of(album, final) -> set:
+    """DSC-12a's "the files say the box": the barcodes your folder name and album title give
+    (BAR-14 / BAR-19), and - BAR-20 - the barcodes of the pick your copy's own barcode proves
+    (its tags as ripped, or its scans: a box's art printing each disc's code), so a disc of a box
+    your copy proves is never swapped for a one-disc release of its album by lengths alone
+    (Miles Davis - Collectors' Items [Remastered Prestige]: the All Miles box's disc codes on the
+    scans, a 1973 Japanese LP taken instead)."""
+    out = set(album.get("folder_barcodes") or ())
+    best = (final or {}).get("best") or {}
+    if best and mc.barcode_proves(best) and not best.get("conflict"):
+        out |= set(best["cand"].get("barcodes") or ())
+    return out
 
 
 def copy_barcode(album) -> str:
@@ -833,7 +847,7 @@ def decide(album, mb_res, dg_res, cfg, ocr_txt="", *, facts) -> dict:
     # VIN-10 / ED-5: what the copy itself is made from, by its own evidence (a vinyl rip: named so
     # and never "[HD]", its pressing proven or not)
     out["copy_media"] = "vinyl" if mc.record_copy(album) == "vinyl" else ""      # (never a CD rip of a "CD + LP" set)
-    out["own_barcodes"] = sorted(album.get("folder_barcodes") or ())             # (BAR-14 / BAR-19: DSC-12a's)
+    out["own_barcodes"] = sorted(own_barcodes_of(album, final))                  # (BAR-14 / BAR-19: DSC-12a's)
     note_barcode_sources(out, album)
     note_gnudb(out, album, final)
     # (reporting only: what the scans showed about the pick, and how it was found)

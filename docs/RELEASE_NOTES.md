@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.9.46
+
+No change to how albums are identified or tagged.
+
+**Behind the scenes**
+- A fixed scoreboard measures TagMender against the same set of albums every time (generated albums and real folders with known answers), so a change that makes any of them worse shows up straight away. It plans only; it never changes your files.
+- An internal name in the matcher was renamed so the Picard plugin can bundle it.
+
 ## 0.9.45
 
 **Discs of a box your barcode proves** (REL-3, BAR-20, BOX-6, BOX-7)

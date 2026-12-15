@@ -1789,3 +1789,16 @@ hypotheses, your answer). A correction is a label; a policy question is asked on
      retag keeping size and times); the parallel reads keep the scan's remembered tags (contextvars).
    Tests: tests/test_v0989_inv_mb_busy.py (`REL3_*`, `TRK14_*`, `BOX6_*`, `BOX7_*`, `BAR20_*`, `WEB7_*`),
    tests/test_v0969_box_safety.py (`SPD18_*`).
+68. **A fixed scoreboard is the finish line; progress is no longer judged album by album (owner, 2026-12-15):**
+   the history review (891 commits in 41 days; the generated gate flat at mix 93.0 % from decision 26 to 66
+   while boxes fell 87.1 -> 85.4 %; each real test a new random pick; about one commit in five fixing a fix
+   of the days before) showed no comparable measure of "tags my library correctly". `tools/scoreboard.py`
+   scores one FIXED case set - the generated benchmark at the gate's settings (mix n=1000, boxes n=500,
+   soundboards n=100, seed 11, --real) and the owner's real folders with their expected release
+   (real_test's truth corrections, researched where the files name none), pressing tier, key tags and
+   destination where given - plans only, the library read through skeleton copies. Each run is saved with
+   its commit and compared with the previous one: a case that passed and fails now is a regression (exit 1).
+   A folder with no known answer counts as not passing. The cases live outside the repository
+   (~/.local/share/tagmender/benchmark/scoreboard/cases.json). "Done" for 1.0: 99 % on both parts (the
+   owner, 2026-12-15). A change that can alter an album's result is judged by this score before and after.
+   Tests: tests/test_scoreboard.py.

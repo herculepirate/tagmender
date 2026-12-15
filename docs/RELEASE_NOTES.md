@@ -1,5 +1,26 @@
 # Release notes
 
+## 0.9.45
+
+**Discs of a box your barcode proves** (REL-3, BAR-20, BOX-6, BOX-7)
+- Among releases scoring close together, the one your files' barcode is on is chosen, over one that scores higher only on what names no pressing (a year in the folder name, for example). Before, "Modern Jazz Giants" from the All Miles box was tagged as the 1989 LP.
+- The codes of a box's discs printed on your scans (two or more of them, read off the scans, not the tags) prove the box. Before, they were taken for barcodes of no release.
+- A disc of a box is recognised when Discogs lists the sleeve's times (a few seconds short), or when your barcode and every title in order match one disc and most lengths agree.
+- A disc proven by your scans is no longer swapped for a release found by lengths alone, and the notes no longer call a release "the release you chose" when you chose none.
+
+**The complete box over a shorter set** (TRK-14)
+- A release with fewer tracks than your files no longer competes with one that holds them all (In Person at the Blackhawk: the 4-CD box, not the 13-track 2-CD), unless only the shorter one carries your barcode or catalogue number.
+
+**Faster** (SPD-18, LKP-3)
+- The check of an artist's other folders reads each file once, 16 at a time: about 2 minutes instead of 6-7 on a folder of 127 albums over the network.
+- Up to six albums are looked up at a time (was three). The databases are still asked at the same pace.
+
+**Fixes**
+- A shop's credit naming an artist twice ("Miles Davis & Miles Davis & The Modern Jazz Giants") is written with each name once (WEB-7).
+
+**Known, not fixed yet**
+- The New Miles Davis Quintet (All Miles box, disc 10): your files' 2nd and 3rd tracks are in the other order from Discogs' listing and carry no barcode, so it gets song-by-song tags.
+
 ## 0.9.44
 
 **MusicBrainz busy no longer stops Discogs** (INV-2, BRK-3, WEB-6)

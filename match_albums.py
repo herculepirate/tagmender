@@ -7072,7 +7072,7 @@ def discogs_discs(rel, dm):
     return out, media
 
 
-_DISC_WORD = re.compile(r"\b(?:disc|cd)\s*\d+", re.I)
+_DISC_CODE_NOTE = re.compile(r"\b(?:disc|cd)\s*\d+", re.I)
 
 
 def disc_codes_of(rel) -> list:
@@ -7081,7 +7081,7 @@ def disc_codes_of(rel) -> list:
     2259979: fourteen of them, one a disc). Sorted, as written (spaces left out)."""
     out = set()
     for i in rel.get("identifiers") or ():
-        if i.get("type") != "Other" or not _DISC_WORD.search(str(i.get("description") or "")):
+        if i.get("type") != "Other" or not _DISC_CODE_NOTE.search(str(i.get("description") or "")):
             continue
         digits = re.sub(r"\D", "", str(i.get("value") or ""))
         if len(digits) in (12, 13) and mc.valid_barcode(digits):
